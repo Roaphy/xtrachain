@@ -1,0 +1,902 @@
+package XBM::Backup;
+
+# Backup operations on top of Percona XtraBackup: full and incremental
+# backups, chain preparation, verification, listing, retention and restore.
+#
+# Layout under backup_root:
+#   <YYYYMMDD-HHMMSS>-full/
+#   <YYYYMMDD-HHMMSS>-inc/
+#      manager.json            what this tool knows about the backup
+#      xtrabackup_checkpoints  written by xtrabackup (from_lsn/to_lsn)
+#
+# Restore and validate never prepare the live chain: they stage a copy, prepare
+# the copy, and use that. That is what lets a chain keep taking increments while
+# still being restorable on demand.
+use strict;
+use warnings;
+use File::Basename ();
+use File::Find ();
+use File::Path qw(make_path remove_tree);
+use File::Spec ();
+use JSON::PP ();
+use POSIX qw(strftime mktime);
+
+my $NAME_RE = qr/\A(\d{8}-\d{6})-(full|inc)\z/;
+
+sub new {
+    my ($class, %args) = @_;
+    return bless {
+        config     => $args{config},
+        log        => $args{log},
+        run        => $args{run},
+        force      => $args{force} ? 1 : 0,
+        yes        => $args{yes} ? 1 : 0,
+        keep_stage => $args{keep_stage} ? 1 : 0,
+    }, $class;
+}
+
+sub config { $_[0]{config} }
+sub log    { $_[0]{log} }
+sub run    { $_[0]{run} }
+
+sub root {
+    my $self = shift;
+    my $root = $self->config->backup_root;
+    make_path($root) unless -d $root;
+    return $root;
+}
+
+# ---------------------------------------------------------------- metadata --
+
+sub read_meta {
+    my ($self, $dir) = @_;
+    my $file = File::Spec->catfile($dir, 'manager.json');
+    return undef unless -f $file;
+    open my $fh, '<', $file or return undef;
+    my $raw = do { local $/; <$fh> };
+    close $fh;
+    my $data = eval { JSON::PP->new->utf8->decode($raw) };
+    return ref $data eq 'HASH' ? $data : undef;
+}
+
+sub write_meta {
+    my ($self, $dir, $meta) = @_;
+    make_path($dir) unless -d $dir;
+    my $file = File::Spec->catfile($dir, 'manager.json');
+    open my $fh, '>', $file or die "cannot write $file: $!\n";
+    print {$fh} JSON::PP->new->utf8->canonical->pretty->encode($meta);
+    close $fh;
+    return 1;
+}
+
+sub read_checkpoints {
+    my ($self, $dir) = @_;
+    my $file = File::Spec->catfile($dir, 'xtrabackup_checkpoints');
+    my %cp;
+    return \%cp unless -f $file;
+    open my $fh, '<', $file or return \%cp;
+    while (my $line = <$fh>) {
+        chomp $line;
+        next unless $line =~ /\A([A-Za-z0-9_]+)\s*=\s*(.*)\z/;
+        $cp{$1} = $2;
+    }
+    close $fh;
+    return \%cp;
+}
+
+sub dir_size {
+    my ($self, $dir) = @_;
+    my $total = 0;
+    File::Find::find(
+        {   no_chdir => 1,
+            wanted   => sub { $total += -s $_ if -f $_ },
+        },
+        $dir,
+    );
+    return $total;
+}
+
+sub human_size {
+    my $bytes = shift || 0;
+    my @units = (qw(B KiB MiB GiB TiB));
+    my $i = 0;
+    while ($bytes >= 1024 && $i < $#units) {
+        $bytes /= 1024;
+        $i++;
+    }
+    return $i == 0 ? sprintf('%d %s', $bytes, $units[$i])
+                   : sprintf('%.1f %s', $bytes, $units[$i]);
+}
+
+# -------------------------------------------------------------------- scan --
+
+sub entries {
+    my $self = shift;
+    my $root = $self->root;
+
+    opendir my $dh, $root or die "cannot read backup root $root: $!\n";
+    my @names = grep { /\A\d{8}-\d{6}-(?:full|inc)\z/ && -d File::Spec->catdir($root, $_) }
+        readdir $dh;
+    closedir $dh;
+
+    my @entries;
+    for my $name (sort @names) {
+        my ($stamp, $type) = $name =~ $NAME_RE;
+        my $dir = File::Spec->catdir($root, $name);
+        push @entries, {
+            name        => $name,
+            dir         => $dir,
+            stamp       => $stamp,
+            type        => $type,
+            meta        => $self->read_meta($dir),
+            checkpoints => $self->read_checkpoints($dir),
+        };
+    }
+    return \@entries;
+}
+
+sub find {
+    my ($self, $name) = @_;
+    return undef unless defined $name;
+    my ($entry) = grep { $_->{name} eq $name } @{ $self->entries };
+    return $entry;
+}
+
+sub latest_entry {
+    my ($self) = @_;
+    my $entries = $self->entries;
+    return @$entries ? $entries->[-1] : undef;
+}
+
+# The newest backup, used as the base for the next increment.
+sub chain_tip {
+    my ($self) = @_;
+    my $entries = $self->entries;
+    return undef unless @$entries;
+    my $tip = $entries->[-1];
+    if (my $meta = $tip->{meta}) {
+        if (defined $meta->{status} && $meta->{status} ne 'ok') {
+            $self->log->warn("newest backup $tip->{name} is marked '$meta->{status}'");
+        }
+    }
+    return $tip;
+}
+
+# The full backup and the increments up to (and including) $name.
+sub chain_for {
+    my ($self, $name) = @_;
+    my $entries = $self->entries;
+    my $index   = -1;
+    for my $i (0 .. $#$entries) {
+        $index = $i if $entries->[$i]{name} eq $name;
+    }
+    die "no backup named $name under " . $self->root . "\n" if $index < 0;
+
+    my $start = 0;
+    for my $i (reverse 0 .. $index) {
+        if ($entries->[$i]{type} eq 'full') { $start = $i; last }
+    }
+    return [ @$entries[ $start .. $index ] ];
+}
+
+# ---------------------------------------------------------------- commands --
+
+sub take_full {
+    my ($self) = @_;
+    $self->apply_password_env;
+    my $cfg   = $self->config;
+    my $stamp = strftime('%Y%m%d-%H%M%S', localtime);
+    my $name  = "$stamp-full";
+    my $dir   = File::Spec->catdir($self->root, $name);
+
+    die "backup directory already exists: $dir\n" if -e $dir;
+
+    $self->log->info("full backup $name -> $dir");
+    my $started = time;
+    my $rc = $self->run->run(
+        $cfg->xtrabackup_bin,
+        '--backup',
+        '--target-dir=' . $dir,
+        $cfg->connection_args,
+        $self->tuning_args,
+    );
+
+    return 0 if $self->run->dry_run;
+
+    if ($rc != 0) {
+        $self->write_meta($dir, {
+            name => $name, type => 'full', status => 'failed', exit => $rc,
+            started => $stamp, finished => strftime('%Y%m%d-%H%M%S', localtime),
+        });
+        $self->log->error("xtrabackup exited $rc; partial backup left in $dir");
+        return 1;
+    }
+
+    $self->record($name, $dir, 'full', $started, undef);
+    return 0;
+}
+
+sub take_incremental {
+    my ($self) = @_;
+    $self->apply_password_env;
+    my $cfg = $self->config;
+
+    my $tip = $self->chain_tip
+        or die "no full backup found; run `xbm full` first\n";
+    if (($tip->{checkpoints}{backup_type} || '') =~ /prepared/) {
+        die "$tip->{name} is already prepared and cannot take more increments\n";
+    }
+
+    my $stamp = strftime('%Y%m%d-%H%M%S', localtime);
+    my $name  = "$stamp-inc";
+    my $dir   = File::Spec->catdir($self->root, $name);
+    die "backup directory already exists: $dir\n" if -e $dir;
+
+    $self->log->info("incremental backup $name based on $tip->{name}");
+    my $started = time;
+    my $rc = $self->run->run(
+        $cfg->xtrabackup_bin,
+        '--backup',
+        '--target-dir=' . $dir,
+        '--incremental-basedir=' . $tip->{dir},
+        $cfg->connection_args,
+        $self->tuning_args,
+    );
+
+    return 0 if $self->run->dry_run;
+
+    if ($rc != 0) {
+        $self->write_meta($dir, {
+            name => $name, type => 'inc', status => 'failed', exit => $rc,
+            basedir => $tip->{name},
+            started => $stamp, finished => strftime('%Y%m%d-%H%M%S', localtime),
+        });
+        $self->log->error("xtrabackup exited $rc; partial backup left in $dir");
+        return 1;
+    }
+
+    my $meta = $self->record($name, $dir, 'inc', $started, $tip->{name});
+
+    my $expected = $tip->{checkpoints}{to_lsn};
+    my $actual   = $self->read_checkpoints($dir)->{from_lsn};
+    if (defined $expected && defined $actual && $expected ne $actual) {
+        $self->log->warn(
+            "LSN mismatch: $tip->{name} ends at $expected but $name starts at $actual; "
+            . 'check that no other backup ran in between'
+        );
+    }
+
+    return 0;
+}
+
+sub record {
+    my ($self, $name, $dir, $type, $started, $basedir) = @_;
+    my $cp = $self->read_checkpoints($dir);
+    my $meta = {
+        name     => $name,
+        type     => $type,
+        status   => 'ok',
+        started  => strftime('%Y%m%d-%H%M%S', localtime($started)),
+        finished => strftime('%Y%m%d-%H%M%S', localtime),
+        seconds  => time - $started,
+        started_at  => $started,
+        finished_at => time,
+        bytes    => $self->dir_size($dir),
+        from_lsn => $cp->{from_lsn},
+        to_lsn   => $cp->{to_lsn},
+        backup_type => $cp->{backup_type},
+        basedir  => $basedir,
+        prepared => 0,
+    };
+    $self->write_meta($dir, $meta);
+    $self->log->info(sprintf '%s finished in %ds, %s, to_lsn %s',
+        $name, $meta->{seconds}, human_size($meta->{bytes}), $meta->{to_lsn} // '?');
+    return $meta;
+}
+
+# Apply the log of a chain. $base is the full backup entry, @$chain the full
+# plus increments. Works on any directory pair, so it serves both the in-place
+# prepare command and the staged copy used by validate/restore.
+sub prepare_dirs {
+    my ($self, $base, $chain) = @_;
+    $self->apply_password_env;
+    my $cfg = $self->config;
+
+    if ($cfg->compress) {
+        for my $entry (@$chain) {
+            my $rc = $self->run->run(
+                $cfg->xtrabackup_bin, '--decompress', '--remove-original',
+                '--target-dir=' . $entry->{dir},
+            );
+            return 1 if $rc != 0;
+        }
+    }
+
+    my @prepare = ($cfg->xtrabackup_bin, '--prepare');
+    my @conn    = $cfg->connection_args;
+
+    if (@$chain == 1) {
+        my $rc = $self->run->run(@prepare, '--target-dir=' . $base->{dir}, @conn);
+        return 1 if $rc != 0;
+        return 0;
+    }
+
+    my $rc = $self->run->run(
+        @prepare, '--apply-log-only', '--target-dir=' . $base->{dir}, @conn);
+    return 1 if $rc != 0;
+
+    for my $i (1 .. $#$chain) {
+        my $entry = $chain->[$i];
+        my $last  = ($i == $#$chain);
+        my @argv = (
+            @prepare,
+            ($last ? () : '--apply-log-only'),
+            '--target-dir=' . $base->{dir},
+            '--incremental-dir=' . $entry->{dir},
+            @conn,
+        );
+        $rc = $self->run->run(@argv);
+        return 1 if $rc != 0;
+    }
+    return 0;
+}
+
+sub prepare {
+    my ($self, $name) = @_;
+    my $chain = $self->chain_for($name);
+    my $base  = $chain->[0];
+
+    die "the chain for $name does not start with a full backup\n"
+        unless $base->{type} eq 'full';
+    if (($base->{checkpoints}{backup_type} || '') =~ /prepared/) {
+        die "$base->{name} is already prepared\n";
+    }
+
+    $self->log->info('preparing chain: ' . join(' -> ', map { $_->{name} } @$chain));
+    return 1 if $self->prepare_dirs($base, $chain) != 0;
+
+    if (!$self->run->dry_run) {
+        my $meta = $self->read_meta($base->{dir}) || {
+            name => $base->{name}, type => $base->{type}, status => 'ok',
+        };
+        $meta->{prepared} = 1;
+        $meta->{prepared_at} = strftime('%Y%m%d-%H%M%S', localtime);
+        $meta->{prepared_chain} = scalar @$chain;
+        $self->write_meta($base->{dir}, $meta);
+    }
+
+    if ($self->run->dry_run) {
+        $self->log->info("dry run: chain for $base->{name} would be prepared");
+        return 0;
+    }
+
+    $self->log->info("chain prepared; restore from $base->{name}");
+    return 0;
+}
+
+sub list_backups {
+    my ($self) = @_;
+    my $entries = $self->entries;
+    if (!@$entries) {
+        $self->log->info('no backups under ' . $self->root);
+        return 0;
+    }
+
+    printf "%-22s %-5s %-8s %10s %-14s %s\n",
+        'NAME', 'TYPE', 'STATUS', 'SIZE', 'TO_LSN', 'PREPARED';
+    for my $entry (@$entries) {
+        my $meta = $entry->{meta} || {};
+        my $size = defined $meta->{bytes} ? human_size($meta->{bytes}) : human_size($self->dir_size($entry->{dir}));
+        printf "%-22s %-5s %-8s %10s %-14s %s\n",
+            $entry->{name},
+            $entry->{type},
+            $meta->{status} // 'unknown',
+            $size,
+            $entry->{checkpoints}{to_lsn} // '-',
+            ($meta->{prepared} ? 'yes' : 'no');
+    }
+    return 0;
+}
+
+sub status {
+    my ($self) = @_;
+    my $entries = $self->entries;
+    $self->log->info('backup root: ' . $self->root);
+    $self->log->info('backups: ' . scalar(@$entries)
+        . ' (' . scalar(grep { $_->{type} eq 'full' } @$entries) . ' full, '
+        . scalar(grep { $_->{type} eq 'inc' } @$entries) . ' incremental)');
+    my $latest = @$entries ? $entries->[-1] : undef;
+    if (!$latest) {
+        $self->log->info('no backups yet');
+        return 0;
+    }
+    my $meta = $latest->{meta} || {};
+    $self->log->info(sprintf 'newest: %s (%s, %s, to_lsn %s)',
+        $latest->{name},
+        $latest->{type},
+        $meta->{status} // 'unknown',
+        $latest->{checkpoints}{to_lsn} // '-');
+    $self->log->info('prepared: ' . ($meta->{prepared} ? 'yes' : 'no'));
+    return 0;
+}
+
+sub verify {
+    my ($self, $name) = @_;
+    if (!defined $name || $name eq '') {
+        my $latest = $self->latest_entry;
+        return $self->_verify_fail('no backups to verify') unless $latest;
+        $name = $latest->{name};
+    }
+    my @problems;
+
+    my $entry = $self->find($name);
+    if (!$entry) { return $self->_verify_fail("no backup named $name"); }
+
+    my $chain = $self->chain_for($name);
+    my $last  = $chain->[0]->{checkpoints}{to_lsn};
+
+    for my $item (@$chain) {
+        my $cp = $item->{checkpoints};
+        if (!%$cp) {
+            push @problems, "$item->{name}: xtrabackup_checkpoints is missing";
+            next;
+        }
+        for my $key (qw(backup_type from_lsn to_lsn)) {
+            push @problems, "$item->{name}: checkpoints have no $key"
+                unless defined $cp->{$key} && length $cp->{$key};
+        }
+        if ($item->{type} eq 'inc' && defined $last && defined $cp->{from_lsn}
+            && $cp->{from_lsn} ne $last) {
+            push @problems, "$item->{name}: from_lsn $cp->{from_lsn} does not continue the previous to_lsn $last";
+        }
+        $last = $cp->{to_lsn} if defined $cp->{to_lsn};
+
+        my $meta = $item->{meta};
+        if (!$meta) {
+            push @problems, "$item->{name}: manager.json is missing";
+        } elsif (defined $meta->{status} && $meta->{status} ne 'ok') {
+            push @problems, "$item->{name}: recorded status is '$meta->{status}'";
+        }
+        if (!-f File::Spec->catfile($item->{dir}, 'ibdata1')
+            && !-d File::Spec->catdir($item->{dir}, 'xtrabackup_logfile') && $item->{type} eq 'full') {
+            push @problems, "$item->{name}: ibdata1 is missing (incomplete full backup)";
+        }
+    }
+
+    if (!@problems) {
+        $self->log->info("$name and its chain look consistent (" . scalar(@$chain) . ' backups)');
+        my $base_meta = $chain->[0]{meta} || {};
+        $self->log->info('prepared: ' . ($base_meta->{prepared} ? 'yes' : 'no'));
+        return 0;
+    }
+
+    $self->log->error("$name has " . scalar(@problems) . ' problem(s):');
+    $self->log->error("  - $_") for @problems;
+    return 1;
+}
+
+sub _verify_fail {
+    my ($self, $message) = @_;
+    $self->log->error($message);
+    return 1;
+}
+
+sub prune {
+    my ($self, %opt) = @_;
+    my $entries = $self->entries;
+    if (!@$entries) {
+        $self->log->info('no backups to prune');
+        return 0;
+    }
+
+    my @chains;
+    my $current;
+    for my $entry (@$entries) {
+        if ($entry->{type} eq 'full') {
+            push @chains, $current if $current;
+            $current = [$entry];
+        } elsif ($current) {
+            push @$current, $entry;
+        } else {
+            push @chains, [$entry];
+        }
+    }
+    push @chains, $current if $current;
+
+    my $keep = defined $opt{keep} ? $opt{keep} : $self->config->keep_full;
+    my $apply = $self->{yes} && !$self->run->dry_run ? 1 : 0;
+    my $max_age = $self->config->max_age_days;
+    my $cutoff  = defined $max_age ? time - ($max_age * 86400) : undef;
+
+    my @doomed;
+    my $total = scalar @chains;
+    for my $i (0 .. $#chains) {
+        my $chain  = $chains[$i];
+        my $newest = $chain->[-1];
+        my $from_newest = $total - 1 - $i;
+
+        if ($chain->[0]{type} ne 'full') {
+            $self->log->warn("$newest->{name}: incremental without a full backup, left alone");
+            next;
+        }
+
+        # The newest chain is always kept: it is the only one guaranteed restorable.
+        next if $from_newest < 1;
+
+        my $too_old = 0;
+        if (defined $cutoff) {
+            my $mtime = (stat $newest->{dir})[9] || 0;
+            $too_old = 1 if $mtime && $mtime < $cutoff;
+        }
+
+        next unless $from_newest >= $keep || $too_old;
+        push @doomed, $chain;
+    }
+
+    if (!@doomed) {
+        $self->log->info("nothing to prune (keeping $keep chain(s))");
+        return 0;
+    }
+
+    for my $chain (@doomed) {
+        for my $entry (@$chain) {
+            if ($apply) {
+                remove_tree($entry->{dir}, { error => \my $err });
+                if ($err && @$err) {
+                    for my $diag (@$err) {
+                        my ($file, $msg) = %$diag;
+                        $self->log->error("could not remove $file: $msg");
+                    }
+                    return 1;
+                }
+                $self->log->info("removed $entry->{name}");
+            } else {
+                $self->log->info("would remove $entry->{name}");
+            }
+        }
+    }
+
+    $self->log->info('pass --yes to delete these backups') unless $apply;
+    return 0;
+}
+
+# ------------------------------------------------------- staging & restore --
+
+sub stage_root {
+    my $self = shift;
+    my $dir = $self->config->stage_root;
+    make_path($dir) unless -d $dir;
+    return $dir;
+}
+
+sub free_bytes {
+    my ($self, $path) = @_;
+    my $dir = $path;
+    my $parent = File::Basename::dirname($dir);
+    $dir = $parent while !-d $dir && length $dir && $parent ne $dir && ($parent = File::Basename::dirname($dir));
+
+    my ($out, $rc) = $self->run->capture('df', '-Pk', $dir);
+    return undef if $rc != 0 || !$out || !@$out;
+    my @lines = @$out;
+    shift @lines;
+    my $line = $lines[0];
+    return undef unless defined $line;
+    my @fields = split ' ', $line;
+    return undef unless @fields >= 4;
+    return $fields[3] * 1024;
+}
+
+sub copy_tree {
+    my ($self, $from, $to) = @_;
+    return 1 if $self->run->dry_run;
+
+    # cp creates $to itself. Creating it first would make cp copy the source
+    # *inside* the destination, one level too deep.
+    die "copy target already exists: $to\n" if -e $to;
+    my $parent = File::Basename::dirname($to);
+    make_path($parent) unless -d $parent;
+
+    my $rc = $self->run->run('cp', '-a', $from, $to);
+    die "could not copy $from to $to (cp exited $rc)\n" if $rc != 0;
+    return 1;
+}
+
+# Copy the whole chain somewhere scratch so prepare can run without touching
+# the live backup. Returns { root => ..., chain => [...] } with rewritten dirs.
+sub stage_chain {
+    my ($self, $name) = @_;
+    my $chain = $self->chain_for($name);
+
+    my $needed = 0;
+    for my $entry (@$chain) {
+        my $bytes = $entry->{meta}{bytes};
+        $needed += defined $bytes ? $bytes : $self->dir_size($entry->{dir});
+    }
+
+    my $stage_root = $self->stage_root;
+    my $free = $self->free_bytes($stage_root);
+    if (defined $free && $needed > $free) {
+        die sprintf("not enough space to stage %s: need %s, %s free in %s\n",
+            $name, human_size($needed), human_size($free), $stage_root);
+    }
+
+    my $stamp = strftime('%Y%m%d-%H%M%S', localtime);
+    my $root  = File::Spec->catdir($stage_root, "$name-$stamp");
+    make_path($root) unless -d $root;
+
+    my @staged;
+    for my $entry (@$chain) {
+        my $target = File::Spec->catdir($root, $entry->{name});
+        $self->log->info("staging $entry->{name} (" . human_size($entry->{meta}{bytes} || 0) . ')');
+        $self->copy_tree($entry->{dir}, $target);
+        push @staged, { %$entry, dir => $target };
+    }
+    $self->log->info("staged copy ready in $root");
+    return { root => $root, chain => \@staged, bytes => $needed };
+}
+
+# Prepare a staged copy and prove it applies cleanly. This is the "is this
+# backup actually restorable?" check.
+sub validate {
+    my ($self, $name) = @_;
+    if (!defined $name || $name eq '') {
+        my $latest = $self->latest_entry;
+        die "no backups to validate\n" unless $latest;
+        $name = $latest->{name};
+    }
+
+    $self->log->info("validating $name");
+    return 1 if $self->verify($name) != 0;
+
+    my $staged = $self->stage_chain($name);
+    my $rc = $self->prepare_dirs($staged->{chain}[0], $staged->{chain});
+    if ($rc != 0) {
+        $self->log->error('validation FAILED: the chain did not prepare');
+        $self->log->error("staged copy kept for inspection: $staged->{root}");
+        return 1;
+    }
+
+    my $base = $staged->{chain}[0];
+    my $cp = $self->read_checkpoints($base->{dir});
+    unless (($cp->{backup_type} || '') =~ /prepared/) {
+        $self->log->error('validation FAILED: after prepare the base is not marked prepared');
+        $self->log->error("staged copy kept for inspection: $staged->{root}");
+        return 1;
+    }
+
+    $self->log->info(sprintf 'validation PASSED: %d backup(s) prepared cleanly, to_lsn %s',
+        scalar @{ $staged->{chain} }, $cp->{to_lsn} // '?');
+    $self->log->info('this chain is restorable');
+
+    if ($self->{keep_stage} || $self->run->dry_run) {
+        $self->log->info("staged copy kept in $staged->{root}");
+    } else {
+        remove_tree($staged->{root});
+        $self->log->info('staged copy removed');
+    }
+    return 0;
+}
+
+sub restore {
+    my ($self, %opt) = @_;
+    $self->apply_password_env;
+
+    my $name = $opt{backup};
+
+    # Restore point in time: pick the closest backup, ties go to the earlier one.
+    if (defined $opt{at} && length $opt{at}) {
+        my ($chosen, $delta) = $self->nearest_to($opt{at});
+        die 'no backups to choose from\n' unless $chosen;
+        $self->log->info(sprintf 'restore point %s -> nearest backup is %s (%s)',
+            strftime('%Y-%m-%d %H:%M:%S', localtime($opt{at})),
+            $chosen->{name}, $self->describe_delta($delta));
+        $name = $chosen->{name};
+    }
+
+    if (!defined $name || $name eq '') {
+        my $latest = $self->latest_entry;
+        die "no backups to restore\n" unless $latest;
+        $name = $latest->{name};
+    }
+
+    my $entry = $self->find($name) or die "no backup named $name\n";
+    my $chain = $self->chain_for($name);
+    my $base  = $chain->[0];
+
+    $self->log->info('restore chain: ' . join(' -> ', map { $_->{name} } @$chain));
+    my $want_lsn = $chain->[-1]{checkpoints}{to_lsn};
+    $self->log->info('chain start ' . ($base->{checkpoints}{from_lsn} // '?')
+        . ' -> target LSN ' . ($want_lsn // '?'));
+
+    my $datadir = $opt{datadir};
+    $datadir = $self->config->datadir unless defined $datadir && length $datadir;
+    die "a target datadir is required (--datadir or datadir in the config)\n"
+        unless defined $datadir && length $datadir;
+
+    if (!$self->{force} && !$self->run->dry_run && $self->dir_not_empty($datadir)) {
+        die "restore would overwrite existing files in $datadir; pass --force to continue\n";
+    }
+
+    if ($opt{verify}) {
+        return 1 if $self->verify($name) != 0;
+    }
+
+    my $cp = $self->read_checkpoints($base->{dir});
+    my $already_prepared = ($cp->{backup_type} || '') =~ /prepared/;
+
+    my $source;
+    my $staged;
+
+    if ($already_prepared) {
+        $source = $base->{dir};
+        $self->log->info("$base->{name} is already prepared; restoring from the live copy");
+    } else {
+        $staged = $self->stage_chain($name);
+        my $rc = $self->prepare_dirs($staged->{chain}[0], $staged->{chain});
+        if ($rc != 0) {
+            $self->log->error('could not prepare the staged chain; nothing was restored');
+            $self->log->error("staged copy kept for inspection: $staged->{root}");
+            return 1;
+        }
+        $source = $staged->{chain}[0]{dir};
+    }
+
+    # Prove the prepared base really ends where the requested backup ends,
+    # so an out-of-order or unapplied increment cannot be restored silently.
+    my $got_lsn = $self->read_checkpoints($source)->{to_lsn};
+    if (defined $want_lsn && defined $got_lsn && $want_lsn ne $got_lsn) {
+        $self->log->error("LSN check failed: the prepared base ends at $got_lsn "
+            . "but $name should end at $want_lsn");
+        $self->log->error("nothing was restored") ;
+        $self->log->error("staged copy kept for inspection: $staged->{root}") if $staged;
+        return 1;
+    }
+    $self->log->info('LSN check passed: prepared data ends at ' . ($got_lsn // '?'))
+        if defined $want_lsn && defined $got_lsn;
+
+    my $preserve = exists $opt{preserve} ? $opt{preserve} : $self->config->restore_backup;
+    my $kept;
+    if ($preserve && !$self->run->dry_run) {
+        $kept = $self->preserve_datadir($datadir);
+    }
+
+    $self->log->warn("restoring $base->{name} into $datadir");
+    my $rc = $self->run->run(
+        $self->config->xtrabackup_bin,
+        '--copy-back',
+        '--target-dir=' . $source,
+        '--datadir=' . $datadir,
+    );
+
+    if ($rc != 0) {
+        $self->log->error("copy-back failed (exit $rc)");
+        $self->log->error("staged copy kept: $staged->{root}") if $staged;
+        if ($kept) {
+            $self->log->error("your original datadir is untouched at $kept");
+            $self->log->error("move it back with: rm -rf '$datadir' && mv '$kept' '$datadir'");
+        }
+        return 1;
+    }
+
+    $self->log->info("files copied to $datadir");
+    $self->log->info('previous datadir kept as ' . $kept) if $kept;
+    $self->log->info('fix ownership (chown -R mysql:mysql ' . $datadir
+        . ') and start the server before writing new data');
+
+    if ($staged && !$self->{keep_stage} && !$self->run->dry_run) {
+        remove_tree($staged->{root});
+        $self->log->info('staged copy removed');
+    }
+    return 0;
+}
+
+# ---------------------------------------------------------------- helpers --
+
+# xtrabackup reads MYSQL_PWD; hand it the decrypted password.
+sub apply_password_env {
+    my $self = shift;
+    my $password = $self->config->password;
+    if (defined $password && length $password) {
+        $ENV{MYSQL_PWD} = $password;
+    }
+    return 1;
+}
+
+# When a backup was taken: recorded epoch, else parsed from its name.
+sub entry_time {
+    my ($self, $entry) = @_;
+    my $meta = $entry->{meta} || {};
+    return $meta->{finished_at} if defined $meta->{finished_at};
+    return $meta->{started_at}  if defined $meta->{started_at};
+
+    my ($year, $month, $day, $hour, $minute, $second)
+        = $entry->{name} =~ /\A(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-/;
+    return undef unless defined $second;
+
+    my $epoch = mktime($second, $minute, $hour, $day, $month - 1, $year - 1900);
+    return defined $epoch ? $epoch : undef;
+}
+
+# The backup closest to $target. A tie goes to the EARLIER backup: never hand
+# back a state from after the moment the user asked for if both are equally far.
+sub nearest_to {
+    my ($self, $target) = @_;
+    return (undef, undef) unless defined $target;
+
+    my @candidates;
+    for my $entry (@{ $self->entries }) {
+        my $time = $self->entry_time($entry);
+        next unless defined $time;
+        push @candidates, [$time, $entry];
+    }
+    return (undef, undef) unless @candidates;
+
+    my @before = sort { $b->[0] <=> $a->[0] } grep { $_->[0] <= $target } @candidates;
+    my @after  = sort { $a->[0] <=> $b->[0] } grep { $_->[0] >  $target } @candidates;
+
+    my $earlier = $before[0];
+    my $later   = $after[0];
+    return ($later->[1], $later->[0] - $target) unless $earlier;
+    return ($earlier->[1], $earlier->[0] - $target) unless $later;
+
+    my $gap_before = $target - $earlier->[0];
+    my $gap_after  = $later->[0] - $target;
+    return ($later->[1], $later->[0] - $target) if $gap_after < $gap_before;
+    return ($earlier->[1], $earlier->[0] - $target);
+}
+
+sub describe_delta {
+    my ($self, $delta) = @_;
+    return 'at the same time' unless defined $delta;
+    return 'exactly at that time' if $delta == 0;
+    my $abs = abs($delta);
+    my $when = $delta < 0 ? 'earlier' : 'later';
+    my $text = $abs >= 3600 ? sprintf('%.1f h', $abs / 3600)
+             : $abs >= 60   ? sprintf('%d min', int($abs / 60))
+             :              sprintf('%d s', $abs);
+    return "$text $when";
+}
+
+# Move the datadir a restore is about to overwrite out of the way.
+sub preserve_datadir {
+    my ($self, $datadir) = @_;
+    return undef unless $self->dir_not_empty($datadir);
+
+    my $stamp = strftime('%Y%m%d-%H%M%S', localtime);
+    my $target = "$datadir.pre-restore-$stamp";
+    my $n = 1;
+    while (-e $target) {
+        $target = "$datadir.pre-restore-$stamp-" . $n++;
+    }
+
+    $self->log->info("keeping the current datadir as $target");
+    unless (rename $datadir, $target) {
+        die "could not move $datadir aside to $target: $!\n"
+            . "move it yourself (mv '$datadir' '$target') and restore again\n";
+    }
+    make_path($datadir);
+    return $target;
+}
+
+sub dir_not_empty {
+    my ($self, $dir) = @_;
+    return 0 unless -d $dir;
+    opendir my $dh, $dir or return 0;
+    my @items = grep { $_ ne '.' && $_ ne '..' } readdir $dh;
+    closedir $dh;
+    return scalar @items;
+}
+
+sub tuning_args {
+    my $self = shift;
+    my $cfg  = $self->config;
+    my @args = $cfg->extra_args;
+    push @args, '--parallel=' . $cfg->parallel if $cfg->parallel;
+    if (length $cfg->compress && $cfg->compress ne 'none') {
+        push @args, '--compress';
+        push @args, '--compress-threads=' . $cfg->parallel if $cfg->parallel;
+    }
+    return @args;
+}
+
+1;
