@@ -121,6 +121,10 @@ sudo install -o mysql -g mysql -m 640 /opt/xtrachain/xtrabackup.example.json /et
 `stage_root`, `state_dir` and `ui` are optional and default to
 `backup_root/.stage`, `backup_root/.xbm` and `127.0.0.1:8765`.
 
+`socket` is the MySQL unix socket handed to xtrabackup. Leave it unset and the
+tool uses `<datadir>/mysql.sock` when that socket exists, otherwise xtrabackup's
+own default.
+
 The MySQL password is never put on a command line — it would show up in `ps`.
 There is exactly **one** password setting: type it once in *Config → MySQL
 password*. It is encrypted (AES-256-CBC, PBKDF2 with 200k iterations, random
@@ -189,11 +193,11 @@ tunnel: `ssh -L 8765:127.0.0.1:8765 you@dbserver`, then the same URL locally.
 
 Every row shows **when** the backup was taken, next to its name. If you know the
 moment you need rather than the backup name, use the **Restore point in time**
-panel just below the backups: enter a date and time, press **Search**, and it
-lists every backup with its distance from that moment, marking the nearest.
-Ties go to the **earlier** backup. **Restore this…** opens the restore form for
-that backup; the form itself only asks for a target datadir. A row's own
-**Restore** button restores that exact backup instead.
+panel just below the backups: enter a date and time and press **Search**. It
+answers with the one backup a restore would use — its name, when it was taken,
+how far it is from your moment and its LSN — plus **Restore this…**, which opens
+the restore form for exactly that backup. Ties go to the **earlier** backup. A
+row's own **Restore** button restores that exact backup instead.
 
 | You ask for | Backups | Restored |
 | --- | --- | --- |
@@ -282,7 +286,8 @@ it. That costs disk space and copy time and keeps the chain incrementable.
 size, duration and the time it was taken). `verify`/`Validate` check that each
 increment's `from_lsn` continues the previous `to_lsn`, that checkpoints exist,
 that a full has `ibdata1`, and that nothing is marked failed. A gap is reported,
-never silently restored.
+never silently restored. A backup whose run failed is never used as the base of
+the next increment and never offered as a restore point.
 
 **Secrets.** Plaintext and ciphertext travel through a pipe and the key through
 an environment variable, so neither appears on a command line or in a temporary
