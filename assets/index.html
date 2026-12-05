@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xtrachain — XtraBackup manager</title>
+<style>
+  :root {
+    --bg: #0f1216; --panel: #161b22; --line: #263140; --text: #e6edf3;
+    --muted: #8b98a9; --accent: #3fb950; --accent-dim: #1f6f34;
+    --warn: #d29922; --bad: #f85149; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+           padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel);
+           position: sticky; top: 0; z-index: 5; }
+  .brand { font-weight: 650; letter-spacing: .2px; }
+  .brand span.sub { color: var(--muted); font-weight: 400; font-size: 13px; margin-left: 6px; }
+  .pill { font-size: 13px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line);
+          color: var(--muted); font-family: var(--mono); }
+  .pill.ok { color: var(--accent); border-color: var(--accent-dim); }
+  .pill.busy { color: var(--warn); border-color: #5c4413; }
+  .pill.bad { color: var(--bad); border-color: #5c1a17; }
+  .pill.beta { color: var(--warn); border-color: #5c4413; }
+  .notice { display: flex; gap: 12px; align-items: flex-start; border: 1px solid #5c4413;
+            background: #1c1a12; border-radius: 10px; padding: 12px 14px; font-size: 13px;
+            color: #d8cfc0; }
+  .notice strong { color: #f2e8d5; }
+  .notice .pill { flex: 0 0 auto; margin-top: 1px; }
+  .notice ul { margin: 6px 0 0; padding-left: 18px; }
+  .notice li { margin: 2px 0; }
+  .act { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  button { font: inherit; font-size: 14px; padding: 7px 14px; border-radius: 7px; cursor: pointer;
+           background: #21262d; color: var(--text); border: 1px solid var(--line); }
+  button:hover:not(:disabled) { border-color: #3d4a5c; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.accent { background: var(--accent-dim); border-color: var(--accent-dim); color: #eaffef; }
+  button.accent:hover:not(:disabled) { background: #26803c; }
+  button.ghost { background: transparent; }
+  button.small { padding: 3px 9px; font-size: 12.5px; }
+  button.danger { color: #ffd7d5; border-color: #5c1a17; background: #3d1512; }
+  main { padding: 20px; display: grid; gap: 16px; max-width: 1180px; margin: 0 auto; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .card h2 { margin: 0 0 12px; font-size: 14px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+  .card h2 .hint { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 8px; color: #6b788a; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+  td.mono, .mono { font-family: var(--mono); font-size: 13px; }
+  tr:last-child td { border-bottom: 0; }
+  .tag { font-size: 11.5px; padding: 2px 7px; border-radius: 5px; background: #21262d; color: var(--muted); }
+  .tag.full { color: #79c0ff; } .tag.inc { color: #d2a8ff; }
+  .tag.ok { color: var(--accent); } .tag.failed { color: var(--bad); }
+  .grid2 { display: grid; grid-template-columns: 1.15fr .85fr; gap: 16px; align-items: start; }
+  @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+  label { display: block; font-size: 12.5px; color: var(--muted); margin: 0 0 4px; }
+  input[type=text], input[type=password], input[type=number], input[type=datetime-local], select {
+    width: 100%; padding: 7px 9px; border-radius: 6px; background: #0d1117;
+    border: 1px solid var(--line); color: var(--text); font: inherit; font-size: 13.5px;
+    height: 34px; line-height: 18px; }
+  input[type=password], input[type=datetime-local] { font-family: inherit; }
+  input[type=datetime-local] { -webkit-appearance: none; appearance: none; }
+  input:focus, select:focus { outline: none; border-color: var(--accent-dim); }
+  .field { margin-bottom: 11px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--text); margin: 8px 0; }
+  .check input { accent-color: var(--accent); }
+  pre.log { margin: 0; background: #0a0d11; border: 1px solid var(--line); border-radius: 8px;
+            padding: 12px; height: 340px; overflow: auto; font-family: var(--mono); font-size: 12.5px;
+            color: #b9c6d4; white-space: pre-wrap; word-break: break-word; }
+  .muted { color: var(--muted); }
+  .empty { color: var(--muted); font-size: 13.5px; padding: 8px 0; }
+  #toast { position: fixed; right: 18px; bottom: 18px; max-width: 460px; background: #21262d;
+           border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px;
+           padding: 10px 14px; font-size: 13.5px; display: none; z-index: 20; white-space: pre-wrap; }
+  #toast.bad { border-left-color: var(--bad); }
+  .restore-head { display: flex; gap: 10px; align-items: baseline; margin-bottom: 12px; }
+  .restore-head strong { font-family: var(--mono); font-size: 14px; }
+  .kv { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-bottom: 12px; }
+  .kv b { color: var(--text); font-weight: 500; font-family: var(--mono); }
+  .pitr-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 10px; font-size: 13.5px; }
+  .pitr-head strong { color: var(--accent); font-family: var(--mono); }
+  #pitr-result { max-height: 300px; overflow-y: auto; margin-bottom: 14px; }
+  tr.nearest td { background: #12241a; }
+  tr.nearest td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+  td.dist-before { color: var(--muted); }
+  td.dist-after { color: var(--warn); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">xtrachain <span class="sub">Percona XtraBackup manager</span></div>
+  <div class="pill beta" title="Beta build: manages only the machine it runs on">beta · local only</div>
+  <div class="pill" id="status">connecting…</div>
+  <div class="act">
+    <button id="btn-full">Full backup</button>
+    <button id="btn-inc" class="accent">Incremental now</button>
+    <button id="btn-cancel" class="ghost" disabled>Cancel job</button>
+  </div>
+</header>
+
+<main>
+  <section class="notice">
+    <span class="pill beta">beta</span>
+    <div>
+      <strong>One machine only, for now.</strong>
+      This build manages the server it runs on: the config, the schedule, the backups and every
+      restore target are paths on this host. Restores work between datadirs here — not onto another server yet.
+      <ul>
+        <li><b>Coming:</b> a central controller that manages many servers from one place.</li>
+        <li><b>Coming:</b> restore a validated backup onto a <i>different</i> server, with the
+            integrity check on the source required before anything is shipped.</li>
+      </ul>
+      Until then keep the UI on localhost or behind an SSH tunnel, and watch it rather than leave it unattended.
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Backups <span class="hint" id="chain-info"></span></h2>
+    <div id="backups"><div class="empty">loading…</div></div>
+  </section>
+
+  <section class="card" id="pitr-card">
+    <h2>Restore point in time <span class="hint">every backup, and the one closest to your moment</span></h2>
+    <div class="field">
+      <label for="pitr-at">Date and time</label>
+      <input type="datetime-local" id="pitr-at">
+    </div>
+    <div style="display:flex;margin:-4px 0 12px">
+      <button class="small" id="btn-pitr" type="button" style="margin-left:auto">Search</button>
+    </div>
+    <div id="pitr-result" class="empty">Enter a date and time to list every backup with its distance from it. The nearest one is marked; on a tie the earlier backup wins.</div>
+  </section>
+
+  <section class="card" id="restore-card" hidden>
+    <div class="restore-head">
+      <h2 style="margin:0">Restore</h2>
+      <strong id="restore-name"></strong>
+      <button class="ghost small" id="restore-close" style="margin-left:auto">Close</button>
+    </div>
+    <div class="kv" id="restore-meta"></div>
+
+    <div class="field">
+      <label for="restore-datadir">Target datadir (absolute path on this server)</label>
+      <input type="text" id="restore-datadir" placeholder="/var/lib/mysql-restore">
+    </div>
+    <div class="check"><input type="checkbox" id="restore-preserve" checked>
+      <label for="restore-preserve" style="margin:0">Keep the current datadir as <span class="mono">datadir.pre-restore-TIMESTAMP</span></label></div>
+    <div class="check"><input type="checkbox" id="restore-verify" checked>
+      <label for="restore-verify" style="margin:0">Run integrity checks first</label></div>
+    <div class="check"><input type="checkbox" id="restore-force">
+      <label for="restore-force" style="margin:0">Overwrite a non-empty datadir (force)</label></div>
+    <p class="muted" style="font-size:12.5px;margin:10px 0 14px">
+      The chain is prepared on a staged copy, then copied back. Your live chain keeps taking increments.
+      Stop MySQL before restoring into its real datadir.
+    </p>
+    <button class="accent" id="restore-go">Restore now</button>
+  </section>
+
+  <div class="grid2">
+    <section class="card">
+      <h2>Configuration</h2>
+      <div class="field"><label for="c-backup_root">Backup root</label>
+        <input type="text" id="c-backup_root" placeholder="/var/backups/mysql"></div>
+      <div class="field"><label for="c-datadir">Default restore datadir</label>
+        <input type="text" id="c-datadir" placeholder="/var/lib/mysql"></div>
+      <div class="row">
+        <div class="field"><label for="c-xtrabackup_bin">xtrabackup binary</label>
+          <input type="text" id="c-xtrabackup_bin" placeholder="xtrabackup"></div>
+        <div class="field"><label for="c-defaults_file">defaults-file (optional)</label>
+          <input type="text" id="c-defaults_file" placeholder="/etc/mysql/my.cnf"></div>
+      </div>
+      <div class="row">
+        <div class="field"><label for="c-user">MySQL user</label>
+          <input type="text" id="c-user" placeholder="backup"></div>
+        <div class="field"><label for="c-password">MySQL password</label>
+          <input type="password" id="c-password" autocomplete="new-password"
+                 placeholder="leave empty to keep the saved one"></div>
+      </div>
+      <div class="muted" id="password-row"
+           style="font-size:12px;margin:-4px 0 12px;display:flex;gap:10px;align-items:baseline">
+        <span id="password-state"></span>
+        <button class="small ghost" id="btn-clear-password" type="button"
+                style="margin-left:auto;flex:0 0 auto"
+                title="Forget the stored password">Clear</button>
+      </div>
+      <div class="row3">
+        <div class="field"><label for="c-parallel">Parallel threads</label>
+          <input type="number" id="c-parallel" min="1" max="64" placeholder="2"></div>
+        <div class="field"><label for="c-compress">Compression</label>
+          <select id="c-compress">
+            <option value="none">none</option>
+            <option value="quicklz">quicklz</option>
+            <option value="zstd">zstd</option>
+          </select></div>
+        <div class="field"><label for="c-stage_root">Staging dir</label>
+          <input type="text" id="c-stage_root" placeholder="(default: backup_root/.stage)"></div>
+      </div>
+      <div class="field"><label for="c-extra_args">Extra xtrabackup args (comma separated)</label>
+        <input type="text" id="c-extra_args" placeholder="--no-version-check"></div>
+      <div class="row">
+        <div class="field"><label for="c-full_backups">Keep full chains</label>
+          <input type="number" id="c-full_backups" min="1" max="999" placeholder="3"></div>
+        <div class="field"><label for="c-max_age_days">Max age (days)</label>
+          <input type="number" id="c-max_age_days" min="0" max="3650" placeholder="14"></div>
+      </div>
+
+      <h2 style="margin-top:18px">Schedule</h2>
+      <div class="check"><input type="checkbox" id="c-enabled">
+        <label for="c-enabled" style="margin:0">Run backups automatically</label></div>
+      <div class="row">
+        <div class="field"><label for="c-inc_every_minutes">Incremental every (minutes)</label>
+          <input type="number" id="c-inc_every_minutes" min="1" max="1440" placeholder="15"></div>
+        <div class="field"><label for="c-full_every_days">Full backup every (days)</label>
+          <input type="number" id="c-full_every_days" min="1" max="365" placeholder="7"></div>
+      </div>
+      <div class="kv" id="sched-info"></div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+        <button class="accent" id="btn-save">Save configuration</button>
+        <button id="btn-validate-newest">Validate newest</button>
+        <button class="danger" id="btn-prune">Prune old chains</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Job log <span class="hint" id="log-name"></span></h2>
+      <pre class="log" id="log">no job output yet</pre>
+    </section>
+  </div>
+</main>
+
+<div id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let state = null, selected = null, formFilled = false, toastTimer = null;
+
+function toast(message, bad) {
+  const el = $('toast');
+  el.textContent = message;
+  el.className = bad ? 'bad' : '';
+  el.style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.style.display = 'none'; }, bad ? 12000 : 4000);
+}
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'xbm' },
+    body: JSON.stringify(body || {})
+  });
+  const text = await res.text();
+  let data = {};
+  try { data = JSON.parse(text); } catch (e) { data = { error: text.trim() }; }
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+function dur(seconds) {
+  seconds = Math.max(0, Math.round(seconds));
+  if (seconds < 60) return seconds + 's';
+  const m = Math.floor(seconds / 60), s = seconds % 60;
+  if (m < 60) return m + 'm ' + s + 's';
+  const h = Math.floor(m / 60);
+  return h + 'h ' + (m % 60) + 'm';
+}
+
+function until(ts) {
+  if (!ts) return '—';
+  const diff = ts - Math.floor(Date.now() / 1000);
+  return diff <= 0 ? 'due now' : 'in ' + dur(diff);
+}
+
+function setStatus(text, cls) {
+  const el = $('status');
+  el.textContent = text;
+  el.className = 'pill ' + (cls || '');
+}
+
+function render() {
+  document.querySelector('.brand .sub').textContent =
+    'Percona XtraBackup manager · xtrabackup: ' + (state.xtrabackup || '?');
+
+  if (state.job) {
+    setStatus(state.job.label + ' — ' + dur(state.now - state.job.started), 'busy');
+    $('btn-cancel').disabled = false;
+  } else {
+    setStatus('idle', 'ok');
+    $('btn-cancel').disabled = true;
+  }
+  $('btn-full').disabled = !!state.job;
+  $('btn-inc').disabled = !!state.job;
+
+  const s = state.schedule;
+  $('sched-info').textContent = '';
+  const info = [
+    ['last full', s.last_full ? new Date(s.last_full * 1000).toLocaleString() : 'never'],
+    ['last inc', s.last_inc ? new Date(s.last_inc * 1000).toLocaleString() : 'never'],
+    ['next inc', s.enabled ? until(s.next_inc_at) : 'paused'],
+    ['next full', s.enabled ? until(s.next_full_at) : 'paused']
+  ];
+  for (const [k, v] of info) {
+    const span = document.createElement('span');
+    span.textContent = k + ' ';
+    const b = document.createElement('b');
+    b.textContent = v;
+    span.appendChild(b);
+    $('sched-info').appendChild(span);
+  }
+
+  renderBackups();
+  if (!formFilled) fillForm();
+  refreshLog();
+}
+
+function renderBackups() {
+  const host = $('backups');
+  const list = state.backups || [];
+  $('chain-info').textContent = list.length
+    ? list.length + ' backups · ' + list.filter(b => b.type === 'full').length + ' full · '
+      + list.filter(b => b.type === 'inc').length + ' incremental'
+    : '';
+
+  if (!list.length) {
+    host.innerHTML = '<div class="empty">No backups yet. Use <b>Full backup</b> to create the first one.</div>';
+    return;
+  }
+
+  const table = document.createElement('table');
+  const head = document.createElement('thead');
+  const hr = document.createElement('tr');
+  for (const label of ['Name', 'Type', 'Time', 'Size', 'To LSN', 'Status', 'Prepared', '']) {
+    const th = document.createElement('th');
+    th.textContent = label;
+    hr.appendChild(th);
+  }
+  head.appendChild(hr);
+  table.appendChild(head);
+
+  const body = document.createElement('tbody');
+  for (const b of list.slice().reverse()) {
+    const tr = document.createElement('tr');
+
+    const name = document.createElement('td');
+    name.className = 'mono';
+    name.textContent = b.name;
+    tr.appendChild(name);
+
+    const type = document.createElement('td');
+    const tag = document.createElement('span');
+    tag.className = 'tag ' + b.type;
+    tag.textContent = b.type;
+    type.appendChild(tag);
+    tr.appendChild(type);
+
+    const when = document.createElement('td');
+    when.className = 'mono';
+    when.textContent = b.time ? new Date(b.time * 1000).toLocaleString() : '—';
+    when.title = b.time ? new Date(b.time * 1000).toString() : 'time unknown';
+    tr.appendChild(when);
+
+    const size = document.createElement('td');
+    size.className = 'mono';
+    size.textContent = b.size_human;
+    tr.appendChild(size);
+
+    const lsn = document.createElement('td');
+    lsn.className = 'mono';
+    lsn.textContent = b.to_lsn || '—';
+    tr.appendChild(lsn);
+
+    const status = document.createElement('td');
+    const st = document.createElement('span');
+    st.className = 'tag ' + (b.status === 'ok' ? 'ok' : 'failed');
+    st.textContent = b.status;
+    status.appendChild(st);
+    tr.appendChild(status);
+
+    const prep = document.createElement('td');
+    prep.className = 'muted';
+    prep.textContent = b.prepared ? 'yes' : 'no';
+    tr.appendChild(prep);
+
+    const actions = document.createElement('td');
+    actions.style.whiteSpace = 'nowrap';
+    const v = document.createElement('button');
+    v.className = 'small';
+    v.textContent = 'Validate';
+    v.onclick = () => run('validate', b.name);
+    const r = document.createElement('button');
+    r.className = 'small accent';
+    r.style.marginLeft = '6px';
+    r.textContent = 'Restore';
+    r.onclick = () => openRestore(b);
+    actions.appendChild(v);
+    actions.appendChild(r);
+    tr.appendChild(actions);
+
+    body.appendChild(tr);
+  }
+  table.appendChild(body);
+  host.innerHTML = '';
+  host.appendChild(table);
+}
+
+function fillForm() {
+  const c = state.config;
+  $('c-backup_root').value = c.backup_root || '';
+  $('c-datadir').value = c.datadir || '';
+  $('c-xtrabackup_bin').value = c.xtrabackup_bin || 'xtrabackup';
+  $('c-defaults_file').value = c.defaults_file || '';
+  $('c-user').value = c.user || '';
+  $('c-parallel').value = c.parallel || '';
+  $('c-compress').value = c.compress || 'none';
+  $('c-stage_root').value = c.stage_root || '';
+  $('c-extra_args').value = (c.extra_args || []).join(', ');
+  $('c-full_backups').value = c.retention.full_backups ?? '';
+  $('c-max_age_days').value = c.retention.max_age_days ?? '';
+  $('c-enabled').checked = !!c.schedule.enabled;
+  $('c-inc_every_minutes').value = c.schedule.inc_every_minutes ?? 15;
+  $('c-full_every_days').value = c.schedule.full_every_days ?? 7;
+
+  const pw = $('password-state');
+  if (state.password_set) {
+    pw.textContent = 'stored encrypted (AES-256) · key file ' + state.password_key_file;
+  } else if (state.password_source === 'env') {
+    pw.textContent = 'no password stored — using MYSQL_PWD from the environment';
+  } else {
+    pw.textContent = 'no password stored — enter it here (it is encrypted before saving) '+
+                     'or leave it empty and let the service export MYSQL_PWD';
+  }
+  formFilled = true;
+}
+
+async function refreshLog() {
+  const id = state.job ? state.job.id
+    : (state.history.length ? state.history[state.history.length - 1].id : null);
+  $('log-name').textContent = id ? id : '';
+  if (!id) return;
+  try {
+    const res = await fetch('/api/log?id=' + encodeURIComponent(id));
+    const text = await res.text();
+    const pre = $('log');
+    const pinned = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
+    if (pre.textContent !== text) {
+      pre.textContent = text || '(no output yet)';
+      if (pinned) pre.scrollTop = pre.scrollHeight;
+    }
+  } catch (e) { /* transient */ }
+}
+
+async function refresh() {
+  try {
+    const res = await fetch('/api/state');
+    state = await res.json();
+    render();
+  } catch (e) {
+    setStatus('disconnected: ' + e.message, 'bad');
+  }
+}
+
+async function run(action, backup) {
+  try {
+    if (action === 'validate') { await api('/api/validate', { backup }); toast('Validation started for ' + backup); }
+    if (action === 'full') { await api('/api/backup', { type: 'full' }); toast('Full backup started'); }
+    if (action === 'inc') { await api('/api/backup', { type: 'inc' }); toast('Incremental backup started'); }
+    refresh();
+  } catch (e) { toast(e.message, true); }
+}
+
+function renderRestoreMeta(b, note) {
+  $('restore-meta').innerHTML = '';
+  const meta = [['type', b.type || '—'], ['size', b.size_human || '—'],
+                ['to_lsn', b.to_lsn || '—'], ['status', b.status || 'ok']];
+  for (const [k, v] of meta) {
+    const span = document.createElement('span');
+    span.textContent = k + ' ';
+    const val = document.createElement('b');
+    val.textContent = v;
+    span.appendChild(val);
+    $('restore-meta').appendChild(span);
+  }
+  if (note) {
+    const span = document.createElement('span');
+    span.style.color = 'var(--warn)';
+    span.textContent = note;
+    $('restore-meta').appendChild(span);
+  }
+}
+
+// withPoint: opened from the point-in-time panel, so restore by that moment.
+function openRestore(b, withPoint) {
+  selected = b;
+  restoreAt = withPoint ? pitrAt : null;
+  $('restore-card').hidden = false;
+  $('restore-name').textContent = b.name;
+  renderRestoreMeta(b, restoreAt
+    ? 'restore point ' + new Date(restoreAt * 1000).toLocaleString() + ' → nearest backup'
+    : null);
+  if (!$('restore-datadir').value) $('restore-datadir').value = state.config.datadir || '';
+  $('restore-card').scrollIntoView({ block: 'center' });
+}
+
+$('btn-full').onclick = () => run('full');
+$('btn-inc').onclick = () => run('inc');
+$('btn-validate-newest').onclick = () => run('validate', null);
+$('btn-cancel').onclick = async () => {
+  try { await api('/api/cancel', {}); toast('Cancel requested'); refresh(); }
+  catch (e) { toast(e.message, true); }
+};
+$('restore-close').onclick = () => { $('restore-card').hidden = true; };
+let restoreAt = null;
+let pitrAt = null;
+
+async function searchPointInTime() {
+  const value = $('pitr-at').value;
+  if (!value) { toast('Pick a date and time first', true); return; }
+  const ms = new Date(value).getTime();
+  if (isNaN(ms)) { toast('That date and time is not valid', true); return; }
+  try {
+    const r = await api('/api/pitr', { at: Math.floor(ms / 1000) });
+    pitrAt = r.at;
+    renderPitr(r);
+  } catch (e) {
+    const host = $('pitr-result');
+    host.className = 'empty';
+    host.textContent = e.message;
+    toast(e.message, true);
+  }
+}
+
+function renderPitr(r) {
+  const host = $('pitr-result');
+  host.className = '';
+  while (host.firstChild) host.removeChild(host.firstChild);
+
+  const nearest = r.backups.find(b => b.name === r.nearest) || null;
+
+  const head = document.createElement('div');
+  head.className = 'pitr-head';
+  const label = document.createElement('span');
+  label.textContent = 'Nearest to ' + new Date(r.at * 1000).toLocaleString() + ':';
+  const name = document.createElement('strong');
+  name.textContent = r.nearest;
+  const detail = document.createElement('span');
+  detail.className = 'muted';
+  detail.textContent = nearest
+    ? ' · ' + new Date(nearest.time * 1000).toLocaleString()
+      + ' · ' + r.nearest_delta_human + ' · LSN ' + (nearest.to_lsn || '?')
+    : '';
+  const go = document.createElement('button');
+  go.className = 'small accent';
+  go.style.marginLeft = 'auto';
+  go.textContent = 'Restore this…';
+  go.onclick = () => {
+    const entry = (state.backups || []).find(b => b.name === r.nearest) || nearest
+               || { name: r.nearest, type: '—' };
+    openRestore(entry, true);
+  };
+  head.append(label, name, detail, go);
+  host.appendChild(head);
+
+  const table = document.createElement('table');
+  const thead = document.createElement('thead');
+  const hr = document.createElement('tr');
+  for (const title of ['Time', 'Backup', 'Type', 'Distance', 'LSN']) {
+    const th = document.createElement('th');
+    th.textContent = title;
+    hr.appendChild(th);
+  }
+  thead.appendChild(hr);
+  table.appendChild(thead);
+
+  const body = document.createElement('tbody');
+  for (const b of r.backups) {
+    const tr = document.createElement('tr');
+    if (b.name === r.nearest) tr.className = 'nearest';
+
+    const when = document.createElement('td');
+    when.className = 'mono';
+    when.textContent = new Date(b.time * 1000).toLocaleString();
+    tr.appendChild(when);
+
+    const nm = document.createElement('td');
+    nm.className = 'mono';
+    nm.textContent = b.name;
+    if (b.name === r.nearest) {
+      const tag = document.createElement('span');
+      tag.className = 'tag ok';
+      tag.style.marginLeft = '8px';
+      tag.textContent = 'nearest';
+      nm.appendChild(tag);
+    }
+    tr.appendChild(nm);
+
+    const ty = document.createElement('td');
+    const tag = document.createElement('span');
+    tag.className = 'tag ' + b.type;
+    tag.textContent = b.type;
+    ty.appendChild(tag);
+    tr.appendChild(ty);
+
+    const dist = document.createElement('td');
+    dist.className = 'mono ' + (b.delta < 0 ? 'dist-before' : 'dist-after');
+    dist.textContent = b.delta === 0 ? 'exact' : b.delta_human;
+    tr.appendChild(dist);
+
+    const lsn = document.createElement('td');
+    lsn.className = 'mono';
+    lsn.textContent = b.to_lsn || '—';
+    tr.appendChild(lsn);
+
+    body.appendChild(tr);
+  }
+  table.appendChild(body);
+  host.appendChild(table);
+}
+
+$('btn-pitr').onclick = searchPointInTime;
+$('pitr-at').addEventListener('keydown', e => { if (e.key === 'Enter') searchPointInTime(); });
+
+$('restore-go').onclick = async () => {
+  const datadir = $('restore-datadir').value.trim();
+  if (!datadir) { toast('Enter a target datadir', true); return; }
+  const payload = {
+    datadir,
+    force: $('restore-force').checked,
+    verify: $('restore-verify').checked,
+    preserve: $('restore-preserve').checked
+  };
+  if (restoreAt) { payload.at = restoreAt; } else { payload.backup = selected ? selected.name : null; }
+  try {
+    await api('/api/restore', payload);
+    toast(restoreAt ? 'Restore started for ' + new Date(restoreAt * 1000).toLocaleString()
+                    : 'Restore started into ' + datadir);
+    refresh();
+  } catch (e) { toast(e.message, true); }
+};
+
+$('btn-clear-password').onclick = async () => {
+  if (!state.password_set) { toast('No stored password to clear'); return; }
+  try {
+    await api('/api/config', { clear_password: true });
+    toast('Stored password removed');
+    refresh();
+  } catch (e) { toast(e.message, true); }
+};
+
+$('btn-save').onclick = async () => {
+  const payload = {
+    backup_root: $('c-backup_root').value.trim(),
+    datadir: $('c-datadir').value.trim(),
+    xtrabackup_bin: $('c-xtrabackup_bin').value.trim() || 'xtrabackup',
+    defaults_file: $('c-defaults_file').value.trim(),
+    user: $('c-user').value.trim(),
+    compress: $('c-compress').value,
+    stage_root: $('c-stage_root').value.trim(),
+    extra_args: $('c-extra_args').value,
+    parallel: $('c-parallel').value ? Number($('c-parallel').value) : null,
+    retention: {},
+    schedule: {
+      enabled: $('c-enabled').checked,
+      inc_every_minutes: Number($('c-inc_every_minutes').value || 15),
+      full_every_days: Number($('c-full_every_days').value || 7)
+    }
+  };
+  if ($('c-full_backups').value) payload.retention.full_backups = Number($('c-full_backups').value);
+  if ($('c-max_age_days').value) payload.retention.max_age_days = Number($('c-max_age_days').value);
+  if ($('c-password').value) payload.password = $('c-password').value;
+
+  try {
+    await api('/api/config', payload);
+    if ($('c-password').value) {
+      $('c-password').value = '';
+      formFilled = false;
+    }
+    toast('Configuration saved');
+    refresh();
+  } catch (e) { toast(e.message, true); }
+};
+
+$('btn-prune').onclick = async () => {
+  const keep = Number($('c-full_backups').value || 3);
+  if (!confirm('Delete all backup chains beyond the newest ' + keep + '? This cannot be undone.')) return;
+  try {
+    await api('/api/prune', { keep, apply: true });
+    toast('Prune started (keeping ' + keep + ' chains)');
+    refresh();
+  } catch (e) { toast(e.message, true); }
+};
+
+refresh();
+setInterval(refresh, 2000);
+setInterval(() => { if (state && state.job) refreshLog(); }, 1000);
+</script>
+</body>
+</html>
