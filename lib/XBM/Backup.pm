@@ -14,6 +14,7 @@ package XBM::Backup;
 # still being restorable on demand.
 use strict;
 use warnings;
+use Cwd ();
 use File::Basename ();
 use File::Find ();
 use File::Path qw(make_path remove_tree);
@@ -44,6 +45,15 @@ sub root {
     my $root = $self->config->backup_root;
     make_path($root) unless -d $root;
     return $root;
+}
+
+# The scheduler state, so a restore can tell the next backup (scheduled or from
+# the CLI) that the chain is gone and a full one has to come first.
+sub chain_state {
+    my $self = shift;
+    require XBM::Schedule;
+    return XBM::Schedule->new(
+        file => File::Spec->catfile($self->config->state_dir, 'schedule.json'));
 }
 
 # ---------------------------------------------------------------- metadata --
@@ -253,6 +263,7 @@ sub take_full {
     }
 
     $self->record($name, $dir, 'full', $started, undef);
+    $self->chain_state->clear_full_required;    # a full backup starts a new chain
     return 0;
 }
 
@@ -260,6 +271,10 @@ sub take_incremental {
     my ($self) = @_;
     $self->apply_password_env;
     my $cfg = $self->config;
+
+    if (my $why = $self->chain_state->full_required) {
+        die "the chain was reset by a restore ($why); take a full backup first\n";
+    }
 
     my $tip = $self->chain_tip
         or die "no full backup found; run `xbm full` first\n";
@@ -819,6 +834,7 @@ sub restore {
     }
 
     $self->log->warn("restoring $base->{name} into $datadir");
+    make_path($datadir) unless $self->run->dry_run || -d $datadir;
     my $rc = $self->run->run(
         $self->config->xtrabackup_bin,
         '--copy-back',
@@ -838,13 +854,68 @@ sub restore {
 
     $self->log->info("files copied to $datadir");
     $self->log->info('previous datadir kept as ' . $kept) if $kept;
-    $self->log->info('fix ownership (chown -R mysql:mysql ' . $datadir
-        . ') and start the server before writing new data');
 
-    if ($staged && !$self->{keep_stage} && !$self->run->dry_run) {
-        remove_tree($staged->{root});
-        $self->log->info('staged copy removed');
+    # The restored data replaces everything the chain was built from, so the
+    # increments can never be applied again: the next backup must be a full one.
+    unless ($self->run->dry_run) {
+        $self->chain_state->require_full(
+            sprintf 'restored %s at %s', $name, strftime('%Y-%m-%d %H:%M:%S', localtime));
+        $self->log->warn('the chain starts over after a restore: the next backup will be a full one');
     }
+
+    my $owner = $self->config->datadir_owner;
+    if (length $owner && !$self->run->dry_run) {
+        my $chown = $self->run->run('chown', '-R', $owner, $datadir);
+        if ($chown != 0) {
+            $self->log->error("could not give $datadir to $owner (chown exited $chown);"
+                . ' fix it before MySQL starts');
+        }
+    }
+
+    # The data is back, so a staging copy that will not go away is a warning and
+    # never a failed restore. remove_tree() returns to the directory it started
+    # in, which dies when that directory is one the service user cannot enter
+    # (a root shell's /root, or a directory that was deleted meanwhile).
+    if ($staged && !$self->{keep_stage} && !$self->run->dry_run) {
+        my $old = Cwd::getcwd();
+        if (Cwd::chdir($self->config->state_dir) || Cwd::chdir('/')) {
+            my $ok  = eval { remove_tree($staged->{root}); 1 };
+            my $why = $@;
+            Cwd::chdir($old) if defined $old && -d $old;
+            if ($ok) {
+                $self->log->info('staged copy removed');
+            } else {
+                $self->log->warn("the staged copy at $staged->{root} could not be removed: $why");
+            }
+        } else {
+            $self->log->warn('the staged copy at ' . $staged->{root}
+                . ' could not be removed: no working directory available');
+        }
+    }
+
+    # Starting the database again is the last step of a restore: the datadir it
+    # serves has just been replaced under it. That needs privilege the tool
+    # itself does not have, so the command is configuration, not a guess.
+    my @restart = $self->config->mysql_restart_command;
+    my $restart = defined $opt{restart} ? ($opt{restart} ? 1 : 0) : (@restart ? 1 : 0);
+
+    if (!$restart) {
+        $self->log->info('MySQL was not restarted (restart turned off for this restore)');
+        $self->log->info('start it before writing new data');
+    } elsif (!@restart) {
+        $self->log->warn('MySQL was not restarted: no mysql_restart_command configured');
+        $self->log->warn('set one in Config (e.g. /usr/bin/systemctl, restart, mysqld) and start it by hand now');
+    } else {
+        $self->log->info('restarting MySQL: ' . XBM::Run::display(@restart));
+        my $restart_rc = $self->run->run(@restart);
+        if ($restart_rc != 0) {
+            $self->log->error("the data was restored, but MySQL could not be restarted (exit $restart_rc)");
+            $self->log->error('the service needs permission to run: ' . XBM::Run::display(@restart));
+            return 1;
+        }
+        $self->log->info('MySQL restarted');
+    }
+
     return 0;
 }
 
