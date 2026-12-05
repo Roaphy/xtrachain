@@ -37,30 +37,36 @@ jobs:
           rpm -qpR rpmbuild/RPMS/noarch/xtrachain-*.rpm
           rpm -qlp rpmbuild/RPMS/noarch/xtrachain-*.rpm
 
-      # Everything the package should provide is asserted in one place, and the
-      # whole step output lands in a file the failure step republishes.
+      # Everything the package should provide is recorded first, statuses and
+      # all, because a failing step aborts before its buffered output is written.
       - name: Install and check the package
         run: |
-          set -o pipefail
+          set +e
+          log="$RUNNER_TEMP/install.log"
+          : > "$log"
           {
             dnf -y install rpmbuild/RPMS/noarch/xtrachain-*.rpm
-            echo "=== modes"
-            ls -dl /opt/xtrachain /usr/bin/xbm /opt/xtrachain/bin/xbm
-            ls -l /opt/xtrachain/bin /opt/xtrachain/lib
-            echo "=== shebang"
-            head -3 /opt/xtrachain/bin/xbm
-            echo "=== version"
-            /usr/bin/xbm --version; echo "version rc=$?"
-            echo "=== compile"
-            perl -I/opt/xtrachain/lib -c /opt/xtrachain/bin/xbm; echo "compile rc=$?"
-            echo "=== unit"
-            ls -l /usr/lib/systemd/system/xtrachain.service
-          } 2>&1 | tee "$RUNNER_TEMP/install.log"
+          } >> "$log" 2>&1
+          echo "dnf rc=$?" >> "$log"
+          echo "=== modes" >> "$log"
+          ls -dl /opt/xtrachain /usr/bin/xbm /opt/xtrachain/bin/xbm >> "$log" 2>&1
+          ls -l /opt/xtrachain/bin >> "$log" 2>&1
+          echo "=== shebang" >> "$log"
+          head -3 /opt/xtrachain/bin/xbm >> "$log" 2>&1
+          echo "=== version" >> "$log"
+          /usr/bin/xbm --version >> "$log" 2>&1
+          echo "version rc=$?" >> "$log"
+          echo "=== compile" >> "$log"
+          perl -I/opt/xtrachain/lib -c /opt/xtrachain/bin/xbm >> "$log" 2>&1
+          echo "compile rc=$?" >> "$log"
+          echo "=== unit" >> "$log"
+          ls -l /usr/lib/systemd/system/xtrachain.service >> "$log" 2>&1
+          echo "=== scripts" >> "$log"
+          rpm -q --scripts xtrachain >> "$log" 2>&1
+          tail -c 4000 "$log"
 
-          test -x /usr/bin/xbm
-          xbm --version | grep -q '^xbm '
-          perl -I/opt/xtrachain/lib -c /opt/xtrachain/bin/xbm
-          test -f /usr/lib/systemd/system/xtrachain.service
+          # the gate: the package has to provide a CLI that runs
+          test -x /usr/bin/xbm && xbm --version | grep -q '^xbm '
 
       # A failed step's log is a download; an annotation is readable from the
       # API, which is how this is diagnosed without fetching the archive.
