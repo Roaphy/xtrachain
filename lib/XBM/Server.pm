@@ -499,6 +499,7 @@ sub api_config {
     }
 
     $self->{config} = $new;
+    $self->{xtrabackup_version} = undef;    # the binary or its path may have changed
     $self->{log}->info('configuration saved from the UI');
     return $self->respond_json($client, 200, { ok => 1, config => $self->state->{config} });
 }
@@ -556,6 +557,7 @@ sub state {
             backup_root    => $config->backup_root,
             datadir        => $config->datadir,
             defaults_file  => $config->defaults_file,
+            socket         => $config->socket,
             user           => $config->user,
             log_file       => $config->log_file,
             xtrabackup_bin => $config->xtrabackup_bin,
@@ -590,14 +592,24 @@ sub xtrabackup_version {
     my $self = shift;
     return $self->{xtrabackup_version} if defined $self->{xtrabackup_version};
 
+    my $bin = $self->config->xtrabackup_bin;
     my $run = XBM::Run->new(log => $self->log);
-    my ($out, $rc) = $run->capture($self->config->xtrabackup_bin, '--version');
-    my $version = 'not found';
-    if ($rc == 0 && $out && @$out) {
-        $version = join ' ', @$out;
-        $version =~ s/\s+/ /g;
-        $version =~ s/\s+\z//;
-        $version = substr($version, 0, 120);
+    my ($out, $rc) = $run->capture($bin, '--version');
+
+    my $text = join ' ', grep { defined } @{ $out || [] };
+    $text =~ s/\s+/ /g;
+    $text =~ s/\A\s+//;
+    $text =~ s/\s+\z//;
+
+    # xtrabackup prints a note line and then "xtrabackup version 8.0.35-31 based
+    # on MySQL server 8.0.35 ..." -- that line is the version, not the whole output.
+    my $version;
+    if ($text =~ /(xtrabackup version \S+(?: based on MySQL server \S+)?)/) {
+        $version = $1;
+    } elsif ($rc == 0 && length $text) {
+        $version = substr($text, 0, 120);
+    } else {
+        $version = "$bin: not runnable";
     }
     return $self->{xtrabackup_version} = $version;
 }
