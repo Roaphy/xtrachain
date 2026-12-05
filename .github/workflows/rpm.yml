@@ -14,7 +14,9 @@ jobs:
     container: rockylinux:9
     steps:
       - name: Install the build tools
-        run: dnf -y install rpm-build git tar gzip findutils perl perl-JSON-PP
+        run: >
+          dnf -y install rpm-build git tar gzip findutils
+          perl-interpreter perl-JSON-PP perl-Digest perl-MIME-Base64 openssl
 
       - uses: actions/checkout@v4
 
@@ -28,12 +30,15 @@ jobs:
           rpm -qip rpmbuild/RPMS/noarch/xtrachain-*.rpm
           rpm -qlp rpmbuild/RPMS/noarch/xtrachain-*.rpm
 
-      - name: Install it into a scratch root and smoke-test the CLI
+      - name: Install it and smoke-test the CLI
         run: |
           set -e
+          rpm -qpR rpmbuild/RPMS/noarch/xtrachain-*.rpm
           dnf -y install rpmbuild/RPMS/noarch/xtrachain-*.rpm
           xbm --version
           perl -c /opt/xtrachain/bin/xbm
+          test -f /usr/lib/systemd/system/xtrachain.service
+          systemd-analyze verify /usr/lib/systemd/system/xtrachain.service || true
 
       - uses: actions/upload-artifact@v4
         with:
