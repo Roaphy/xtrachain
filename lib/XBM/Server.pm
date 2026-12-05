@@ -316,6 +316,7 @@ sub api_restore {
     }
 
     my $preserve = exists $json->{preserve} ? ($json->{preserve} ? 1 : 0) : undef;
+    my $restart  = exists $json->{restart} ? ($json->{restart} ? 1 : 0) : undef;
     my $label = defined $at
         ? 'restore to ' . strftime('%Y-%m-%d %H:%M', localtime($at))
         : 'restore into ' . $datadir;
@@ -327,6 +328,7 @@ sub api_restore {
             my %args = (backup => $name, datadir => $datadir, verify => $verify);
             $args{at} = $at if defined $at;
             $args{preserve} = $preserve if defined $preserve;
+            $args{restart} = $restart if defined $restart;
             return $backup->restore(%args);
         },
         force => $force,
@@ -435,7 +437,7 @@ sub api_config {
     delete $raw{password_env};   # obsolete: the password itself is stored encrypted
 
     for my $key (qw(backup_root datadir defaults_file user log_file
-                    xtrabackup_bin compress stage_root state_dir)) {
+                    xtrabackup_bin compress stage_root state_dir datadir_owner)) {
         next unless exists $json->{$key};
         $raw{$key} = $json->{$key};
     }
@@ -445,6 +447,13 @@ sub api_config {
     if (exists $json->{extra_args}) {
         my $value = $json->{extra_args};
         $raw{extra_args} = ref $value eq 'ARRAY'
+            ? [ grep { defined && length } @$value ]
+            : [ grep { length } split /\s*,\s*/, ($value // '') ];
+    }
+
+    if (exists $json->{mysql_restart_command}) {
+        my $value = $json->{mysql_restart_command};
+        $raw{mysql_restart_command} = ref $value eq 'ARRAY'
             ? [ grep { defined && length } @$value ]
             : [ grep { length } split /\s*,\s*/, ($value // '') ];
     }
@@ -572,6 +581,8 @@ sub state {
             stage_root     => $config->stage_root,
             state_dir      => $config->state_dir,
             restore_backup => $config->restore_backup,
+            datadir_owner  => $config->datadir_owner,
+            mysql_restart_command => [ $config->mysql_restart_command ],
             ui             => $config->ui,
         },
         backups => \@backups,
@@ -582,6 +593,7 @@ sub state {
             last_full    => $sched->data->{last_full},
             last_inc     => $sched->data->{last_inc},
             failed_at    => $sched->data->{failed_at},
+            full_required => $sched->full_required,
             next_inc_at  => $sched->next_inc_at($settings),
             next_full_at => $sched->next_full_at($settings),
         },
