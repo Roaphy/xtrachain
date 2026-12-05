@@ -6,7 +6,18 @@ use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
 use XBMTest qw(workspace write_config slurp);
+use XBM::Config;
 use XBM::Passwd;
+use XBM::Server;
+
+# A log that only remembers, so the server can be built without a terminal.
+package StubLog;
+sub new  { bless { warnings => [] }, shift }
+sub info { 1 }
+sub warn { my ($self, $message) = @_; push @{ $self->{warnings} }, $message; 1 }
+sub debug { 1 }
+sub error { 1 }
+package main;
 
 my $ws   = workspace();
 my $dir  = File::Spec->catdir($ws, 'state');
@@ -103,5 +114,24 @@ is($rc, 0, 'the password can be set again');
 my $help = `"$^X" "$cli" --help 2>&1`;
 like($help, qr/^\s+passwd\s/m, 'the help lists the command');
 like($help, qr/--user NAME/, 'and the option to set the login name');
+
+# A record the service cannot read must never be replaced by the default: that
+# would quietly reopen the login as admin/admin.
+{
+    my $state = File::Spec->catdir($ws, 'state-broken');
+    File::Path::make_path($state) unless -d $state;
+    my $broken = XBM::Passwd::path($state);
+    open my $fh, '>', $broken or die "cannot write $broken: $!\n";
+    print {$fh} "not a record\n";
+    close $fh;
+
+    my $log    = StubLog->new;
+    my $config = XBM::Config->new({ backup_root => $ws, state_dir => $state }, $conf);
+    my $server = XBM::Server->new(config => $config, log => $log, assets => $ws);
+
+    ok(!defined $server->credentials, 'a corrupt record yields no credentials');
+    is(slurp($broken), "not a record\n", 'and is left exactly as it was');
+    ok(scalar @{ $log->{warnings} }, 'the failure is logged');
+}
 
 done_testing();

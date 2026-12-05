@@ -248,7 +248,9 @@ sub own_state_file {
     return 0 unless $> == 0;
     my @stat = stat $dir;
     return 0 unless @stat;
-    return chown $stat[4], $stat[5], $file ? 1 : 0;
+    # The parentheses matter: without them the ternary is part of the argument
+    # list and root ends up chowning a file descriptor instead.
+    return chown($stat[4], $stat[5], $file) ? 1 : 0;
 }
 
 sub parse_at {

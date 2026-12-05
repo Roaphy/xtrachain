@@ -70,9 +70,23 @@ sub credentials {
     my $ui   = $self->config->ui;
     return undef if defined $ui->{auth_token} && length $ui->{auth_token};
 
-    my $file   = $self->passwd_file;
+    my $file = $self->passwd_file;
+    return undef unless defined $file && length $file;
+
     my $record = XBM::Passwd::load($file);
     return $record if $record;
+
+    # A record that is there but unreadable or corrupt must not be replaced:
+    # that would quietly turn the login back into the default admin/admin. Say
+    # so once, and refuse every login until it is fixed.
+    if (-e $file) {
+        if (!$self->{warned_passwd}) {
+            $self->{warned_passwd} = 1;
+            $self->log->warn("cannot read the UI password file $file; fix its owner"
+                . ' and mode, or reset it with: xtrachain passwd');
+        }
+        return undef;
+    }
 
     my $new = eval { XBM::Passwd::ensure($file, $ui->{user}) };
     if (!$new) {

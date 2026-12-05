@@ -1,6 +1,6 @@
 Name:           xtrachain
 Version:        1.1.1
-Release:        5%{?dist}
+Release:        6%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
 License:        MIT
@@ -143,6 +143,14 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-6
+- Fix the ownership of the UI password file after `xtrachain passwd` runs as
+  root: a misplaced ternary made the chown act on the wrong thing, so the
+  service could not read the record.
+- The service no longer replaces a password file it cannot read with the
+  default admin/admin; it logs the problem and refuses the login until the file
+  is fixed or reset with `xtrachain passwd`.
+
 * Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-5
 - `xtrachain passwd` and the other commands find the packaged config in
   /etc/xtrachain/xtrachain.json without -c, so setting the UI password from a
