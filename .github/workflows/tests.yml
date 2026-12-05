@@ -1,0 +1,37 @@
+name: tests
+
+# Runs on every commit pushed to any branch, and on every pull request, so a
+# change to the backup or restore path cannot land untested.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  perl:
+    name: perl ${{ matrix.perl }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        perl: ['5.36', '5.38', 'latest']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the requested perl
+        uses: shogo82148/actions-setup-perl@v1
+        with:
+          perl-version: ${{ matrix.perl }}
+
+      - name: Compile every module and the CLI
+        run: |
+          set -e
+          for file in bin/xbm lib/XBM/*.pm; do
+            perl -Ilib -c "$file"
+          done
+
+      - name: Run the test suite
+        run: prove -Ilib -It/lib -r t
+
+      - name: Show the tool's version
+        run: perl bin/xbm --version
