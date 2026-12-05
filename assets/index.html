@@ -166,12 +166,15 @@
       <label for="restore-preserve" style="margin:0">Keep the current datadir as <span class="mono">datadir.pre-restore-TIMESTAMP</span></label></div>
     <div class="check"><input type="checkbox" id="restore-verify" checked>
       <label for="restore-verify" style="margin:0">Run integrity checks first</label></div>
+    <div class="check"><input type="checkbox" id="restore-restart" checked>
+      <label for="restore-restart" style="margin:0">Start MySQL again when the copy is done</label></div>
     <div class="check"><input type="checkbox" id="restore-force">
       <label for="restore-force" style="margin:0">Overwrite a non-empty datadir (force)</label></div>
-    <p class="muted" style="font-size:12.5px;margin:10px 0 14px">
-      The chain is prepared on a staged copy, then copied back. Your live chain keeps taking increments.
-      Stop MySQL before restoring into its real datadir.
+    <p class="muted" style="font-size:12.5px;margin:10px 0 0">
+      The chain is prepared on a staged copy, then copied back; your live chain keeps taking increments.
+      A restore ends the chain, so the next backup will be a full one.
     </p>
+    <p class="muted" style="font-size:12.5px;margin:6px 0 14px" id="restart-hint"></p>
     <button class="accent" id="restore-go">Restore now</button>
   </section>
 
@@ -182,6 +185,10 @@
         <input type="text" id="c-backup_root" placeholder="/var/backups/mysql"></div>
       <div class="field"><label for="c-datadir">Default restore datadir</label>
         <input type="text" id="c-datadir" placeholder="/var/lib/mysql"></div>
+      <div class="field"><label for="c-mysql_restart_command">Restart MySQL after a restore (command, comma separated; empty = never)</label>
+        <input type="text" id="c-mysql_restart_command" placeholder="/usr/bin/systemctl, restart, mysqld"></div>
+      <div class="field"><label for="c-datadir_owner">Owner of a restored datadir (optional, e.g. mysql:mysql)</label>
+        <input type="text" id="c-datadir_owner" placeholder="mysql:mysql"></div>
       <div class="row">
         <div class="field"><label for="c-xtrabackup_bin">xtrabackup binary</label>
           <input type="text" id="c-xtrabackup_bin" placeholder="xtrabackup"></div>
@@ -342,6 +349,14 @@ function render() {
     $('sched-info').appendChild(row);
   }
 
+  if (s.full_required) {
+    const reset = document.createElement('div');
+    reset.className = 'sched-line';
+    reset.style.color = 'var(--warn)';
+    reset.textContent = 'chain reset (' + s.full_required + ') — the next backup will be a full one';
+    $('sched-info').appendChild(reset);
+  }
+
   renderBackups();
   if (!formFilled) fillForm();
   refreshLog();
@@ -441,6 +456,8 @@ function fillForm() {
   const c = state.config;
   $('c-backup_root').value = c.backup_root || '';
   $('c-datadir').value = c.datadir || '';
+  $('c-mysql_restart_command').value = (c.mysql_restart_command || []).join(', ');
+  $('c-datadir_owner').value = c.datadir_owner || '';
   $('c-xtrabackup_bin').value = c.xtrabackup_bin || 'xtrabackup';
   $('c-defaults_file').value = c.defaults_file || '';
   $('c-user').value = c.user || '';
@@ -532,6 +549,14 @@ function openRestore(b, withPoint) {
     ? 'restore point ' + new Date(restoreAt * 1000).toLocaleString() + ' → nearest backup'
     : null);
   if (!$('restore-datadir').value) $('restore-datadir').value = state.config.datadir || '';
+
+  const cmds = state.config.mysql_restart_command || [];
+  $('restore-restart').disabled = !cmds.length;
+  $('restore-restart').checked = !!cmds.length;
+  $('restart-hint').textContent = cmds.length
+    ? 'MySQL will be started again with: ' + cmds.join(' ')
+    : 'No restart command configured: set one under Configuration, or start MySQL yourself afterwards.';
+
   $('restore-card').scrollIntoView({ block: 'center' });
 }
 
@@ -607,7 +632,8 @@ $('restore-go').onclick = async () => {
     datadir,
     force: $('restore-force').checked,
     verify: $('restore-verify').checked,
-    preserve: $('restore-preserve').checked
+    preserve: $('restore-preserve').checked,
+    restart: $('restore-restart').checked
   };
   if (restoreAt) { payload.at = restoreAt; } else { payload.backup = selected ? selected.name : null; }
   try {
@@ -645,6 +671,8 @@ $('btn-save').onclick = async () => {
     user: $('c-user').value.trim(),
     compress: $('c-compress').value,
     stage_root: $('c-stage_root').value.trim(),
+    datadir_owner: $('c-datadir_owner').value.trim(),
+    mysql_restart_command: $('c-mysql_restart_command').value.trim(),
     extra_args: $('c-extra_args').value,
     parallel: $('c-parallel').value ? Number($('c-parallel').value) : null,
     retention: {},
