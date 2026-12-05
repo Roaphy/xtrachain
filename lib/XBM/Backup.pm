@@ -203,11 +203,19 @@ sub chain_for {
     }
     die "no backup named $name under " . $self->root . "\n" if $index < 0;
 
-    my $start = 0;
+    # The chain starts at the newest *finished* full backup: a failed full or
+    # increment carries no data, so it can neither be a base nor be prepared.
+    my $start = -1;
     for my $i (reverse 0 .. $index) {
-        if ($entries->[$i]{type} eq 'full') { $start = $i; last }
+        next unless $entries->[$i]{type} eq 'full';
+        next unless $self->restorable($entries->[$i]);
+        $start = $i;
+        last;
     }
-    return [ @$entries[ $start .. $index ] ];
+    die "no finished full backup before $name, so it cannot be restored\n"
+        if $start < 0;
+
+    return [ grep { $self->restorable($_) } @$entries[ $start .. $index ] ];
 }
 
 # ---------------------------------------------------------------- commands --
@@ -386,6 +394,10 @@ sub _prepare_dirs {
 
 sub prepare {
     my ($self, $name) = @_;
+    my $entry = $self->find($name);
+    die "$name did not finish, so it has nothing to prepare\n"
+        unless $self->restorable($entry);
+
     my $chain = $self->chain_for($name);
     my $base  = $chain->[0];
 
@@ -743,6 +755,9 @@ sub restore {
     }
 
     my $entry = $self->find($name) or die "no backup named $name\n";
+    die "$name did not finish (status $entry->{meta}{status}), so it cannot be restored\n"
+        unless $self->restorable($entry);
+
     my $chain = $self->chain_for($name);
     my $base  = $chain->[0];
 
