@@ -171,7 +171,7 @@ like($body, qr/first sign-in/, 'and the first-sign-in wording');
 ($status, $body) = $post->('/password', { new => 'short', confirm => 'short' },
     cookie => $cookie, header => 1);
 is($status, 422, 'a short password is refused');
-like($body, qr/at least 8/, 'and says why');
+like($body, qr/at least 10/, 'and says why');
 
 ($status) = $post->('/password', { new => 'wonderful-9', confirm => 'wonderful-8' },
     cookie => $cookie, header => 1);
@@ -206,7 +206,7 @@ is($status, 401, 'the default password no longer works over basic auth');
 is($status, 200, 'the new password does, for scripts that use -u');
 
 # A password with characters outside ASCII, the way a browser sends it.
-my $unicode = "w\x{f6}rd-long-\x{663}\x{664}";
+my $unicode = "W\x{f6}rd-long-\x{663}\x{664}9";
 my $bytes   = $unicode;
 utf8::encode($bytes);
 
@@ -232,6 +232,23 @@ like($headers->{'set-cookie'}, qr/Max-Age=0/, 'and clears the cookie');
 
 ($status) = request('GET', '/api/state', cookie => $cookie);
 is($status, 401, 'the old session is dead');
+
+# A script signed in with basic auth has no session of its own: the change must
+# hand it one, or it would have to sign in again for no reason.
+($status, $body, $headers) = $post->('/password',
+    { new => 'script-chosen-9', confirm => 'script-chosen-9' },
+    auth => basic('admin', $bytes), header => 1);
+is($status, 200, 'a change over basic auth is accepted');
+my ($script_cookie) = ($headers->{'set-cookie'} || '') =~ /\A(xbm_session=[^;]+)/;
+ok($script_cookie, 'and it returns a session cookie');
+
+($status) = request('GET', '/api/state', cookie => $script_cookie);
+is($status, 200, 'which opens the API straight away');
+
+($status, $body) = $post->('/password', { new => 'admin123456', confirm => 'admin123456' },
+    cookie => $script_cookie, header => 1);
+is($status, 422, 'a long but simple password is refused');
+like($body, qr/mix at least 3/, 'and says what is missing');
 
 stop_server();
 done_testing();

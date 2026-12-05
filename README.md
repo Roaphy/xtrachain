@@ -50,7 +50,7 @@ xtrabackup --version
 cd /tmp
 curl -fLO https://github.com/Roaphy/xtrachain/releases/download/v1.1.1/xtrachain-rpm.zip
 python3 -m zipfile -e xtrachain-rpm.zip .
-sudo dnf -y install ./xtrachain-1.1.1-8.el9.noarch.rpm
+sudo dnf -y install ./xtrachain-1.1.1-9.el9.noarch.rpm
 ```
 
 `dnf -y install ./file.rpm` and `dnf -y upgrade ./file.rpm` both work; use
@@ -165,6 +165,11 @@ answers `password change required`: the first page after signing in is **Set a
 new password**, and the rest of the UI is served once one is saved. Saving it
 keeps you signed in, so the UI opens straight away instead of asking again.
 
+The new password needs **at least 10 characters, mixing three of**: lower case,
+upper case, digits, symbols. `admin123` is refused; `Xtra-backup-2026` is fine.
+The same rule applies to `xtrachain passwd`. The stored record lives outside the
+package, so an upgrade never resets it.
+
 A sign-in lasts 12 hours and is renewed as you use the UI; `/logout` ends it.
 Scripts can still use HTTP basic auth (`curl -u admin:the-password …`), which
 creates no session.
@@ -206,6 +211,10 @@ In the UI: **Full backup**. Or:
 ```bash
 sudo -u xtrachain xtrachain -c /etc/xtrachain/xtrachain.json full
 ```
+
+Every job answers with a notice at the top right: green **finished**, red
+**failed**, cleared on its own after a few seconds, and the job log is one click
+away when something goes wrong.
 
 Then **Validate** the row: it stages and prepares the chain and reports that it
 is restorable.
@@ -300,7 +309,7 @@ restarted and prints the command to run.
 cd /tmp
 curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-rpm.zip
 python3 -m zipfile -e xtrachain-rpm.zip .
-sudo dnf -y upgrade ./xtrachain-1.1.1-8.el9.noarch.rpm
+sudo dnf -y upgrade ./xtrachain-1.1.1-9.el9.noarch.rpm
 sudo systemctl restart xtrachain
 ```
 
@@ -463,7 +472,7 @@ sudo dnf install -y rpm-build git tar gzip
 git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
 packaging/build-rpm.sh
-sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-1.1.1-8.*.rpm
+sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-1.1.1-9.*.rpm
 ```
 
 The spec is the source of truth for the version. CI builds the same package on

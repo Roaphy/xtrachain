@@ -101,10 +101,24 @@
             color: #b9c6d4; white-space: pre-wrap; word-break: break-word; }
   .muted { color: var(--muted); }
   .empty { color: var(--muted); font-size: 13.5px; padding: 8px 0; }
-  #toast { position: fixed; right: 18px; bottom: 18px; max-width: 460px; background: #21262d;
-           border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px;
-           padding: 10px 14px; font-size: 13.5px; display: none; z-index: 20; white-space: pre-wrap; }
-  #toast.bad { border-left-color: var(--bad); }
+  /* Notices float over the page, top right: a backup result must be seen, not
+     hunted for under a button. Green means done, red means failed. */
+  .toasts { position: fixed; top: 14px; right: 18px; z-index: 40; display: flex;
+            flex-direction: column; gap: 8px; max-width: 380px; }
+  .toast { display: flex; gap: 10px; align-items: flex-start; background: #1c2530;
+           border: 1px solid var(--accent-dim); border-left: 4px solid var(--accent);
+           border-radius: 8px; padding: 10px 12px; box-shadow: 0 6px 20px rgba(0,0,0,.45);
+           font-size: 13.5px; color: #e6edf3; animation: toast-in .18s ease-out; }
+  .toast.bad { border-color: #5c1a17; border-left-color: var(--bad); background: #2a1b1a; }
+  .toast .dot { font-weight: 700; color: var(--accent); line-height: 1.4; }
+  .toast.bad .dot { color: var(--bad); }
+  .toast .msg { font-weight: 600; }
+  .toast .sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .toast .x { margin-left: auto; background: none; border: 0; color: var(--muted);
+              font-size: 16px; line-height: 1; cursor: pointer; padding: 0 2px; }
+  .toast .x:hover { color: #e6edf3; }
+  .toast.out { opacity: 0; transition: opacity .3s ease-in; }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
   .restore-head { display: flex; gap: 10px; align-items: baseline; margin-bottom: 12px; }
   .restore-head strong { font-family: var(--mono); font-size: 14px; }
   .kv { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-bottom: 12px; }
@@ -288,19 +302,65 @@
   <span>MIT licence</span>
 </footer>
 
-<div id="toast"></div>
+<div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
 
 <script>
 const $ = (id) => document.getElementById(id);
-let state = null, selected = null, formFilled = false, toastTimer = null;
+let state = null, selected = null, formFilled = false, watchedJob = null;
 
-function toast(message, bad) {
-  const el = $('toast');
-  el.textContent = message;
-  el.className = bad ? 'bad' : '';
-  el.style.display = 'block';
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.style.display = 'none'; }, bad ? 12000 : 4000);
+function toast(message, bad, detail) {
+  const box = $('toasts');
+  const el = document.createElement('div');
+  el.className = 'toast' + (bad ? ' bad' : '');
+  el.setAttribute('role', bad ? 'alert' : 'status');
+
+  const dot = document.createElement('span');
+  dot.className = 'dot';
+  dot.textContent = bad ? '\u2715' : '\u2713';
+
+  const body = document.createElement('div');
+  const msg = document.createElement('div');
+  msg.className = 'msg';
+  msg.textContent = message;
+  body.appendChild(msg);
+  if (detail) {
+    const sub = document.createElement('div');
+    sub.className = 'sub';
+    sub.textContent = detail;
+    body.appendChild(sub);
+  }
+
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'x';
+  close.setAttribute('aria-label', 'Dismiss');
+  close.textContent = '\u00d7';
+  close.onclick = () => el.remove();
+
+  el.append(dot, body, close);
+  box.appendChild(el);
+  while (box.children.length > 5) box.firstChild.remove();
+
+  // It clears itself: four seconds is enough to read one good line, a failure
+  // stays long enough to be acted on.
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 320); },
+             bad ? 12000 : 5000);
+  return el;
+}
+
+// A job this page started is reported when it leaves the running slot, so the
+// reader is told that it finished or failed without watching the log panel.
+function reportFinished() {
+  if (!watchedJob) return;
+  if (state.job && state.job.id === watchedJob) return;
+  const done = (state.history || []).find((job) => job.id === watchedJob);
+  if (!done) return;
+  watchedJob = null;
+  const label = done.label || done.kind || 'job';
+  const took = done.seconds ? ' in ' + dur(done.seconds) : '';
+  const title = label.charAt(0).toUpperCase() + label.slice(1);
+  if (done.status === 'ok') toast(title + ' finished' + took, false, 'The backup list and the log are up to date.');
+  else toast(title + ' failed' + took, true, 'Open the Job log panel for the reason.');
 }
 
 async function api(path, body) {
@@ -596,6 +656,7 @@ async function refresh() {
     const res = await fetch('/api/state');
     state = await res.json();
     render();
+    reportFinished();
   } catch (e) {
     setStatus('disconnected: ' + e.message, 'bad');
   }
@@ -603,10 +664,19 @@ async function refresh() {
 
 async function run(action, backup) {
   try {
-    if (action === 'validate') { await api('/api/validate', { backup }); toast('Validation started for ' + backup); }
-    if (action === 'full') { await api('/api/backup', { type: 'full' }); toast('Full backup started'); }
-    if (action === 'inc') { await api('/api/backup', { type: 'inc' }); toast('Incremental backup started'); }
-    refresh();
+    if (action === 'validate') {
+      await api('/api/validate', { backup });
+      toast('Validation started for ' + backup, false, 'The result appears here when it ends.');
+      refresh();
+      return;
+    }
+    if (action === 'full' || action === 'inc') {
+      const kind = action === 'inc' ? 'Incremental' : 'Full';
+      const job = await api('/api/backup', { type: action });
+      watchedJob = job.id || null;
+      toast(kind + ' backup started', false, 'You will be told here how it went.');
+      refresh();
+    }
   } catch (e) { toast(e.message, true); }
 }
 

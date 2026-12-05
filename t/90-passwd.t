@@ -69,7 +69,7 @@ ok(!defined XBM::Passwd::load(File::Spec->catfile($dir, 'missing.json')),
 
 # A password with characters outside ASCII has to round-trip whichever form it
 # arrives in: JSON::PP hands back characters, a browser sends UTF-8 bytes.
-my $unicode = "p\x{e4}ssw\x{f6}rd-\x{663}";
+my $unicode = "P\x{e4}ssw\x{f6}rd-long-\x{663}";
 my $wide    = XBM::Passwd::record('admin', $unicode);
 ok(XBM::Passwd::verify($wide, 'admin', $unicode),
     'a UTF-8 password verifies as characters');
@@ -82,7 +82,12 @@ ok(!XBM::Passwd::verify($wide, 'admin', 'psswrd'),
 
 # ---------------------------------------------------------- password policy ---
 
-like(XBM::Passwd::problem('short'), qr/at least 8/, 'a short password is refused');
+like(XBM::Passwd::problem('short'), qr/at least 10/, 'a short password is refused');
+like(XBM::Passwd::problem('admin123456'), qr/mix at least 3/,
+    'a long but simple password is refused');
+like(XBM::Passwd::problem('lowercaseonly'), qr/mix at least 3/,
+    'one kind of character is not enough');
+ok(!defined XBM::Passwd::problem('Xtra-backup-2026'), 'a mixed password is accepted');
 like(XBM::Passwd::problem('admin'), qr/default password/, 'the default cannot be kept');
 like(XBM::Passwd::problem("two\nlines"), qr/line break/, 'a line break is refused');
 like(XBM::Passwd::problem(''), qr/empty/, 'an empty password is refused');
@@ -122,7 +127,7 @@ like($out, qr/not the same/, 'and say so');
 
 ($rc, $out) = cli_passwd('short');
 is($rc, 2, 'a short password exits 2');
-like($out, qr/at least 8/, 'and says why');
+like($out, qr/at least 10/, 'and says why');
 
 # A name other than the stored one is allowed: the record carries the login.
 ($rc, $out) = cli_passwd('another-secret-4');

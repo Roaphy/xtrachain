@@ -21,7 +21,8 @@ use POSIX qw(strftime);
 
 my $ALGO       = 'pbkdf2-sha256';
 my $ITERATIONS = 120_000;
-my $MIN_LENGTH = 8;
+my $MIN_LENGTH  = 10;
+my $MIN_CLASSES = 3;
 my $DEFAULT_USER     = 'admin';
 my $DEFAULT_PASSWORD = 'admin';
 my $FILE             = 'ui-passwd.json';
@@ -29,6 +30,21 @@ my $FILE             = 'ui-passwd.json';
 sub default_user     { $DEFAULT_USER }
 sub default_password { $DEFAULT_PASSWORD }
 sub min_length       { $MIN_LENGTH }
+sub min_classes      { $MIN_CLASSES }
+
+# How many kinds of character a password uses: lower case, upper case, digits,
+# anything else. Length alone let admin123 through, so the count is part of the
+# rule. Judged on the bytes, so a non-ASCII letter counts as a symbol rather
+# than depending on the perl that reads it.
+sub _classes {
+    my $bytes = _bytes(shift);
+    my $kinds = 0;
+    $kinds++ if $bytes =~ /[a-z]/;
+    $kinds++ if $bytes =~ /[A-Z]/;
+    $kinds++ if $bytes =~ /[0-9]/;
+    $kinds++ if $bytes =~ /[^A-Za-z0-9]/;
+    return $kinds;
+}
 sub iterations       { $ITERATIONS }
 
 sub path {
@@ -143,12 +159,15 @@ sub problem {
     return 'the password is empty' unless length $password;
     return 'the default password cannot be kept: choose another one'
         if $password eq $DEFAULT_PASSWORD;
-    return 'the password must be at least ' . $MIN_LENGTH . ' characters'
-        if length($password) < $MIN_LENGTH;
     return 'the password must not contain a line break'
         if $password =~ /[\r\n]/;
+    return 'the password must be at least ' . $MIN_LENGTH . ' characters'
+        if length($password) < $MIN_LENGTH;
     return 'the password must be 1024 bytes or fewer'
         if length(_bytes($password)) > 1024;
+    return 'the password must mix at least ' . $MIN_CLASSES
+        . ' of: lower case, upper case, digits, symbols'
+        if _classes($password) < $MIN_CLASSES;
     return undef;
 }
 

@@ -1,6 +1,6 @@
 Name:           xtrachain
 Version:        1.1.1
-Release:        8%{?dist}
+Release:        9%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
 License:        MIT
@@ -143,6 +143,13 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-9
+- A new UI password must be at least 10 characters and mix three of lower
+  case, upper case, digits and symbols; admin123 is no longer accepted.
+- A password change hands back a session, so the UI opens straight away
+  instead of asking anyone to sign in again.
+- Backup and validation results appear as notices over the page: green when a
+  job finished, red when it failed, cleared on their own.
 * Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-8
 - The UI signs in on its own page instead of the browser's credential dialog.
   A form post sets an HttpOnly session cookie for 12 hours, so changing the

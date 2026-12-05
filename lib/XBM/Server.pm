@@ -531,7 +531,7 @@ sub _handle {
             unless ref $json eq 'HASH';
     }
 
-    return $self->api_password($client, $json) if $path eq '/password';
+    return $self->api_password($client, $json, \%headers) if $path eq '/password';
     return $self->api_nearest($client, $json)  if $path eq '/api/nearest';
     return $self->api_pitr($client, $json)     if $path eq '/api/pitr';
     return $self->api_backup($client, $json)   if $path eq '/api/backup';
@@ -691,7 +691,8 @@ sub _escape {
 }
 
 sub api_password {
-    my ($self, $client, $json) = @_;
+    my ($self, $client, $json, $headers) = @_;
+    $headers ||= {};
     my $ui = $self->config->ui;
 
     if (defined $ui->{auth_token} && length $ui->{auth_token}) {
@@ -728,14 +729,24 @@ sub api_password {
 
     $self->{auth_stamp} = undef;    # the cached hashes belong to the old password
     $self->log->info("the UI password for user $user was changed from the UI");
-    # The session stays valid, so the page goes straight back to the UI instead
-    # of asking the browser for credentials it does not have yet.
-    return $self->respond_json($client, 200, {
-        ok       => 1,
-        user     => $user,
-        redirect => '/',
-        message  => 'Password changed.',
-    });
+
+    # A form user already has a session and keeps it. A script that signed in
+    # with basic auth has none, so it gets one here: nobody should have to sign
+    # in again right after choosing a password.
+    my $session = $self->_session_user($headers);
+    my $extra   = '';
+    if (!defined $session || !length $session) {
+        $extra = $self->session_header($self->_new_session($user));
+    }
+
+    return $self->respond($client, 200, 'application/json; charset=utf-8',
+        JSON::PP->new->utf8->canonical->encode({
+            ok       => 1,
+            user     => $user,
+            redirect => '/',
+            message  => 'Password changed, and you are signed in.',
+        }),
+        $extra || ());
 }
 
 sub serve_log {
