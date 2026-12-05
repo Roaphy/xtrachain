@@ -378,6 +378,34 @@ instead (removed as soon as the command exits).
 
 ---
 
+## Tests
+
+Core Perl only, like the tool itself: `t/mock/xtrabackup` stands in for the real
+binary (including its habit of printing `--version` to stderr), so every backup,
+incremental, failure-recovery, restore, point-in-time and scheduling path runs
+without MySQL or Percona packages.
+
+```bash
+prove -Ilib -It/lib t          # the whole suite
+prove -Ilib -It/lib t/40-restore.t   # or one file
+```
+
+| file | covers |
+| --- | --- |
+| `t/10-config.t` | config validation, socket discovery, the encrypted password |
+| `t/20-backup.t` | full + incrementals, LSN continuity, no temp credential files left |
+| `t/30-failure-recovery.t` | a failed run never seeds or is restored; prepared chains refuse increments |
+| `t/40-restore.t` | restore by name and by moment, force guard, broken chain refused |
+| `t/50-schedule.t` | due/next times, pause, 5-minute failure backoff, persistence |
+| `t/60-crypto.t` | encrypt/decrypt round-trips, wrong key refused |
+| `t/70-cli.t` | every CLI command, exit codes, restore guards |
+| `t/80-api.t` | `/api/state`, `/api/pitr`, the `X-Requested-With` guard, validation |
+
+Every push and pull request runs the suite on three Perl versions — see
+`.github/workflows/tests.yml`.
+
+---
+
 ## Licence
 
 MIT — see [LICENSE](LICENSE).
