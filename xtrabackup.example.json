@@ -1,0 +1,15 @@
+{
+  "xtrabackup_bin": "xtrabackup",
+  "backup_root": "/var/backups/mysql",
+  "datadir": "/var/lib/mysql",
+  "defaults_file": "/etc/mysql/my.cnf",
+  "user": "backup",
+  "log_file": "/var/log/xbm/xbm.log",
+  "parallel": 2,
+  "compress": "none",
+  "extra_args": ["--no-version-check"],
+  "retention": {
+    "full_backups": 3,
+    "max_age_days": 14
+  }
+}
