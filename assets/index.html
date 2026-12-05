@@ -62,6 +62,21 @@
     height: 34px; line-height: 18px; }
   input[type=password], input[type=datetime-local] { font-family: inherit; }
   input[type=datetime-local] { -webkit-appearance: none; appearance: none; }
+  /* native pickers and their icons follow this, so they render light, not black */
+  input[type=datetime-local], input[type=password] { color-scheme: dark; }
+  input[type=datetime-local]::-webkit-calendar-picker-indicator {
+    filter: invert(1); opacity: .85; cursor: pointer; }
+  /* the browser's own reveal button is black on this background: we draw our own */
+  input[type=password]::-ms-reveal, input[type=password]::-ms-clear { display: none; }
+  .pw { display: flex; gap: 6px; }
+  .pw input { flex: 1 1 auto; }
+  .pw button { flex: 0 0 auto; width: 40px; height: 34px; padding: 0;
+               display: inline-flex; align-items: center; justify-content: center;
+               color: #e6edf3; background: #21262d; }
+  .pw button svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+  .pw button.on { color: var(--accent); border-color: var(--accent-dim); }
+  #sched-info { display: grid; gap: 4px; }
+  .sched-line { display: flex; gap: 14px; flex-wrap: wrap; }
   input:focus, select:focus { outline: none; border-color: var(--accent-dim); }
   .field { margin-bottom: 11px; }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -124,7 +139,7 @@
   </section>
 
   <section class="card" id="pitr-card">
-    <h2>Restore point in time <span class="hint">every backup, and the one closest to your moment</span></h2>
+    <h2>Restore point in time <span class="hint">the backup closest to your moment</span></h2>
     <div class="field">
       <label for="pitr-at">Date and time</label>
       <input type="datetime-local" id="pitr-at">
@@ -132,7 +147,7 @@
     <div style="display:flex;margin:-4px 0 12px">
       <button class="small" id="btn-pitr" type="button" style="margin-left:auto">Search</button>
     </div>
-    <div id="pitr-result" class="empty">Enter a date and time to list every backup with its distance from it. The nearest one is marked; on a tie the earlier backup wins.</div>
+    <div id="pitr-result" class="empty">Enter a date and time: the nearest backup is shown with how far it is from your moment. On a tie the earlier backup wins.</div>
   </section>
 
   <section class="card" id="restore-card" hidden>
@@ -177,8 +192,16 @@
         <div class="field"><label for="c-user">MySQL user</label>
           <input type="text" id="c-user" placeholder="backup"></div>
         <div class="field"><label for="c-password">MySQL password</label>
-          <input type="password" id="c-password" autocomplete="new-password"
-                 placeholder="leave empty to keep the saved one"></div>
+          <div class="pw">
+            <input type="password" id="c-password" autocomplete="off" spellcheck="false"
+                   autocapitalize="off"
+                   placeholder="leave empty to keep the saved one">
+            <button id="btn-eye" type="button" title="Show the password"
+                    aria-label="Show the password">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1.8 12S5.4 5.5 12 5.5 22.2 12 22.2 12 18.6 18.5 12 18.5 1.8 12 1.8 12Z"/><circle cx="12" cy="12" r="3.2"/></svg>
+            </button>
+          </div>
+        </div>
       </div>
       <div class="muted" id="password-row"
            style="font-size:12px;margin:-4px 0 12px;display:flex;gap:10px;align-items:baseline">
@@ -297,20 +320,26 @@ function render() {
   $('btn-inc').disabled = !!state.job;
 
   const s = state.schedule;
+  const when = (ts) => ts ? new Date(ts * 1000).toLocaleString() : 'never';
   $('sched-info').textContent = '';
-  const info = [
-    ['last full', s.last_full ? new Date(s.last_full * 1000).toLocaleString() : 'never'],
-    ['last inc', s.last_inc ? new Date(s.last_inc * 1000).toLocaleString() : 'never'],
-    ['next inc', s.enabled ? until(s.next_inc_at) : 'paused'],
-    ['next full', s.enabled ? until(s.next_full_at) : 'paused']
+  // Two lines: what happened, then what is coming.
+  const lines = [
+    [['last full', when(s.last_full)], ['last inc', when(s.last_inc)]],
+    [['next full', s.enabled ? until(s.next_full_at) : 'paused'],
+     ['next inc', s.enabled ? until(s.next_inc_at) : 'paused']]
   ];
-  for (const [k, v] of info) {
-    const span = document.createElement('span');
-    span.textContent = k + ' ';
-    const b = document.createElement('b');
-    b.textContent = v;
-    span.appendChild(b);
-    $('sched-info').appendChild(span);
+  for (const line of lines) {
+    const row = document.createElement('div');
+    row.className = 'sched-line';
+    for (const [k, v] of line) {
+      const span = document.createElement('span');
+      span.textContent = k + ' ';
+      const b = document.createElement('b');
+      b.textContent = v;
+      span.appendChild(b);
+      row.appendChild(span);
+    }
+    $('sched-info').appendChild(row);
   }
 
   renderBackups();
@@ -539,8 +568,9 @@ function renderPitr(r) {
   host.className = '';
   while (host.firstChild) host.removeChild(host.firstChild);
 
-  const nearest = r.backups.find(b => b.name === r.nearest) || null;
+  const nearest = r.backups.find(b => b.name === r.nearest) || { name: r.nearest };
 
+  // Only the nearest backup is offered: the rest are not what was asked for.
   const head = document.createElement('div');
   head.className = 'pitr-head';
   const label = document.createElement('span');
@@ -549,10 +579,11 @@ function renderPitr(r) {
   name.textContent = r.nearest;
   const detail = document.createElement('span');
   detail.className = 'muted';
-  detail.textContent = nearest
-    ? ' · ' + new Date(nearest.time * 1000).toLocaleString()
-      + ' · ' + r.nearest_delta_human + ' · LSN ' + (nearest.to_lsn || '?')
-    : '';
+  detail.textContent = (nearest.time
+      ? ' · ' + new Date(nearest.time * 1000).toLocaleString()
+      : '')
+    + ' · ' + r.nearest_delta_human
+    + ' · LSN ' + (nearest.to_lsn || '?');
   const go = document.createElement('button');
   go.className = 'small accent';
   go.style.marginLeft = 'auto';
@@ -564,61 +595,6 @@ function renderPitr(r) {
   };
   head.append(label, name, detail, go);
   host.appendChild(head);
-
-  const table = document.createElement('table');
-  const thead = document.createElement('thead');
-  const hr = document.createElement('tr');
-  for (const title of ['Time', 'Backup', 'Type', 'Distance', 'LSN']) {
-    const th = document.createElement('th');
-    th.textContent = title;
-    hr.appendChild(th);
-  }
-  thead.appendChild(hr);
-  table.appendChild(thead);
-
-  const body = document.createElement('tbody');
-  for (const b of r.backups) {
-    const tr = document.createElement('tr');
-    if (b.name === r.nearest) tr.className = 'nearest';
-
-    const when = document.createElement('td');
-    when.className = 'mono';
-    when.textContent = new Date(b.time * 1000).toLocaleString();
-    tr.appendChild(when);
-
-    const nm = document.createElement('td');
-    nm.className = 'mono';
-    nm.textContent = b.name;
-    if (b.name === r.nearest) {
-      const tag = document.createElement('span');
-      tag.className = 'tag ok';
-      tag.style.marginLeft = '8px';
-      tag.textContent = 'nearest';
-      nm.appendChild(tag);
-    }
-    tr.appendChild(nm);
-
-    const ty = document.createElement('td');
-    const tag = document.createElement('span');
-    tag.className = 'tag ' + b.type;
-    tag.textContent = b.type;
-    ty.appendChild(tag);
-    tr.appendChild(ty);
-
-    const dist = document.createElement('td');
-    dist.className = 'mono ' + (b.delta < 0 ? 'dist-before' : 'dist-after');
-    dist.textContent = b.delta === 0 ? 'exact' : b.delta_human;
-    tr.appendChild(dist);
-
-    const lsn = document.createElement('td');
-    lsn.className = 'mono';
-    lsn.textContent = b.to_lsn || '—';
-    tr.appendChild(lsn);
-
-    body.appendChild(tr);
-  }
-  table.appendChild(body);
-  host.appendChild(table);
 }
 
 $('btn-pitr').onclick = searchPointInTime;
@@ -640,6 +616,15 @@ $('restore-go').onclick = async () => {
                     : 'Restore started into ' + datadir);
     refresh();
   } catch (e) { toast(e.message, true); }
+};
+
+// The eye only switches masking: it never clears or changes the typed value.
+$('btn-eye').onclick = () => {
+  const input = $('c-password');
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  $('btn-eye').classList.toggle('on', show);
+  $('btn-eye').title = show ? 'Hide the password' : 'Show the password';
 };
 
 $('btn-clear-password').onclick = async () => {
@@ -677,6 +662,8 @@ $('btn-save').onclick = async () => {
     await api('/api/config', payload);
     if ($('c-password').value) {
       $('c-password').value = '';
+      $('c-password').type = 'password';
+      $('btn-eye').classList.remove('on');
       formFilled = false;
     }
     toast('Configuration saved');
