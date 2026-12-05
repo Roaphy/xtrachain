@@ -53,6 +53,17 @@ sub new {
         $data->{extra_args} = [];
     }
 
+    my $restart = $data->{mysql_restart_command};
+    if (defined $restart) {
+        die "mysql_restart_command must be a list of strings\n"
+            unless ref $restart eq 'ARRAY';
+        for my $arg (@$restart) {
+            die "mysql_restart_command must be a list of strings\n" if ref $arg;
+        }
+    } else {
+        $data->{mysql_restart_command} = [];
+    }
+
     my $retention = $data->{retention};
     if (defined $retention) {
         die "retention must be an object\n" unless ref $retention eq 'HASH';
@@ -88,7 +99,7 @@ sub new {
         }
     }
 
-    for my $key (qw(stage_root state_dir socket password_enc password_key_file)) {
+    for my $key (qw(stage_root state_dir socket password_enc password_key_file datadir_owner)) {
         die "$key must be a string\n" if defined $data->{$key} && ref $data->{$key};
     }
 
@@ -106,6 +117,13 @@ sub backup_root        { $_[0]{backup_root} }
 sub datadir            { $_[0]{datadir} }
 sub defaults_file      { $_[0]{defaults_file} }
 sub user               { $_[0]{user} }
+
+# Ownership handed to the restored datadir, e.g. "mysql:mysql".
+sub datadir_owner      { $_[0]{datadir_owner} }
+
+# How the manager is allowed to restart the database after a restore: an argv
+# list, never a shell string, so nothing in the config can be interpreted.
+sub mysql_restart_command { @{ $_[0]{mysql_restart_command} || [] } }
 sub log_file           { $_[0]{log_file} }
 sub parallel           { $_[0]{parallel} }
 sub compress           { $_[0]{compress} }

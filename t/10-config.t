@@ -84,6 +84,19 @@ like(error_of(ui => { port => 70000 }), qr/ui\.port must be a number between 1 a
 like(error_of(schedule => { inc_every_minutes => 'often' }),
     qr/schedule\.inc_every_minutes must be a whole number/, 'schedule numbers are checked');
 like(error_of(ui => 'nonsense'), qr/ui must be an object/, 'ui must be an object');
+like(error_of(mysql_restart_command => 'systemctl restart mysqld'),
+    qr/mysql_restart_command must be a list of strings/,
+    'the restart command must be an argv list, not a shell string');
+
+my $with_restart = XBM::Config->load(write_config($ws,
+    mysql_restart_command => ['/usr/bin/systemctl', 'restart', 'mysqld'],
+    datadir_owner        => 'mysql:mysql'));
+is_deeply([ $with_restart->mysql_restart_command ],
+    ['/usr/bin/systemctl', 'restart', 'mysqld'], 'the restart command is read back as argv');
+is($with_restart->datadir_owner, 'mysql:mysql', 'the datadir owner is read');
+
+my $plain = XBM::Config->load(write_config($ws));
+is_deeply([ $plain->mysql_restart_command ], [], 'no restart command by default');
 
 # ---------------------------------------------------------- password -------
 
