@@ -665,8 +665,10 @@ async function refresh() {
 async function run(action, backup) {
   try {
     if (action === 'validate') {
-      await api('/api/validate', { backup });
-      toast('Validation started for ' + backup, false, 'The result appears here when it ends.');
+      const job = await api('/api/validate', { backup });
+      watchedJob = job.id || null;
+      toast('Validation started' + (backup ? ' for ' + backup : ''), false,
+            'You will be told here how it went.');
       refresh();
       return;
     }
@@ -798,9 +800,11 @@ $('restore-go').onclick = async () => {
   };
   if (restoreAt) { payload.at = restoreAt; } else { payload.backup = selected ? selected.name : null; }
   try {
-    await api('/api/restore', payload);
+    const job = await api('/api/restore', payload);
+    watchedJob = job.id || null;
     toast(restoreAt ? 'Restore started for ' + new Date(restoreAt * 1000).toLocaleString()
-                    : 'Restore started into ' + datadir);
+                    : 'Restore started into ' + datadir, false,
+          'You will be told here how it went.');
     refresh();
   } catch (e) { toast(e.message, true); }
 };

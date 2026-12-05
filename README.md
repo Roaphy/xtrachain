@@ -50,7 +50,7 @@ xtrabackup --version
 cd /tmp
 curl -fLO https://github.com/Roaphy/xtrachain/releases/download/v1.1.1/xtrachain-rpm.zip
 python3 -m zipfile -e xtrachain-rpm.zip .
-sudo dnf -y install ./xtrachain-1.1.1-9.el9.noarch.rpm
+sudo dnf -y install ./xtrachain-1.1.1-10.el9.noarch.rpm
 ```
 
 `dnf -y install ./file.rpm` and `dnf -y upgrade ./file.rpm` both work; use
@@ -226,16 +226,25 @@ is restorable.
 The service runs as `xtrachain`, not `root` and not `mysql`. It is a member of
 the `mysql` group, which is enough to read the datadir.
 
-A restore replaces the datadir under a running server, so the last steps are
-giving the restored files back to `mysql` and restarting the service. The
-package grants exactly those two commands:
+A restore replaces the datadir under a running server, and the directory above
+the datadir belongs to `root`, so the steps are moving the old datadir aside,
+giving the restored files back to `mysql`, and restarting the service. The
+package grants exactly those three commands:
 
 ```bash
 sudo cat /etc/sudoers.d/xtrachain
 # xtrachain ALL=(root) NOPASSWD: /usr/bin/systemctl restart mysqld, ...
+# xtrachain ALL=(root) NOPASSWD: /usr/libexec/xtrachain-datadir move-aside /*
 # xtrachain ALL=(root) NOPASSWD: /usr/bin/chown -R mysql\:mysql /var/lib/mysql
 sudo visudo -cf /etc/sudoers.d/xtrachain     # syntax check
 ```
+
+`xtrachain-datadir move-aside /var/lib/mysql-data/mysql` renames the datadir to
+`…pre-restore-<stamp>` and puts an empty directory back, which is what
+`--copy-back` needs. It refuses a path that is not a real directory (and it is
+the only command of its kind the service may run as root). Validation reports
+whether that swap is possible, so **Validate** passing means the chain can also
+be restored.
 
 If `datadir` is not `/var/lib/mysql`, change the path on the `chown` line to
 match, and the service name on the `systemctl` line if it is not `mysqld`:
@@ -309,7 +318,7 @@ restarted and prints the command to run.
 cd /tmp
 curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-rpm.zip
 python3 -m zipfile -e xtrachain-rpm.zip .
-sudo dnf -y upgrade ./xtrachain-1.1.1-9.el9.noarch.rpm
+sudo dnf -y upgrade ./xtrachain-1.1.1-10.el9.noarch.rpm
 sudo systemctl restart xtrachain
 ```
 
@@ -472,7 +481,7 @@ sudo dnf install -y rpm-build git tar gzip
 git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
 packaging/build-rpm.sh
-sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-1.1.1-9.*.rpm
+sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-1.1.1-10.*.rpm
 ```
 
 The spec is the source of truth for the version. CI builds the same package on

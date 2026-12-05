@@ -193,4 +193,99 @@ is($backup->restore(backup => $inc->{name}, verify => 1, datadir => $clean), 1,
 ok(!-e File::Spec->catfile($clean, 'xtrabackup_checkpoints'),
     'and nothing was written into the target');
 
+# ---------------------------------------- swapping the live datadir -------
+# On a real host the directory above the datadir belongs to root, so the rename
+# a restore needs is refused to the service account; validation passed and the
+# restore died at exactly that step. The packaged helper does that one move.
+
+my $helper = File::Spec->catfile($FindBin::Bin, File::Spec->updir(),
+                                 'packaging', 'xtrachain-datadir');
+
+if ($^O =~ /MSWin32|cygwin|msys/i) {
+    ok(1, 'the datadir swap is tested on a POSIX host');
+} else {
+    ok(-f $helper, 'the package ships the datadir helper');
+
+    # The helper's own guard rails, before anything uses it.
+    my $root_rc = system('sh', $helper, 'move-aside', '/');
+    is($root_rc >> 8, 2, 'the helper refuses to move the root directory');
+    my $rel_rc = system('sh', $helper, 'move-aside', 'relative/dir');
+    is($rel_rc >> 8, 2, 'the helper refuses a relative path');
+    my $arg_rc = system('sh', $helper, 'move-aside');
+    isnt($arg_rc, 0, 'the helper wants an action and a datadir');
+
+    # A directory it is allowed to move, under a parent this account owns.
+    my $home = File::Spec->catdir($ws, 'swap');
+    mkdir $home or die "cannot create $home: $!\n";
+    my $live = File::Spec->catdir($home, 'mysql');
+    mkdir $live or die "cannot create $live: $!\n";
+    open my $data, '>', File::Spec->catfile($live, 'ibdata1')
+        or die "cannot write the fake datadir: $!\n";
+    print {$data} "pages\n";
+    close $data;
+
+    my $out = `sh "$helper" move-aside "$live" 2>&1`;
+    is($? >> 8, 0, 'the helper moves a datadir it is pointed at') or diag $out;
+    chomp $out;
+    ok(-d $out, 'and prints where the old datadir went');
+    ok(-e File::Spec->catfile($out, 'ibdata1'), 'with the data inside it');
+    ok(-d $live, 'and an empty datadir back in its place');
+
+    opendir my $fresh_dh, $live or die "cannot read $live: $!\n";
+    my @fresh = grep { $_ ne '.' && $_ ne '..' } readdir $fresh_dh;
+    closedir $fresh_dh;
+    is(scalar @fresh, 0, 'which is empty, as --copy-back needs');
+
+    # Now the restore path: a datadir whose parent this account cannot write to
+    # cannot be renamed, so the helper has to be used.
+    my $locked = File::Spec->catdir($ws, 'locked');
+    mkdir $locked or die "cannot create $locked: $!\n";
+    my $kept_dir = File::Spec->catdir($locked, 'mysql');
+    mkdir $kept_dir or die "cannot create $kept_dir: $!\n";
+    open my $old, '>', File::Spec->catfile($kept_dir, 'ibdata1')
+        or die "cannot write the fake datadir: $!\n";
+    print {$old} "old pages\n";
+    close $old;
+    chmod 0555, $locked or die "cannot lock $locked: $!\n";
+
+    my $double = File::Spec->catfile($ws, 'datadir-helper-double.sh');
+    open my $dh, '>', $double or die "cannot write $double: $!\n";
+    print {$dh} <<'SH';
+#!/bin/sh
+set -eu
+[ "$1" = 'move-aside' ] || exit 2
+target="$2.test-kept"
+rm -rf -- "$target"
+mv -- "$2" "$target"
+mkdir -p -- "$2"
+printf '%s\n' "$target"
+SH
+    close $dh;
+    chmod 0755, $double or die "cannot make $double executable: $!\n";
+
+    local $ENV{XBM_DATADIR_HELPER} = $double;
+    local $ENV{XBM_SUDO} = '';
+
+    my $swapping = new_backup($ws, force => 1);
+    my $swapped = eval { $swapping->preserve_datadir($kept_dir) };
+    is($@, '', 'a datadir this account cannot rename does not stop the restore')
+        or diag $@;
+    is($swapped, "$kept_dir.test-kept", 'the helper decided where it went');
+    ok(-e File::Spec->catfile($swapped, 'ibdata1'), 'and the old data is still there');
+    ok(-d $kept_dir, 'with a fresh datadir in place');
+
+    # Without a helper there is nothing to pretend: say so, and say what to do.
+    open my $again, '>', File::Spec->catfile($kept_dir, 'ibdata1')
+        or die "cannot fill the fresh datadir: $!\n";
+    print {$again} "new pages\n";
+    close $again;
+    local $ENV{XBM_DATADIR_HELPER} = File::Spec->catfile($ws, 'no-such-helper');
+    my $stuck = eval { $swapping->preserve_datadir($kept_dir); 1 };
+    ok(!$stuck, 'without the helper the restore refuses to go on');
+    like($@, qr/sudoers\.d\/xtrachain/, 'and names the sudoers file to fix');
+    like($@, qr/move it yourself/, 'and how to finish by hand');
+
+    chmod 0755, $locked;
+}
+
 done_testing();

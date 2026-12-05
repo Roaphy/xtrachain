@@ -743,6 +743,9 @@ sub validate {
     $self->log->info(sprintf 'validation PASSED: %d backup(s) prepared cleanly, to_lsn %s',
         scalar @{ $staged->{chain} }, $cp->{to_lsn} // '?');
     $self->log->info('this chain is restorable');
+    # A chain that prepares but leaves the live datadir unmovable is only half
+    # restorable, and finding that out during the restore is too late.
+    $self->check_datadir_swap;
 
     if ($self->{keep_stage} || $self->run->dry_run) {
         $self->log->info("staged copy kept in $staged->{root}");
@@ -1105,6 +1108,73 @@ sub describe_delta {
     return "$text $when";
 }
 
+# The package ships this helper for the one step a restore cannot do itself, and
+# the test suite points the variable at a double.
+sub datadir_helper {
+    my $self = shift;
+    my $path = $ENV{XBM_DATADIR_HELPER};
+    return $path if defined $path && length $path;
+    return '/usr/libexec/xtrachain-datadir';
+}
+
+# sudo is prefix, and empty under test, so nothing here needs root in a test.
+sub _sudo_prefix {
+    my $self = shift;
+    my $sudo = $ENV{XBM_SUDO};
+    $sudo = '/usr/bin/sudo' unless defined $sudo;
+    return () unless length $sudo;
+    return grep { length } split /\s+/, $sudo;
+}
+
+sub datadir_swap_command {
+    my ($self, $dir) = @_;
+    my $helper = $self->datadir_helper;
+    return () unless -x $helper;
+    my @argv = ($helper, 'move-aside', $dir);
+    my @sudo = $self->_sudo_prefix;
+    return @sudo ? (@sudo, '-n', @argv) : @argv;
+}
+
+# Whether a restore could actually replace $dir here: either this account owns
+# the directory above it, or it may run the helper that does the swap.
+sub check_datadir_swap {
+    my ($self, $datadir) = @_;
+    $datadir = $self->config->datadir unless defined $datadir && length $datadir;
+    return 1 unless defined $datadir && length $datadir;
+
+    my $parent = File::Basename::dirname($datadir);
+    if (-w $parent || $> == 0) {
+        $self->log->info("restore check: $datadir can be replaced by this account");
+        return 1;
+    }
+
+    my $helper = $self->datadir_helper;
+    unless (-x $helper) {
+        $self->log->warn("restore check: $datadir cannot be moved aside later: $helper is missing");
+        $self->log->warn('reinstall the package, or set XBM_DATADIR_HELPER to a helper that can do it');
+        return 0;
+    }
+
+    my @sudo = $self->_sudo_prefix;
+    if (!@sudo) {
+        $self->log->info("restore check: $helper will move $datadir aside");
+        return 1;
+    }
+
+    my ($lines, $rc) = $self->run->capture(@sudo, '-n', '-l', $helper, 'move-aside', $datadir);
+    if ($rc == 0) {
+        $self->log->info("restore check: $helper is allowed to move $datadir aside");
+        return 1;
+    }
+
+    $self->log->warn('restore check: this account may not run '
+        . XBM::Run::display($helper, 'move-aside', $datadir)
+        . ", so a restore would fail at the swap (exit $rc)");
+    $self->log->warn('allow it in /etc/sudoers.d/xtrachain, e.g.');
+    $self->log->warn('  xtrachain ALL=(root) NOPASSWD: ' . $helper . ' move-aside /*');
+    return 0;
+}
+
 # Move the datadir a restore is about to overwrite out of the way.
 sub preserve_datadir {
     my ($self, $datadir) = @_;
@@ -1117,13 +1187,37 @@ sub preserve_datadir {
         $target = "$datadir.pre-restore-$stamp-" . $n++;
     }
 
-    $self->log->info("keeping the current datadir as $target");
-    unless (rename $datadir, $target) {
-        die "could not move $datadir aside to $target: $!\n"
-            . "move it yourself (mv '$datadir' '$target') and restore again\n";
+    my $moved;
+    if (rename $datadir, $target) {
+        $moved = $target;
+    } else {
+        # The directory above the datadir belongs to root, so this account cannot
+        # rename it. The packaged helper does exactly that one step.
+        my $why  = $!;
+        my @argv = $self->datadir_swap_command($datadir);
+        if (@argv && !$self->run->dry_run) {
+            $self->log->info('the datadir is not ours to move; running '
+                . XBM::Run::display(@argv));
+            my ($lines, $rc) = $self->run->capture(@argv);
+            if ($rc == 0 && $lines) {
+                my ($last) = reverse grep { defined && length } @$lines;
+                $moved = $last if defined $last && -d $last;
+            }
+            if (!$moved) {
+                $self->log->error(XBM::Run::display(@argv) . " exited $rc");
+            }
+        }
+        unless ($moved) {
+            die "could not move $datadir aside to $target: $why\n"
+                . "the account running xtrachain cannot rename it, and $self->datadir_helper\n"
+                . "is missing or not allowed (see /etc/sudoers.d/xtrachain).\n"
+                . "move it yourself (mv '$datadir' '$target') and restore again\n";
+        }
     }
-    make_path($datadir);
-    return $target;
+
+    $self->log->info("keeping the current datadir as $moved");
+    make_path($datadir) unless -d $datadir;
+    return $moved;
 }
 
 sub dir_not_empty {

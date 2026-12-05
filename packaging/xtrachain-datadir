@@ -1,0 +1,69 @@
+#!/bin/sh
+# One privileged step of a restore: move the live datadir aside and put an empty
+# directory in its place, so xtrabackup --copy-back has somewhere to write. The
+# directory above the datadir belongs to root, which is why the service account
+# cannot do this itself, so /etc/sudoers.d/xtrachain allows this script and
+# nothing wider. Everything it is asked to do is checked here, so it cannot be
+# used to move /etc out of the way.
+set -eu
+
+refuse() {
+    printf 'xtrachain-datadir: %s\n' "$*" >&2
+    exit 2
+}
+
+[ $# -eq 2 ] || refuse 'usage: xtrachain-datadir move-aside DATADIR'
+[ "$1" = 'move-aside' ] || refuse "unknown action: $1"
+dir=$2
+
+case $dir in
+    /*) ;;
+    *) refuse "the datadir must be an absolute path: $dir" ;;
+esac
+
+# A datadir is a plain directory deep enough that its parent is not a system
+# directory. Anything else is not something a restore should be renaming.
+case $dir in
+    /|/bin|/boot|/dev|/etc|/home|/lib|/lib64|/opt|/proc|/root|/run|/sbin|/srv|/sys|/tmp|/usr|/var)
+        refuse "refusing to move $dir" ;;
+    /usr/*|/var/lib|/var/log|/var/run|/var/spool|/var/tmp|/etc/*|/root/*|/home/*)
+        refuse "refusing to move $dir" ;;
+esac
+case $dir in
+    *..*|*//*|*" "*) refuse "refusing a path that is not plain: $dir" ;;
+esac
+
+[ -d "$dir" ] || refuse "not a directory: $dir"
+if [ -L "$dir" ]; then
+    refuse "refusing a symlink: $dir"
+fi
+
+parent=$(dirname -- "$dir")
+[ -d "$parent" ] || refuse "the parent of $dir does not exist"
+
+stamp=$(date +%Y%m%d-%H%M%S)
+target="$dir.pre-restore-$stamp"
+n=1
+while [ -e "$target" ]; do
+    target="$dir.pre-restore-$stamp-$n"
+    n=$((n + 1))
+done
+
+mv -- "$dir" "$target"
+
+# The copy-back runs as the account that asked for this, so the new directory is
+# theirs for the duration; the restore hands it to mysql at the end.
+if [ "$(id -u)" -eq 0 ]; then
+    owner=${SUDO_USER:-xtrachain}
+    install -d -m 0750 -o "$owner" -g mysql -- "$dir" 2>/dev/null \
+        || install -d -m 0750 -o "$owner" -- "$dir"
+    # Keep the SELinux label of the datadir that was just moved, or mysqld may
+    # not be allowed to read the restored files.
+    if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+        chcon --reference="$target" -- "$dir" 2>/dev/null || :
+    fi
+else
+    install -d -m 0750 -- "$dir"
+fi
+
+printf '%s\n' "$target"

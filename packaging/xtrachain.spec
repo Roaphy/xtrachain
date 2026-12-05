@@ -1,6 +1,6 @@
 Name:           xtrachain
 Version:        1.1.1
-Release:        9%{?dist}
+Release:        10%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
 License:        MIT
@@ -71,14 +71,23 @@ install -m 644 packaging/xtrachain.service \
 install -d %{buildroot}%{_sysconfdir}/xtrachain
 install -m 640 xtrabackup.example.json %{buildroot}%{_sysconfdir}/xtrachain/xtrachain.json
 
-# One sudo rule, for the restart after a restore and nothing else. Its mode has
-# to be exactly 0440: sudo silently ignores a file it thinks is writable.
+# The datadir swap is the one step of a restore the service account cannot do:
+# the directory above the datadir belongs to root. A packaged helper performs
+# just that move, and validates the path itself.
+install -d -m 0755 %{buildroot}%{_libexecdir}
+install -m 0755 xtrachain-datadir %{buildroot}%{_libexecdir}/xtrachain-datadir
+
+# Narrow sudo rules, for the restart after a restore, the datadir swap and the
+# ownership change, and nothing else. The mode has to be exactly 0440: sudo
+# silently ignores a file it thinks is writable.
 install -d -m 0750 %{buildroot}%{_sysconfdir}/sudoers.d
 cat > %{buildroot}%{_sysconfdir}/sudoers.d/xtrachain <<'SUDO'
-# xtrachain may restart the database after a restore, and give the restored
-# datadir back to mysql, and do nothing else as root. If your datadir is not
-# /var/lib/mysql, change the path on the chown line to match the config.
+# xtrachain may move the live datadir aside before a restore, restart the
+# database afterwards, and give the restored datadir back to mysql. Nothing
+# else runs as root. If your datadir is not /var/lib/mysql, change the path on
+# the chown line to match the config: the helper takes the path as an argument.
 xtrachain ALL=(root) NOPASSWD: /usr/bin/systemctl restart mysqld, /usr/bin/systemctl restart mysqld.service, /usr/bin/systemctl start mysqld, /usr/bin/systemctl start mysqld.service
+xtrachain ALL=(root) NOPASSWD: /usr/libexec/xtrachain-datadir move-aside /*
 xtrachain ALL=(root) NOPASSWD: /usr/bin/chown -R mysql\:mysql /var/lib/mysql
 SUDO
 chmod 0440 %{buildroot}%{_sysconfdir}/sudoers.d/xtrachain
@@ -137,12 +146,20 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %dir %attr(0750,xtrachain,xtrachain) %{_sysconfdir}/xtrachain
 %config(noreplace) %attr(0640,xtrachain,xtrachain) %{_sysconfdir}/xtrachain/xtrachain.json
 %config(noreplace) %attr(0440,root,root) %{_sysconfdir}/sudoers.d/xtrachain
+%{_libexecdir}/xtrachain-datadir
 /usr/lib/systemd/system/xtrachain.service
 /opt/xtrachain
 %{_bindir}/xbm
 %{_bindir}/xtrachain
 
 %changelog
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-10
+- A restore no longer dies at "Permission denied" moving the live datadir
+  aside: the package ships /usr/libexec/xtrachain-datadir and allows exactly
+  that move in /etc/sudoers.d/xtrachain.
+- Validation now says whether the datadir can be replaced, so a chain that
+  passes validation is one that can also be restored.
+- Restores announce their result over the page, like backups.
 * Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-9
 - A new UI password must be at least 10 characters and mix three of lower
   case, upper case, digits and symbols; admin123 is no longer accepted.
