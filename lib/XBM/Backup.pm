@@ -1209,8 +1209,9 @@ sub preserve_datadir {
         }
         unless ($moved) {
             die "could not move $datadir aside to $target: $why\n"
-                . "the account running xtrachain cannot rename it, and $self->datadir_helper\n"
-                . "is missing or not allowed (see /etc/sudoers.d/xtrachain).\n"
+                . 'the account running xtrachain cannot rename it, and '
+                . $self->datadir_helper
+                . " is missing or not allowed (see /etc/sudoers.d/xtrachain).\n"
                 . "move it yourself (mv '$datadir' '$target') and restore again\n";
         }
     }

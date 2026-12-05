@@ -75,7 +75,8 @@ install -m 640 xtrabackup.example.json %{buildroot}%{_sysconfdir}/xtrachain/xtra
 # the directory above the datadir belongs to root. A packaged helper performs
 # just that move, and validates the path itself.
 install -d -m 0755 %{buildroot}%{_libexecdir}
-install -m 0755 xtrachain-datadir %{buildroot}%{_libexecdir}/xtrachain-datadir
+install -m 0755 packaging/xtrachain-datadir \
+    %{buildroot}%{_libexecdir}/xtrachain-datadir
 
 # Narrow sudo rules, for the restart after a restore, the datadir swap and the
 # ownership change, and nothing else. The mode has to be exactly 0440: sudo

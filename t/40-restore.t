@@ -248,18 +248,19 @@ if ($^O =~ /MSWin32|cygwin|msys/i) {
     close $old;
     chmod 0555, $locked or die "cannot lock $locked: $!\n";
 
+    # A stand-in for the packaged helper: only root could really move a datadir
+    # out of a root-owned parent, so the double reports where it put it and the
+    # test checks that the restore asked it and used its answer.
+    my $aside  = File::Spec->catdir($ws, 'aside');
+    my $marker = File::Spec->catfile($ws, 'helper-was-called');
     my $double = File::Spec->catfile($ws, 'datadir-helper-double.sh');
     open my $dh, '>', $double or die "cannot write $double: $!\n";
-    print {$dh} <<'SH';
-#!/bin/sh
-set -eu
-[ "$1" = 'move-aside' ] || exit 2
-target="$2.test-kept"
-rm -rf -- "$target"
-mv -- "$2" "$target"
-mkdir -p -- "$2"
-printf '%s\n' "$target"
-SH
+    print {$dh} "#!/bin/sh\n",
+        "set -eu\n",
+        "[ \"\$1\" = 'move-aside' ] || exit 2\n",
+        ": > '$marker'\n",
+        "mkdir -p '$aside'\n",
+        "printf '%s\\n' '$aside'\n";
     close $dh;
     chmod 0755, $double or die "cannot make $double executable: $!\n";
 
@@ -270,20 +271,22 @@ SH
     my $swapped = eval { $swapping->preserve_datadir($kept_dir) };
     is($@, '', 'a datadir this account cannot rename does not stop the restore')
         or diag $@;
-    is($swapped, "$kept_dir.test-kept", 'the helper decided where it went');
-    ok(-e File::Spec->catfile($swapped, 'ibdata1'), 'and the old data is still there');
-    ok(-d $kept_dir, 'with a fresh datadir in place');
+    is($swapped, $aside, 'the restore uses the path the helper reported');
+    ok(-e $marker, 'and the helper really was called');
+    ok(-d $kept_dir, 'the datadir itself is left for the helper to deal with');
 
     # Without a helper there is nothing to pretend: say so, and say what to do.
     open my $again, '>', File::Spec->catfile($kept_dir, 'ibdata1')
-        or die "cannot fill the fresh datadir: $!\n";
+        or die "cannot fill the fake datadir: $!\n";
     print {$again} "new pages\n";
     close $again;
+    unlink $marker;
     local $ENV{XBM_DATADIR_HELPER} = File::Spec->catfile($ws, 'no-such-helper');
     my $stuck = eval { $swapping->preserve_datadir($kept_dir); 1 };
     ok(!$stuck, 'without the helper the restore refuses to go on');
     like($@, qr/sudoers\.d\/xtrachain/, 'and names the sudoers file to fix');
     like($@, qr/move it yourself/, 'and how to finish by hand');
+    like($@, qr{/no-such-helper}, 'and the helper path it looked for');
 
     chmod 0755, $locked;
 }
