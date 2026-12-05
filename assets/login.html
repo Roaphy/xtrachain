@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xtrachain — sign in</title>
+<style>
+  :root {
+    --bg: #0f1216; --panel: #161b22; --line: #263140; --text: #e6edf3;
+    --muted: #8b98a9; --accent: #3fb950; --accent-dim: #1f6f34;
+    --bad: #f85149; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+         background: var(--bg); color: var(--text);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { width: 100%; max-width: 400px; padding: 20px; }
+  .brand { font-weight: 650; font-size: 17px; margin-bottom: 4px; }
+  .brand span { color: var(--muted); font-weight: 400; font-size: 13px; margin-left: 6px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+          padding: 18px; margin-top: 14px; }
+  h1 { font-size: 15px; margin: 0 0 14px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 0 0 12px; }
+  input { display: block; width: 100%; margin-top: 5px; padding: 8px 10px; font: inherit;
+          font-family: var(--mono); color: var(--text); background: #0d1117;
+          border: 1px solid var(--line); border-radius: 7px; }
+  input:focus { outline: none; border-color: var(--accent-dim); }
+  button { font: inherit; font-size: 14px; padding: 8px 16px; border-radius: 7px; cursor: pointer;
+           background: var(--accent-dim); border: 1px solid var(--accent-dim); color: #eaffef; }
+  button:hover:not(:disabled) { background: #26803c; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .msg { margin-top: 12px; font-size: 13.5px; min-height: 20px; }
+  .msg.bad { color: var(--bad); }
+  .hint { margin-top: 14px; font-size: 12.5px; color: #6b788a; }
+  .hint code { font-family: var(--mono); color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand">xtrachain <span>XtraBackup chain manager</span></div>
+  <div class="card">
+    <h1>Sign in</h1>
+    <form id="form" autocomplete="on">
+      <label>User
+        <input id="user" type="text" value="admin" autocomplete="username" required>
+      </label>
+      <label>Password
+        <input id="password" type="password" autocomplete="current-password" required>
+      </label>
+      <button id="signin" type="submit">Sign in</button>
+      <div id="msg" class="msg"></div>
+    </form>
+    <div class="hint">
+      The default login on a fresh install is <code>admin</code> / <code>admin</code>,
+      and it has to be changed at the first sign-in. The password is stored as a
+      PBKDF2-SHA256 hash, never in clear.
+    </div>
+  </div>
+</main>
+<script>
+(function () {
+  var form = document.getElementById('form');
+  var msg = document.getElementById('msg');
+  var button = document.getElementById('signin');
+
+  function show(text, cls) {
+    msg.textContent = text;
+    msg.className = 'msg' + (cls ? ' ' + cls : '');
+  }
+
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var user = document.getElementById('user').value;
+    var password = document.getElementById('password').value;
+
+    button.disabled = true;
+    show('Signing in…');
+
+    fetch('/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'xbm' },
+      body: JSON.stringify({ user: user, password: password })
+    }).then(function (response) {
+      return response.json().catch(function () { return {}; })
+        .then(function (data) { return { status: response.status, data: data }; });
+    }).then(function (result) {
+      if (result.status === 200) {
+        window.location = (result.data && result.data.redirect) || '/';
+        return;
+      }
+      button.disabled = false;
+      document.getElementById('password').select();
+      show((result.data && result.data.error) || 'Could not sign in.', 'bad');
+    }).catch(function () {
+      button.disabled = false;
+      show('Could not reach the server.', 'bad');
+    });
+  });
+})();
+</script>
+</body>
+</html>

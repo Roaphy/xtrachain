@@ -11,8 +11,8 @@ use Test::More;
 use XBM::Passwd;
 use XBMTest qw(workspace write_config slurp);
 
-# The default login and the forced change, over a real socket: a fresh install
-# must not serve the UI until admin/admin has been replaced.
+# The whole sign-in flow over a real socket: the form, the session cookie it
+# sets, the forced password change, and the session surviving that change.
 my $ws   = workspace();
 my $cli  = File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xbm');
 my $conf = write_config($ws, ui => { bind => '127.0.0.1', port => 8765 });
@@ -55,15 +55,18 @@ sub basic {
     return 'Basic ' . MIME::Base64::encode_base64("$user:$password", '');
 }
 
+# Returns (status, body, headers hash, raw header block).
 sub request {
     my ($method, $path, %args) = @_;
     my $sock = IO::Socket::INET->new(
         PeerAddr => '127.0.0.1', PeerPort => $port, Proto => 'tcp', Timeout => 20);
-    return (0, '') unless $sock;
+    return (0, '', {}, '') unless $sock;
 
     my $body = exists $args{body} ? $args{body} : undef;
     my $request = "$method $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nConnection: close\r\n";
+    $request .= 'Accept: ' . $args{accept} . "\r\n" if defined $args{accept};
     $request .= 'Authorization: ' . $args{auth} . "\r\n" if defined $args{auth};
+    $request .= 'Cookie: ' . $args{cookie} . "\r\n" if defined $args{cookie};
     $request .= "X-Requested-With: xbm\r\n" if $args{header};
     if (defined $body) {
         $request .= "Content-Type: application/json\r\n";
@@ -78,12 +81,19 @@ sub request {
     $raw = '' unless defined $raw;
 
     my ($status) = $raw =~ m{\AHTTP/1\.1 (\d{3})};
-    my (undef, $payload) = split /\r\n\r\n/, $raw, 2;
-    return ($status || 0, defined $payload ? $payload : '');
+    my ($head, $payload) = split /\r\n\r\n/, $raw, 2;
+    $head    = '' unless defined $head;
+    $payload = '' unless defined $payload;
+
+    my %headers;
+    for my $line (split /\r\n/, $head) {
+        my ($name, $value) = $line =~ /\A([^:]+):\s*(.*)\z/ or next;
+        $headers{ lc $name } = $value;
+    }
+    return ($status || 0, $payload, \%headers, $head);
 }
 
-# Wait for the server to answer. admin/admin gets an answer as well, so use the
-# unauthenticated 401 as the readiness signal.
+# Wait for the server to answer, giving it up to twenty seconds.
 my $up = 0;
 for (1 .. 200) {
     my ($status) = request('GET', '/api/state');
@@ -96,92 +106,132 @@ if (!$up) {
     plan skip_all => 'the UI server did not start';
 }
 
-# ----------------------------------------------------------- before login ----
+my $html = 'text/html,application/xhtml+xml';
+
+# ------------------------------------------------------- without a session ---
 
 my ($status, $body) = request('GET', '/api/state');
-is($status, 401, 'an unauthenticated request is refused');
-like($body, qr/login required/, 'and asks for the login');
+is($status, 401, 'the API refuses a request without a session');
+like($body, qr/login required/, 'and says what is missing');
 
-my $default_auth = basic('admin', 'admin');
+my (undef, undef, $headers) = request('GET', '/api/state');
+ok(!exists $headers->{'www-authenticate'},
+    'no WWW-Authenticate, so the browser shows no dialog over the UI');
 
-($status, $body) = request('GET', '/api/state', auth => $default_auth);
-is($status, 403, 'the API is closed while the default password is in place');
+($status, undef, $headers) = request('GET', '/', accept => $html);
+is($status, 302, 'a page without a session redirects');
+is($headers->{location}, '/login', 'to the login form');
 
-($status, $body) = request('GET', '/', auth => $default_auth);
-is($status, 200, 'the page answers instead of the UI');
-like($body, qr/Set a new password/, 'with the change form');
-unlike($body, qr/Full backup/, 'and not the backup UI');
-like(slurp(File::Spec->catfile($ws, 'backups', '.xbm', 'ui-passwd.json')),
-    qr/"must_change"\s*:\s*true/, 'the record is still flagged');
+($status, $body) = request('GET', '/login');
+is($status, 200, 'the form itself is served');
+like($body, qr/\QSign in\E/, 'and it is the sign-in page');
 
-# ------------------------------------------------------- changing it ---------
-
-($status) = request('POST', '/password',
-    auth => $default_auth, body => JSON::PP->new->encode({ new => 'wonderful-9', confirm => 'wonderful-9' }));
-is($status, 403, 'a password change without X-Requested-With is refused');
+# --------------------------------------------------------------- the form ---
 
 my $post = sub {
-    my ($json, $auth) = @_;
-    return request('POST', '/password',
-        auth => $auth || $default_auth, header => 1, body => JSON::PP->new->encode($json));
+    my ($path, $json, %args) = @_;
+    return request('POST', $path, %args,
+        body => JSON::PP->new->utf8->encode($json));
 };
 
-($status, $body) = $post->({ new => 'short', confirm => 'short' });
+($status) = request('POST', '/login',
+    body => JSON::PP->new->encode({ user => 'admin', password => 'admin' }));
+is($status, 403, 'a login post without X-Requested-With is refused');
+
+($status, $body) = $post->('/login', { user => 'admin', password => 'nope' }, header => 1);
+is($status, 401, 'a wrong password is refused');
+like($body, qr/wrong user or password/, 'with a message the form can show');
+
+($status) = $post->('/login', { user => 'nobody', password => 'admin' }, header => 1);
+is($status, 401, 'a wrong user is refused');
+
+($status, $body, $headers) = $post->('/login',
+    { user => 'admin', password => 'admin' }, header => 1);
+is($status, 200, 'the default login works');
+my $answer = eval { JSON::PP->new->utf8->decode($body) } || {};
+is($answer->{redirect}, '/password', 'and leads to the change form first');
+my ($cookie) = ($headers->{'set-cookie'} || '') =~ /\A(xbm_session=[^;]+)/;
+ok($cookie, 'the answer sets a session cookie');
+like($headers->{'set-cookie'}, qr/HttpOnly/, 'which the page script cannot read');
+
+# --------------------------------------------------- the forced change ------
+
+($status) = request('GET', '/api/state', cookie => $cookie);
+is($status, 403, 'the API is closed while the default password stands');
+
+($status, undef, $headers) = request('GET', '/', cookie => $cookie, accept => $html);
+is($status, 302, 'the UI redirects');
+is($headers->{location}, '/password', 'to the change form');
+
+($status, $body) = request('GET', '/password', cookie => $cookie);
+is($status, 200, 'the change form is served');
+like($body, qr/\QSet a new password\E/, 'with its heading');
+like($body, qr/first sign-in/, 'and the first-sign-in wording');
+
+($status, $body) = $post->('/password', { new => 'short', confirm => 'short' },
+    cookie => $cookie, header => 1);
 is($status, 422, 'a short password is refused');
 like($body, qr/at least 8/, 'and says why');
 
-($status) = $post->({ new => 'wonderful-9', confirm => 'wonderful-8' });
+($status) = $post->('/password', { new => 'wonderful-9', confirm => 'wonderful-8' },
+    cookie => $cookie, header => 1);
 is($status, 422, 'a mismatched confirmation is refused');
 
-($status) = $post->({ new => 'admin', confirm => 'admin' });
+($status) = $post->('/password', { new => 'admin', confirm => 'admin' },
+    cookie => $cookie, header => 1);
 is($status, 422, 'the default password cannot be kept');
 
-($status, $body) = $post->({ new => 'wonderful-9', confirm => 'wonderful-9' });
+($status, $body) = $post->('/password',
+    { new => 'wonderful-9', confirm => 'wonderful-9' }, cookie => $cookie, header => 1);
 is($status, 200, 'a real password is accepted');
-my $answer = eval { JSON::PP->new->utf8->decode($body) } || {};
-is($answer->{user}, 'admin', 'the answer names the user');
+$answer = eval { JSON::PP->new->utf8->decode($body) } || {};
+is($answer->{redirect}, '/', 'and sends the page back to the UI');
 
-my $stored = XBM::Passwd::load(
-    File::Spec->catfile($ws, 'backups', '.xbm', 'ui-passwd.json'));
-ok($stored, 'the record was rewritten');
-ok(!$stored->{must_change}, 'and the change flag is gone');
-ok(XBM::Passwd::verify($stored, 'admin', 'wonderful-9'), 'the new password is stored hashed');
+# ------------------------------------------------------ after the change ----
 
-# ------------------------------------------------------------ after it ------
+# The session is what matters: the change must not throw the page out and back
+# into a credential dialog.
+($status) = request('GET', '/api/state', cookie => $cookie);
+is($status, 200, 'the same session opens the API straight after the change');
 
-($status) = request('GET', '/api/state', auth => $default_auth);
-is($status, 401, 'the default password no longer works');
+($status, $body) = request('GET', '/', cookie => $cookie, accept => $html);
+is($status, 200, 'and the UI is served');
+like($body, qr/xtrachain/, 'as the real page');
+unlike($body, qr/wonderful-9/, 'which never carries the password');
 
-my $new_auth = basic('admin', 'wonderful-9');
-($status, $body) = request('GET', '/api/state', auth => $new_auth);
-is($status, 200, 'the new password opens the API');
-unlike($body, qr/wonderful-9/, 'the password is never handed back');
-unlike($body, qr/must_change/, 'and the state says nothing about it');
+($status, $body) = request('GET', '/api/state', auth => basic('admin', 'admin'));
+is($status, 401, 'the default password no longer works over basic auth');
 
-($status, $body) = request('GET', '/', auth => $new_auth);
-is($status, 200, 'the UI itself is served again');
+($status) = request('GET', '/api/state', auth => basic('admin', 'wonderful-9'));
+is($status, 200, 'the new password does, for scripts that use -u');
 
-# The change form stays reachable on purpose, for a voluntary change.
-($status, $body) = request('GET', '/password', auth => $new_auth);
-is($status, 200, 'the change form is still available');
-like($body, qr/Choose a new password/, 'without the first-sign-in wording');
-
-# The password comes from a browser as UTF-8 bytes, so a password with
-# characters outside ASCII has to be settable and usable.
+# A password with characters outside ASCII, the way a browser sends it.
 my $unicode = "w\x{f6}rd-long-\x{663}\x{664}";
 my $bytes   = $unicode;
 utf8::encode($bytes);
 
-($status, $body) = request('POST', '/password', auth => $new_auth, header => 1,
-    body => JSON::PP->new->canonical->utf8->encode({ new => $unicode, confirm => $unicode }));
+($status, $body) = $post->('/password',
+    { new => $unicode, confirm => $unicode }, cookie => $cookie, header => 1);
 is($status, 200, 'a password with non-ASCII characters is accepted') or diag $body;
 
-my $unicode_auth = basic('admin', $bytes);
-($status, $body) = request('GET', '/api/state', auth => $unicode_auth);
-is($status, 200, 'and the same password as UTF-8 bytes signs in');
+($status) = request('GET', '/api/state', cookie => $cookie);
+is($status, 200, 'and the session still works afterwards');
 
-($status) = request('GET', '/api/state', auth => $new_auth);
-is($status, 401, 'while the previous password stops working');
+($status) = request('GET', '/api/state', auth => basic('admin', $bytes));
+is($status, 200, 'while that password as UTF-8 bytes signs a script in');
+
+($status) = request('GET', '/api/state', auth => basic('admin', 'wonderful-9'));
+is($status, 401, 'and the previous one is gone');
+
+# ------------------------------------------------------------- signing out ---
+
+($status, undef, $headers) = request('GET', '/logout', cookie => $cookie);
+is($status, 302, 'signing out redirects');
+is($headers->{location}, '/login', 'to the form');
+like($headers->{'set-cookie'}, qr/Max-Age=0/, 'and clears the cookie');
+
+($status) = request('GET', '/api/state', cookie => $cookie);
+is($status, 401, 'the old session is dead');
 
 stop_server();
 done_testing();

@@ -38,6 +38,7 @@ sub new {
         schedule_enabled   => defined $args{schedule} ? ($args{schedule} ? 1 : 0) : 1,
         xtrabackup_version => undef,
         last_tick          => 0,
+        sessions           => {},
     };
     $self->{jobs} = XBM::Jobs->new(dir => $state, log => $self->{log});
     $self->{schedule} = XBM::Schedule->new(
@@ -147,20 +148,91 @@ sub _log_login {
     return 1;
 }
 
-sub _authorized {
+# The login is a form posting JSON, not the browser's own dialog: a dialog keeps
+# coming back with no message of its own (and cannot say which half was wrong),
+# which turned every password change into a prompt loop. A successful post sets
+# an HttpOnly session cookie; basic auth stays available for scripts.
+my $SESSION_COOKIE = 'xbm_session';
+my $SESSION_TTL    = 12 * 60 * 60;
+
+sub session_cookie_name { $SESSION_COOKIE }
+
+sub _cookie {
+    my ($self, $headers) = @_;
+    my $raw = $headers->{cookie};
+    return '' unless defined $raw && length $raw;
+    for my $pair (split /;\s*/, $raw) {
+        my ($name, $value) = split /=/, $pair, 2;
+        next unless defined $name && defined $value;
+        return $value if $name eq $SESSION_COOKIE;
+    }
+    return '';
+}
+
+sub _session_user {
+    my ($self, $headers) = @_;
+    my $token = $self->_cookie($headers);
+    return undef unless length $token;
+    my $session = $self->{sessions}{$token} or return undef;
+    if ($session->{expires} < time) {
+        delete $self->{sessions}{$token};
+        return undef;
+    }
+    $session->{expires} = time + $SESSION_TTL;    # an active tab stays signed in
+    return $session->{user};
+}
+
+sub _new_session {
+    my ($self, $user) = @_;
+    require XBM::Crypto;
+    my $token = XBM::Crypto::random_token(32);
+    my $now   = time;
+    for my $key (keys %{ $self->{sessions} }) {
+        delete $self->{sessions}{$key} if $self->{sessions}{$key}{expires} < $now;
+    }
+    $self->{sessions}{$token} = { user => $user, expires => $now + $SESSION_TTL };
+    return $token;
+}
+
+sub session_header {
+    my ($self, $token) = @_;
+    return "Set-Cookie: $SESSION_COOKIE=$token; Path=/; HttpOnly; SameSite=Lax\r\n";
+}
+
+# The user a request speaks for, or undef. A session cookie wins; the Authorization
+# header is still accepted so curl and the tests can skip the form.
+sub _auth_user {
     my ($self, $headers) = @_;
     my $ui = $self->config->ui;
-    return 1 unless $ui->{auth};
+    return $ui->{user} unless $ui->{auth};
+
+    my $session = $self->_session_user($headers);
+    return $session if defined $session && length $session;
 
     my $header = $headers->{authorization};
-    return 0 unless defined $header && length $header;
+    return undef unless defined $header && length $header;
     my ($blob) = $header =~ /\ABasic[ \t]+([A-Za-z0-9+\/=._-]+)[ \t]*\z/i
-        or return 0;
+        or return undef;
 
     my $decoded = eval { MIME::Base64::decode_base64($blob) };
-    return 0 unless defined $decoded && length $decoded;
+    return undef unless defined $decoded && length $decoded;
     my ($user, $password) = split /:/, $decoded, 2;
-    return 0 unless defined $password;
+    return undef unless defined $password;
+
+    return $self->check_password($user, $password) ? $user : undef;
+}
+
+sub _authorized {
+    my ($self, $headers) = @_;
+    return defined $self->_auth_user($headers) ? 1 : 0;
+}
+
+# Check a user and password pair, without touching the request.
+sub check_password {
+    my ($self, $user, $password) = @_;
+    my $ui = $self->config->ui;
+    return 0 unless $ui->{auth};
+    return 0 unless defined $user && defined $password;
 
     if (defined $ui->{auth_token} && length $ui->{auth_token}) {
         my $user_ok     = _same($user,     $ui->{user});
@@ -367,11 +439,6 @@ sub _handle {
         return $self->respond($client, 400, 'text/plain', "unexpected Host header\n");
     }
 
-    unless ($self->_authorized(\%headers)) {
-        return $self->respond($client, 401, 'text/plain', "login required\n",
-            "WWW-Authenticate: Basic realm=\"xtrachain\", charset=\"UTF-8\"\r\n");
-    }
-
     my $body = '';
     if (defined $headers{'content-length'}) {
         my $length = $headers{'content-length'};
@@ -401,12 +468,39 @@ sub _handle {
         return $self->respond($client, 405, 'text/plain', "method not allowed\n");
     }
 
+    my $auth_user = $self->_auth_user(\%headers);
+
+    if ($method eq 'GET' && $path eq '/login') {
+        return $self->respond_redirect($client, '/')
+            if defined $auth_user && length $auth_user;
+        return $self->serve_login_page($client);
+    }
+
+    if ($method eq 'GET' && $path eq '/logout') {
+        my $token = $self->_cookie(\%headers);
+        delete $self->{sessions}{$token} if length $token;
+        return $self->respond_redirect($client, '/login',
+            "Set-Cookie: $SESSION_COOKIE=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0\r\n");
+    }
+
+    if ($method eq 'POST' && $path eq '/login') {
+        return $self->api_login($client, $body, \%headers);
+    }
+
+    # A browser that lands on a page without a session goes to the form; an API
+    # call gets a 401 and no WWW-Authenticate, so no dialog pops up over the UI.
+    if (!defined $auth_user) {
+        return $self->respond_redirect($client, '/login')
+            if $method eq 'GET' && _wants_html($headers{accept});
+        return $self->respond($client, 401, 'text/plain', "login required\n");
+    }
+
     # Until the default password is replaced nothing but the change form is
     # reachable: the UI can restore over a live datadir, so an install left on
     # admin/admin is an open data-loss button on whatever port it listens on.
     if ($path ne '/password' && $self->_must_change) {
-        return $self->serve_password_page($client)
-            if $method eq 'GET' && ($path eq '/' || $path eq '/index.html');
+        return $self->respond_redirect($client, '/password')
+            if $method eq 'GET' && _wants_html($headers{accept});
         return $self->respond($client, 403, 'text/plain', "password change required\n");
     }
 
@@ -460,7 +554,8 @@ sub _decode {
 sub respond {
     my ($self, $client, $status, $type, $body, $extra) = @_;
     my %reason = (
-        200 => 'OK', 204 => 'No Content', 400 => 'Bad Request', 401 => 'Unauthorized',
+        200 => 'OK', 204 => 'No Content', 302 => 'Found', 303 => 'See Other',
+        400 => 'Bad Request', 401 => 'Unauthorized',
         403 => 'Forbidden', 404 => 'Not Found', 405 => 'Method Not Allowed',
         409 => 'Conflict', 422 => 'Unprocessable Entity',
         431 => 'Request Header Fields Too Large', 500 => 'Internal Server Error',
@@ -476,7 +571,11 @@ sub respond {
     print {$client} "Content-Security-Policy: default-src 'self'; img-src 'self' data:; "
         . "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
         . "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n";
-    print {$client} $extra if defined $extra && length $extra;
+    if (ref $extra eq 'ARRAY') {
+        print {$client} grep { defined && length } @$extra;
+    } else {
+        print {$client} $extra if defined $extra && length $extra;
+    }
     print {$client} "Connection: close\r\n\r\n";
     print {$client} $body;
     return 1;
@@ -486,6 +585,67 @@ sub respond_json {
     my ($self, $client, $status, $data) = @_;
     my $body = JSON::PP->new->utf8->canonical->encode($data);
     return $self->respond($client, $status, 'application/json; charset=utf-8', $body);
+}
+
+sub respond_redirect {
+    my ($self, $client, $location, $extra) = @_;
+    return $self->respond($client, 302, 'text/plain', "moved to $location\n",
+        [ "Location: $location\r\n", (defined $extra ? $extra : ()) ]);
+}
+
+# A browser navigation asks for HTML; a fetch() from the page does not.
+sub _wants_html {
+    my $accept = shift;
+    return 0 unless defined $accept && length $accept;
+    return $accept =~ m{text/html}i ? 1 : 0;
+}
+
+sub serve_login_page {
+    my ($self, $client) = @_;
+    my $file = File::Spec->catfile($self->{assets}, 'login.html');
+    return $self->respond($client, 500, 'text/plain', "missing $file\n") unless -f $file;
+    open my $fh, '<', $file
+        or return $self->respond($client, 500, 'text/plain', "cannot read $file\n");
+    my $html = do { local $/; <$fh> };
+    close $fh;
+    return $self->respond($client, 200, 'text/html; charset=utf-8', $html);
+}
+
+sub api_login {
+    my ($self, $client, $body, $headers) = @_;
+
+    unless (($headers->{'x-requested-with'} || '') eq 'xbm') {
+        return $self->respond($client, 403, 'text/plain', "missing X-Requested-With: xbm\n");
+    }
+    unless ($self->_origin_ok($headers->{origin})) {
+        return $self->respond($client, 403, 'text/plain', "cross-origin request refused\n");
+    }
+
+    return $self->respond_json($client, 200, { ok => 1, redirect => '/' })
+        unless $self->config->ui->{auth};
+
+    my $json = eval { JSON::PP->new->utf8->decode($body) };
+    $json = {} unless ref $json eq 'HASH';
+
+    my $user     = ref $json->{user}     ? '' : ($json->{user}     // '');
+    my $password = ref $json->{password} ? '' : ($json->{password} // '');
+
+    if (!length $user || !length $password) {
+        return $self->respond_json($client, 400,
+            { error => 'enter the user and the password' });
+    }
+
+    if (!$self->check_password($user, $password)) {
+        $self->log->warn("the UI login for user $user failed: wrong user or password");
+        return $self->respond_json($client, 401, { error => 'wrong user or password' });
+    }
+
+    my $token = $self->_new_session($user);
+    $self->log->info("the UI login for user $user succeeded");
+    my $redirect = $self->_must_change ? '/password' : '/';
+    return $self->respond($client, 200, 'application/json; charset=utf-8',
+        JSON::PP->new->utf8->canonical->encode({ ok => 1, redirect => $redirect }),
+        $self->session_header($token));
 }
 
 sub serve_index {
@@ -568,10 +728,13 @@ sub api_password {
 
     $self->{auth_stamp} = undef;    # the cached hashes belong to the old password
     $self->log->info("the UI password for user $user was changed from the UI");
+    # The session stays valid, so the page goes straight back to the UI instead
+    # of asking the browser for credentials it does not have yet.
     return $self->respond_json($client, 200, {
-        ok      => 1,
-        user    => $user,
-        message => 'Password changed. Sign in again with the new password.',
+        ok       => 1,
+        user     => $user,
+        redirect => '/',
+        message  => 'Password changed.',
     });
 }
 

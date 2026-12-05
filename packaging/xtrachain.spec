@@ -1,6 +1,6 @@
 Name:           xtrachain
 Version:        1.1.1
-Release:        7%{?dist}
+Release:        8%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
 License:        MIT
@@ -143,6 +143,14 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-8
+- The UI signs in on its own page instead of the browser's credential dialog.
+  A form post sets an HttpOnly session cookie for 12 hours, so changing the
+  password no longer leaves the browser asking for credentials it does not
+  have; /logout ends the session. Basic auth is still accepted for scripts.
+- A page opened without a session redirects to /login, and the API answers 401
+  without WWW-Authenticate, so no dialog appears over the UI.
+
 * Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-7
 - The UI password is hashed as UTF-8 bytes, so a password with characters
   outside ASCII can be set and then used. Before, a Latin-1 character made a

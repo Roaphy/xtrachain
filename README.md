@@ -50,7 +50,7 @@ xtrabackup --version
 cd /tmp
 curl -fLO https://github.com/Roaphy/xtrachain/releases/download/v1.1.1/xtrachain-rpm.zip
 python3 -m zipfile -e xtrachain-rpm.zip .
-sudo dnf -y install ./xtrachain-1.1.1-7.el9.noarch.rpm
+sudo dnf -y install ./xtrachain-1.1.1-8.el9.noarch.rpm
 ```
 
 `dnf -y install ./file.rpm` and `dnf -y upgrade ./file.rpm` both work; use
@@ -152,18 +152,25 @@ be loopback, the `ui.bind` address, or a name listed in `ui.hosts`; a bare IP
 address is always accepted on a `0.0.0.0` bind, a DNS name has to be in
 `ui.hosts`.
 
-The UI uses HTTP basic auth, so the browser opens its own dialog asking for a
-user and a password:
+The UI has its own sign-in page, `/login`, so the browser's credential dialog
+never appears:
 
 | | Default | Where it is changed |
 | --- | --- | --- |
 | user | `admin` | `ui.user`, or `xtrachain passwd --user NAME` |
 | password | `admin` until the first sign-in | the change form, or `xtrachain passwd` |
 
-A fresh install starts as **admin / admin**, and the UI answers every request
-but the form with `password change required`: the first page is **Set a new
-password**, and nothing else is served until one is saved. Set it from a shell
-instead, before you open the UI, if the port is already on the LAN:
+A fresh install starts as **admin / admin**, and everything but the change form
+answers `password change required`: the first page after signing in is **Set a
+new password**, and the rest of the UI is served once one is saved. Saving it
+keeps you signed in, so the UI opens straight away instead of asking again.
+
+A sign-in lasts 12 hours and is renewed as you use the UI; `/logout` ends it.
+Scripts can still use HTTP basic auth (`curl -u admin:the-password …`), which
+creates no session.
+
+Set the password from a shell instead, before you open the UI, if the port is
+already on the LAN:
 
 ```bash
 sudo xtrachain passwd
@@ -293,7 +300,7 @@ restarted and prints the command to run.
 cd /tmp
 curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-rpm.zip
 python3 -m zipfile -e xtrachain-rpm.zip .
-sudo dnf -y upgrade ./xtrachain-1.1.1-7.el9.noarch.rpm
+sudo dnf -y upgrade ./xtrachain-1.1.1-8.el9.noarch.rpm
 sudo systemctl restart xtrachain
 ```
 
@@ -456,7 +463,7 @@ sudo dnf install -y rpm-build git tar gzip
 git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
 packaging/build-rpm.sh
-sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-1.1.1-7.*.rpm
+sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-1.1.1-8.*.rpm
 ```
 
 The spec is the source of truth for the version. CI builds the same package on
