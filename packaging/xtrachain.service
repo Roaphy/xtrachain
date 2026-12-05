@@ -6,8 +6,12 @@ Wants=mysqld.service
 
 [Service]
 Type=simple
-User=mysql
-Group=mysql
+# a dedicated account, never root; the mysql group gives it read access to the
+# datadir, and /etc/sudoers.d/xtrachain lets it restart the database after a
+# restore and nothing else
+User=xtrachain
+Group=xtrachain
+SupplementaryGroups=mysql
 # the config lives outside the package, so an upgrade never touches it
 Environment=XBM_CONFIG=/etc/xtrachain/xtrachain.json
 # only if you do not store the password in the UI:

@@ -873,10 +873,20 @@ sub restore {
 
     my $owner = $self->config->datadir_owner;
     if (length $owner && !$self->run->dry_run) {
-        my $chown = $self->run->run('chown', '-R', $owner, $datadir);
+        my @chown = ('chown', '-R', $owner, $datadir);
+        my $chown = $self->run->run(@chown);
+        # The files are the service account's now. Handing them to another user
+        # needs root, so use the same narrow permission the restart has; the
+        # sudoers rule names the datadir, so nothing else can be chowned.
+        if ($chown != 0 && $> != 0) {
+            $self->log->info('the restored files belong to this account; retrying the ownership change with sudo');
+            $chown = $self->run->run('/usr/bin/sudo', '-n', @chown);
+        }
         if ($chown != 0) {
             $self->log->error("could not give $datadir to $owner (chown exited $chown);"
                 . ' fix it before MySQL starts');
+            $self->log->error('allow it with a sudoers rule, e.g. /etc/sudoers.d/xtrachain:');
+            $self->log->error('  xtrachain ALL=(root) NOPASSWD: ' . XBM::Run::display(@chown));
         }
     }
 
@@ -918,7 +928,12 @@ sub restore {
         my $restart_rc = $self->run->run(@restart);
         if ($restart_rc != 0) {
             $self->log->error("the data was restored, but MySQL could not be restarted (exit $restart_rc)");
-            $self->log->error('the service needs permission to run: ' . XBM::Run::display(@restart));
+            $self->log->error('the account running xtrachain is not allowed to run: '
+                . XBM::Run::display(@restart));
+            $self->log->error('grant it with a sudoers rule, e.g. /etc/sudoers.d/xtrachain:');
+            $self->log->error('  xtrachain ALL=(root) NOPASSWD: ' . XBM::Run::display(@restart));
+            $self->log->error('then start MySQL by hand: '
+                . XBM::Run::display(grep { !/\A-n\z/ } @restart));
             return 1;
         }
         $self->log->info('MySQL restarted');

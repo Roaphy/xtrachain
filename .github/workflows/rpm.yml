@@ -56,6 +56,16 @@ jobs:
           echo "=== version" >> "$log"
           /usr/bin/xbm --version >> "$log" 2>&1
           echo "version rc=$?" >> "$log"
+          /usr/bin/xtrachain --version >> "$log" 2>&1
+          echo "xtrachain version rc=$?" >> "$log"
+          /usr/bin/xtrachain --help >> "$log" 2>&1
+          echo "help rc=$?" >> "$log"
+          echo "=== account and sudo" >> "$log"
+          id xtrachain >> "$log" 2>&1
+          ls -l /etc/sudoers.d/xtrachain >> "$log" 2>&1
+          visudo -cf /etc/sudoers.d/xtrachain >> "$log" 2>&1
+          echo "visudo rc=$?" >> "$log"
+          ls -ld /var/backups/mysql /var/log/xbm /etc/xtrachain >> "$log" 2>&1
           echo "=== compile" >> "$log"
           perl -I/opt/xtrachain/lib -c /opt/xtrachain/bin/xbm >> "$log" 2>&1
           echo "compile rc=$?" >> "$log"
@@ -65,8 +75,13 @@ jobs:
           rpm -q --scripts xtrachain >> "$log" 2>&1
           tail -c 4000 "$log"
 
-          # the gate: the package has to provide a CLI that runs
+          # the gate: the package has to provide both commands, and the sudo
+          # rule has to be one sudo itself accepts
           test -x /usr/bin/xbm && xbm --version | grep -q '^xbm '
+          test -x /usr/bin/xtrachain && xtrachain --version | grep -q '^xtrachain '
+          xtrachain --help | grep -q 'Usage: xtrachain'
+          visudo -cf /etc/sudoers.d/xtrachain
+          stat -c '%a %U' /etc/sudoers.d/xtrachain | grep -qx '440 root'
 
       # A failed step's log is a download; an annotation is readable from the
       # API, which is how this is diagnosed without fetching the archive.

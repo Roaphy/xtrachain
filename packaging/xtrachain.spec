@@ -1,5 +1,5 @@
 Name:           xtrachain
-Version:        1.1.0
+Version:        1.1.1
 Release:        1%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
@@ -20,6 +20,9 @@ Requires:       perl(JSON::PP)
 Requires:       perl(Digest::SHA)
 Requires:       perl(MIME::Base64)
 Requires:       openssl
+# the dedicated account and the one-command sudo rule
+Requires:       shadow-utils
+Requires:       sudo
 
 %description
 xtrachain manages Percona XtraBackup backup chains — one full backup plus any
@@ -51,10 +54,15 @@ install -d %{buildroot}%{_bindir}
 # Through a symlink that is /usr/bin, where there is no XBM/ anywhere.
 cat > %{buildroot}%{_bindir}/xbm <<'XBM'
 #!/bin/sh
-# xtrachain: hand perl the real script and its library directory.
+# xtrachain: hand perl the real script and its library directory, and tell it
+# which of the two names was run so --help and errors use that name.
+XBM_PROG=$(basename "$0")
+export XBM_PROG
 exec /usr/bin/perl -I/opt/xtrachain/lib /opt/xtrachain/bin/xbm "$@"
 XBM
 chmod 0755 %{buildroot}%{_bindir}/xbm
+# the same program under the name the service and the docs use
+ln -s xbm %{buildroot}%{_bindir}/xtrachain
 
 install -d %{buildroot}/usr/lib/systemd/system
 install -m 644 packaging/xtrachain.service \
@@ -63,11 +71,42 @@ install -m 644 packaging/xtrachain.service \
 install -d %{buildroot}%{_sysconfdir}/xtrachain
 install -m 640 xtrabackup.example.json %{buildroot}%{_sysconfdir}/xtrachain/xtrachain.json
 
+# One sudo rule, for the restart after a restore and nothing else. Its mode has
+# to be exactly 0440: sudo silently ignores a file it thinks is writable.
+install -d -m 0750 %{buildroot}%{_sysconfdir}/sudoers.d
+cat > %{buildroot}%{_sysconfdir}/sudoers.d/xtrachain <<'SUDO'
+# xtrachain may restart the database after a restore, and give the restored
+# datadir back to mysql, and do nothing else as root. If your datadir is not
+# /var/lib/mysql, change the path on the chown line to match the config.
+xtrachain ALL=(root) NOPASSWD: /usr/bin/systemctl restart mysqld, /usr/bin/systemctl restart mysqld.service, /usr/bin/systemctl start mysqld, /usr/bin/systemctl start mysqld.service
+xtrachain ALL=(root) NOPASSWD: /usr/bin/chown -R mysql\:mysql /var/lib/mysql
+SUDO
+chmod 0440 %{buildroot}%{_sysconfdir}/sudoers.d/xtrachain
+
+%pre
+# A dedicated, unprivileged account, in the mysql group so it can read the
+# datadir without owning it.
+getent group xtrachain >/dev/null || groupadd -r xtrachain
+getent passwd xtrachain >/dev/null || useradd -r -g xtrachain -d /var/lib/xtrachain \
+    -s /sbin/nologin -c "xtrachain backup manager" xtrachain
+usermod -aG mysql xtrachain 2>/dev/null || :
+exit 0
+
 %post
-# the service runs as mysql, so it owns its state and its logs
-install -d -o mysql -g mysql -m 0750 /var/backups/mysql /var/log/xbm 2>/dev/null || :
-# and it has to be able to read the config
-chgrp mysql /etc/xtrachain/xtrachain.json 2>/dev/null || :
+# the service account owns its state, its backups and its log
+install -d -o xtrachain -g mysql -m 0750 /var/backups/mysql /var/log/xbm 2>/dev/null || :
+chown -R xtrachain:mysql /var/log/xbm 2>/dev/null || :
+# an upgrade from a package that ran as mysql: the old backups stay readable and
+# the new owner can write beside them
+if [ "$(stat -c %U /var/backups/mysql 2>/dev/null)" != "xtrachain" ]; then
+    chown -R xtrachain:mysql /var/backups/mysql 2>/dev/null || :
+fi
+# the config, its key file and the UI token are written by the service
+chown xtrachain:xtrachain /etc/xtrachain 2>/dev/null || :
+chmod 0750 /etc/xtrachain 2>/dev/null || :
+chown xtrachain:xtrachain /etc/xtrachain/xtrachain.json 2>/dev/null || :
+chmod 0640 /etc/xtrachain/xtrachain.json 2>/dev/null || :
+chmod 0440 /etc/sudoers.d/xtrachain 2>/dev/null || :
 exit 0
 
 %preun
@@ -82,12 +121,24 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %license LICENSE
 %doc README.md
 %doc xtrabackup.example.json
-%config(noreplace) %attr(0640,root,root) %{_sysconfdir}/xtrachain/xtrachain.json
+%dir %attr(0750,xtrachain,xtrachain) %{_sysconfdir}/xtrachain
+%config(noreplace) %attr(0640,xtrachain,xtrachain) %{_sysconfdir}/xtrachain/xtrachain.json
+%config(noreplace) %attr(0440,root,root) %{_sysconfdir}/sudoers.d/xtrachain
 /usr/lib/systemd/system/xtrachain.service
 /opt/xtrachain
 %{_bindir}/xbm
+%{_bindir}/xtrachain
 
 %changelog
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-1
+- The service runs as its own xtrachain account (member of mysql) instead of
+  mysql, and ships /etc/sudoers.d/xtrachain so the ownership change and the
+  restart after a restore work without a password prompt; a failed command now
+  says exactly what to grant.
+- The package installs xtrachain as well as xbm, so `xtrachain --version` and
+  `xtrachain --help` work.
+- The Job log panel can download the whole log of the job it shows.
+
 * Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.0-1
 - The UI asks for a login, validates Host/Origin, keeps restores inside
   restore_roots and writes config, keys and job logs with private modes.

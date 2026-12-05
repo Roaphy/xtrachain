@@ -81,8 +81,9 @@ sub request {
     $raw = '' unless defined $raw;
 
     my ($status) = $raw =~ m{\AHTTP/1\.1 (\d{3})};
+    my ($head)    = $raw =~ /\A(.*?)\r\n\r\n/s;
     my (undef, $payload) = split /\r\n\r\n/, $raw, 2;
-    return ($status || 0, defined $payload ? $payload : '');
+    return ($status || 0, defined $payload ? $payload : '', $head || '');
 }
 
 # Wait for the server to answer, giving it up to ten seconds.
@@ -170,6 +171,30 @@ is($status, 422, 'an invalid config change is rejected without saving');
 
 ($status) = request('POST', '/api/config', '{}', 1);
 is($status, 200, 'an empty config change is accepted');
+
+# ------------------------------------------------ job log download -------
+
+($status, $body) = request('POST', '/api/backup', JSON::PP->new->encode({ type => 'full' }), 1);
+is($status, 200, 'a full backup job starts from the API');
+
+# Wait for the job to finish, so its log is complete.
+my $job_done = 0;
+for (1 .. 100) {
+    my (undef, $state_body) = request('GET', '/api/state');
+    my $now = eval { JSON::PP->new->utf8->decode($state_body) } || {};
+    if (!$now->{job}) { $job_done = 1; last }
+    select(undef, undef, undef, 0.1);
+}
+ok($job_done, 'the job finishes');
+
+my ($dstatus, $dbody, $dhead) = request('GET', '/api/log/download');
+is($dstatus, 200, 'GET /api/log/download returns the whole log');
+like($dhead, qr/Content-Disposition: attachment; filename="[A-Za-z0-9._-]+\.log"/,
+    'as an attachment named after the job');
+like($dbody, qr/xtrabackup/, 'and the body is the job output');
+
+($dstatus) = request('GET', '/api/log/download?id=no-such-job');
+is($dstatus, 404, 'an unknown job id has no log to download');
 
 # ------------------------------------------- restore target is bounded ----
 

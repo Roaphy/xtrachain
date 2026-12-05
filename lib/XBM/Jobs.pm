@@ -230,4 +230,17 @@ sub log_tail {
     return defined $text ? $text : '';
 }
 
+# The whole job log, for the UI's Download button. undef when there is no such
+# log, so the caller can answer 404 instead of an empty file.
+sub log_text {
+    my ($self, $id) = @_;
+    my $path = $self->log_path($id);
+    return undef unless defined $path && -f $path;
+
+    open my $fh, '<', $path or return undef;
+    my $text = do { local $/; <$fh> };
+    close $fh;
+    return defined $text ? $text : '';
+}
+
 1;

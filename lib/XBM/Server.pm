@@ -31,7 +31,7 @@ sub new {
         config             => $config,
         log                => $args{log},
         assets             => $args{assets},
-        version            => $args{version} || '1.1.0',
+        version            => $args{version} || '1.1.1',
         bind               => $args{bind},
         port               => $args{port},
         schedule_enabled   => defined $args{schedule} ? ($args{schedule} ? 1 : 0) : 1,
@@ -309,7 +309,8 @@ sub _handle {
         return $self->serve_index($client) if $path eq '/' || $path eq '/index.html';
         return $self->respond($client, 204, 'text/plain', '') if $path eq '/favicon.ico';
         return $self->respond_json($client, 200, $self->state) if $path eq '/api/state';
-        return $self->serve_log($client, $params{id}) if $path eq '/api/log';
+        return $self->serve_log($client, $params{id}, 0) if $path eq '/api/log';
+        return $self->serve_log($client, $params{id}, 1) if $path eq '/api/log/download';
         return $self->respond($client, 404, 'text/plain', "not found\n");
     }
 
@@ -391,7 +392,7 @@ sub serve_index {
 }
 
 sub serve_log {
-    my ($self, $client, $id) = @_;
+    my ($self, $client, $id, $download) = @_;
     if (!defined $id || $id eq '') {
         my $current = $self->jobs->current;
         if ($current) {
@@ -401,6 +402,19 @@ sub serve_log {
             $id = $history->[-1]{id} if @$history;
         }
     }
+
+    # ?download: the whole log as an attachment, named after the job. The id was
+    # checked against a filename-safe pattern by log_path(), so it is safe in
+    # the header.
+    if ($download) {
+        my $text = defined $id ? $self->jobs->log_text($id) : undef;
+        return $self->respond($client, 404, 'text/plain', "no job log yet\n")
+            unless defined $text;
+        my $name = $id =~ /\A[A-Za-z0-9._-]+\z/ ? "$id.log" : 'xbm-job.log';
+        return $self->respond($client, 200, 'text/plain; charset=utf-8', $text,
+            "Content-Disposition: attachment; filename=\"$name\"\r\n");
+    }
+
     my $text = defined $id ? $self->jobs->log_tail($id) : '';
     return $self->respond($client, 200, 'text/plain; charset=utf-8', $text);
 }

@@ -41,6 +41,11 @@
   button.ghost { background: transparent; }
   button.small { padding: 3px 9px; font-size: 12.5px; }
   button.danger { color: #ffd7d5; border-color: #5c1a17; background: #3d1512; }
+  /* a link that looks like a button: the job log download */
+  a.btn { font-size: 12.5px; padding: 3px 9px; border-radius: 7px; text-decoration: none;
+          background: #21262d; color: var(--text); border: 1px solid var(--line); }
+  a.btn:hover { border-color: #3d4a5c; }
+  a.btn[hidden] { display: none; }
   main { padding: 20px; display: grid; gap: 16px; max-width: 1180px; margin: 0 auto; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
   .card h2 { margin: 0 0 12px; font-size: 14px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
@@ -265,7 +270,10 @@
     </section>
 
     <section class="card">
-      <h2>Job log <span class="hint" id="log-name"></span></h2>
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
+        <h2 style="margin:0">Job log <span class="hint" id="log-name"></span></h2>
+        <a class="btn" id="log-download" href="#" download style="margin-left:auto" hidden>Download log</a>
+      </div>
       <pre class="log" id="log">no job output yet</pre>
     </section>
   </div>
@@ -562,6 +570,13 @@ async function refreshLog() {
   const id = state.job ? state.job.id
     : (state.history.length ? state.history[state.history.length - 1].id : null);
   $('log-name').textContent = id ? id : '';
+  const dl = $('log-download');
+  if (id) {
+    dl.href = '/api/log/download?id=' + encodeURIComponent(id);
+    dl.hidden = false;
+  } else {
+    dl.hidden = true;
+  }
   if (!id) return;
   try {
     const res = await fetch('/api/log?id=' + encodeURIComponent(id));
