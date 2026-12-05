@@ -84,7 +84,10 @@ xbm --version
 ```
 
 `bin/xbm` locates `lib/` next to itself, and `assets/index.html` is the UI page,
-so keep `bin/`, `lib/` and `assets/` together.
+so keep `bin/`, `lib/` and `assets/` together. Install it as a symlink or a
+wrapper (`exec perl -I/opt/xtrachain/lib /opt/xtrachain/bin/xbm "$@"`), not as a
+copy: `FindBin` resolves the directory of the script it started from, so a copy
+in `/usr/local/bin` would look for `/usr/local/lib/XBM` and fail.
 
 ### 3. A backup user
 

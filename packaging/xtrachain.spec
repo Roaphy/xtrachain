@@ -46,8 +46,15 @@ find %{buildroot}/opt/xtrachain -name '*.bak' -delete
 chmod 0755 %{buildroot}/opt/xtrachain/bin/xbm
 
 install -d %{buildroot}%{_bindir}
-# a symlink, not a copy: bin/xbm finds lib/ and assets/ through its own path
-ln -s /opt/xtrachain/bin/xbm %{buildroot}%{_bindir}/xbm
+# A wrapper, not a symlink and not a copy: bin/xbm finds lib/ and assets/
+# through FindBin, which uses the directory of the script it was started from.
+# Through a symlink that is /usr/bin, where there is no XBM/ anywhere.
+cat > %{buildroot}%{_bindir}/xbm <<'XBM'
+#!/bin/sh
+# xtrachain: hand perl the real script and its library directory.
+exec /usr/bin/perl -I/opt/xtrachain/lib /opt/xtrachain/bin/xbm "$@"
+XBM
+chmod 0755 %{buildroot}%{_bindir}/xbm
 
 install -d %{buildroot}/usr/lib/systemd/system
 install -m 644 packaging/xtrachain.service \
