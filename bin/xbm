@@ -1,0 +1,221 @@
+#!/usr/bin/perl
+#
+# xbm - a small Perl manager for Percona XtraBackup backup chains.
+use strict;
+use warnings;
+use FindBin ();
+use File::Spec ();
+use lib "$FindBin::Bin/../lib";
+
+use Getopt::Long qw(GetOptions);
+use POSIX qw(mktime);
+use XBM::Config;
+use XBM::Log;
+use XBM::Run;
+use XBM::Backup;
+
+my $VERSION = '1.0.0';
+
+my %opt = (
+    config  => undef,
+    backup  => undef,
+    datadir => undef,
+    keep    => undef,
+    at      => undef,
+    dry_run => 0,
+    force   => 0,
+    yes     => 0,
+    port    => undef,
+    bind    => undef,
+    schedule => 1,
+    verbose => 0,
+    help    => 0,
+    version => 0,
+);
+
+Getopt::Long::Configure(qw(bundling no_ignore_case));
+GetOptions(
+    'config|c=s'  => \$opt{config},
+    'backup|b=s'  => \$opt{backup},
+    'datadir|d=s' => \$opt{datadir},
+    'keep|k=i'    => \$opt{keep},
+    'at=s'        => \$opt{at},
+    'dry-run|n'   => \$opt{dry_run},
+    'force|f'     => \$opt{force},
+    'yes|y'       => \$opt{yes},
+    'port|p=i'    => \$opt{port},
+    'bind=s'      => \$opt{bind},
+    'no-schedule' => sub { $opt{schedule} = 0 },
+    'verbose|v'   => \$opt{verbose},
+    'help|h'      => \$opt{help},
+    'version|V'   => \$opt{version},
+) or usage(2);
+
+usage(0) if $opt{help};
+
+if ($opt{version}) {
+    print "xbm $VERSION\n";
+    exit 0;
+}
+
+if (defined $opt{at}) {
+    my $epoch = parse_at($opt{at});
+    if (!defined $epoch) {
+        print STDERR "xbm: --at wants 'now', a unix timestamp, or 'YYYY-MM-DD HH:MM[:SS]'\n";
+        exit 2;
+    }
+    $opt{at} = $epoch;
+}
+
+my $command = shift @ARGV;
+if (!defined $command) {
+    usage(2);
+}
+
+my %commands = (
+    full    => 'take a full backup',
+    inc     => 'take an incremental backup from the newest backup',
+    prepare => 'prepare a backup chain for restore',
+    verify  => 'check a backup and its chain',
+    restore => 'copy a prepared backup back into a datadir',
+    list    => 'list backups',
+    status  => 'show the newest backup',
+    prune   => 'delete old backup chains',
+    gui     => 'start the web UI and scheduler',
+);
+
+if (!$commands{$command}) {
+    print STDERR "xbm: unknown command '$command'\n";
+    usage(2);
+}
+
+if (@ARGV) {
+    print STDERR "xbm: unexpected argument '$ARGV[0]'\n";
+    usage(2);
+}
+
+my $config = eval { XBM::Config->load($opt{config}) };
+if (!$config) {
+    my $error = $@ || 'could not load the config';
+    $error .= "\n" unless $error =~ /\n\z/;
+    print STDERR "xbm: $error";
+    exit 2;
+}
+
+my $log = XBM::Log->new(
+    file    => $config->log_file,
+    verbose => $opt{verbose},
+);
+my $run = XBM::Run->new(log => $log, dry_run => $opt{dry_run});
+my $backup = XBM::Backup->new(
+    config => $config,
+    log    => $log,
+    run    => $run,
+    force  => $opt{force},
+    yes    => $opt{yes},
+);
+
+if (!$config->password_set && !$ENV{MYSQL_PWD}) {
+    $log->warn('no MySQL password: set one in the UI (stored encrypted)'
+        . ' or export MYSQL_PWD before running this');
+}
+
+my $rc = eval {
+    if ($command eq 'full')    { $backup->take_full }
+    elsif ($command eq 'inc')  { $backup->take_incremental }
+    elsif ($command eq 'prepare') { $backup->prepare($opt{backup}) }
+    elsif ($command eq 'verify')  { $backup->verify($opt{backup}) }
+    elsif ($command eq 'restore') { $backup->restore(%opt) }
+    elsif ($command eq 'list')    { $backup->list_backups }
+    elsif ($command eq 'status')  { $backup->status }
+    elsif ($command eq 'prune')   { $backup->prune(keep => $opt{keep}) }
+    elsif ($command eq 'gui' || $command eq 'serve') {
+        require XBM::Server;
+        my $server = XBM::Server->new(
+            config   => $config,
+            log      => $log,
+            assets   => File::Spec->catdir($FindBin::Bin, '..', 'assets'),
+            version  => $VERSION,
+            bind     => $opt{bind},
+            port     => $opt{port},
+            schedule => $opt{schedule},
+        );
+        $server->run;
+        0;
+    }
+    else { die "unhandled command $command\n" }
+};
+
+if ($@) {
+    my $error = $@;
+    $error .= "\n" unless $error =~ /\n\z/;
+    print STDERR "xbm: $error";
+    exit 1;
+}
+
+exit($rc || 0);
+
+# 'now', a unix timestamp, or a local 'YYYY-MM-DD HH:MM[:SS]' / ISO timestamp.
+sub parse_at {
+    my $text = shift;
+    return undef unless defined $text && length $text;
+    return time if $text =~ /\Anow\z/i;
+    return int $text if $text =~ /\A\d{9,}\z/;
+
+    my ($year, $month, $day, $hour, $minute, $second)
+        = $text =~ /\A(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?\z/;
+    return undef unless defined $hour;
+    $second = 0 unless defined $second;
+
+    my $epoch = mktime($second, $minute, $hour, $day, $month - 1, $year - 1900);
+    return defined $epoch ? $epoch : undef;
+}
+
+sub usage {
+    my $code = shift;
+    my $handle = $code ? \*STDERR : \*STDOUT;
+    print {$handle} <<"USAGE";
+xbm $VERSION - Perl manager for Percona XtraBackup backup chains
+
+Usage: xbm <command> [options]
+
+Commands:
+  full              Take a full backup
+  inc               Take an incremental backup based on the newest backup
+  prepare           Apply the log of a chain (default: newest backup)
+  verify            Check a backup and the chain it depends on
+  restore           Copy a prepared backup back into a datadir
+  list              List backups under backup_root
+  status            Show the newest backup
+  prune             Delete chains beyond the retention policy
+  gui               Start the web UI (http://127.0.0.1:8765) with the scheduler
+
+Options:
+  -c, --config PATH    config file (default: ./xtrabackup.json or \$XBM_CONFIG)
+  -b, --backup NAME    backup name (default: newest)
+  -d, --datadir PATH   restore target directory
+  -k, --keep N         chains to keep when pruning (default: retention.full_backups)
+      --at WHEN        restore point in time: 'now', an epoch, or 'YYYY-MM-DD HH:MM'.
+                       The nearest backup is restored; a tie goes to the earlier one.
+  -n, --dry-run        print the xtrabackup commands without running them
+  -f, --force          allow restore into a non-empty datadir
+  -y, --yes            delete backups when pruning
+  -p, --port N         UI port for `gui` (default: 8765)
+      --bind ADDR      UI bind address for `gui` (default: 127.0.0.1)
+      --no-schedule    run the UI without starting scheduled backups
+  -v, --verbose        debug logging
+  -h, --help           this help
+  -V, --version        version
+
+Typical use:
+  xbm full                       # nightly full backup
+  xbm inc                        # incremental since the newest backup
+  xbm prepare --backup=20261204-020000-full
+  xbm verify
+  xbm restore --backup=20261204-020000-full --datadir=/var/lib/mysql
+  xbm restore --at '2026-12-04 20:30' --datadir=/var/lib/mysql-restore
+  xbm prune --keep=3 --yes
+  xbm gui                        # web UI + 15-minute scheduler
+USAGE
+    exit $code;
+}
