@@ -88,7 +88,7 @@ sub new {
         }
     }
 
-    for my $key (qw(stage_root state_dir password_enc password_key_file)) {
+    for my $key (qw(stage_root state_dir socket password_enc password_key_file)) {
         die "$key must be a string\n" if defined $data->{$key} && ref $data->{$key};
     }
 
@@ -111,6 +111,18 @@ sub parallel           { $_[0]{parallel} }
 sub compress           { $_[0]{compress} }
 sub extra_args         { @{ $_[0]{extra_args} } }
 sub retention          { $_[0]{retention} || {} }
+
+# The MySQL unix socket xtrabackup connects to. The configured value wins;
+# otherwise the socket MySQL keeps inside the datadir is used when it exists,
+# because xtrabackup's own default (/var/lib/mysql/mysql.sock) is often wrong.
+sub socket {
+    my $self = shift;
+    my $socket = $self->{socket};
+    return $socket if defined $socket && length $socket;
+    return '' unless length $self->datadir;
+    my $guess = File::Spec->catfile($self->datadir, 'mysql.sock');
+    return -S $guess ? $guess : '';
+}
 
 sub keep_full {
     my $self = shift;
@@ -230,13 +242,13 @@ sub save {
 
 # Connection arguments shared by every xtrabackup invocation.
 #
-# The password is deliberately not passed on the command line: xtrabackup
-# reads MYSQL_PWD, which Backup.pm fills from the encrypted config value (or
-# leaves alone, so a service started with MYSQL_PWD exported still works).
+# The password never travels in argv: Backup.pm writes a short-lived 0600 option
+# file that carries it. This helper only names the server to talk to.
 sub connection_args {
     my $self = shift;
     my @args;
     push @args, '--defaults-file=' . $self->defaults_file if length $self->defaults_file;
+    push @args, '--socket=' . $self->socket if length $self->socket;
     push @args, '--user=' . $self->user if length $self->user;
     return @args;
 }

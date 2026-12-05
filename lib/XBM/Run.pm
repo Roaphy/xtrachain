@@ -47,20 +47,34 @@ sub run {
     return $exit;
 }
 
+# Captures stdout AND stderr. xtrabackup writes --version (and most of its
+# progress output) to stderr, so a stdout-only pipe made a working binary look
+# missing to the UI.
 sub capture {
     my ($self, @argv) = @_;
     $self->log->debug('$ ' . display(@argv));
     return ([], 0) if $self->dry_run;
 
-    open my $fh, '-|', @argv or do {
-        $self->log->error("could not execute $argv[0]: $!");
+    my $pid = open my $fh, '-|';
+    if (!defined $pid) {
+        $self->log->error("could not fork for $argv[0]: $!");
         return (undef, 255);
-    };
+    }
+
+    if (!$pid) {
+        open STDERR, '>&', \*STDOUT or exit 255;
+        no warnings 'exec';    # exec does not return; the lines below are for failure
+        exec { $argv[0] } @argv;
+        print STDERR "could not execute $argv[0]: $!\n";
+        exit 255;
+    }
+
     my @lines = <$fh>;
     close $fh;
+    my $rc = $? >> 8;
 
     chomp @lines;
-    return (\@lines, $? >> 8);
+    return (\@lines, $rc);
 }
 
 1;
