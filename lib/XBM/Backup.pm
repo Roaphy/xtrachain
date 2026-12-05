@@ -43,7 +43,10 @@ sub run    { $_[0]{run} }
 sub root {
     my $self = shift;
     my $root = $self->config->backup_root;
-    make_path($root) unless -d $root;
+    unless (-d $root) {
+        make_path($root);
+        eval { chmod 0700, $root };    # backups hold the database itself
+    }
     return $root;
 }
 
@@ -635,7 +638,10 @@ sub prune {
 sub stage_root {
     my $self = shift;
     my $dir = $self->config->stage_root;
-    make_path($dir) unless -d $dir;
+    unless (-d $dir) {
+        make_path($dir);
+        eval { chmod 0700, $dir };
+    }
     return $dir;
 }
 
@@ -786,6 +792,8 @@ sub restore {
     die "a target datadir is required (--datadir or datadir in the config)\n"
         unless defined $datadir && length $datadir;
 
+    $self->check_restore_target($datadir);
+
     if (!$self->{force} && !$self->run->dry_run && $self->dir_not_empty($datadir)) {
         die "restore would overwrite existing files in $datadir; pass --force to continue\n";
     }
@@ -920,6 +928,36 @@ sub restore {
 }
 
 # ---------------------------------------------------------------- helpers --
+
+# A restore writes a whole datadir. It may write the configured datadir, or
+# somewhere under restore_roots; nowhere else, so a mistyped target (or a stray
+# API call) cannot copy a backup over /etc.
+sub check_restore_target {
+    my ($self, $dir) = @_;
+
+    my $clean = File::Spec->canonpath($dir);
+    die "a restore target must be an absolute path, not '$dir'\n"
+        unless length $clean && File::Spec->file_name_is_absolute($clean);
+    die "a restore target must not contain '..': $dir\n"
+        if $clean =~ m{(?:\A|/)\.\.(?:/|\z)};
+
+    my $datadir = $self->config->datadir;
+    if (length $datadir && File::Spec->canonpath($datadir) eq $clean) {
+        return 1;
+    }
+
+    my @roots = $self->config->restore_roots;
+    for my $root (@roots) {
+        my $base = File::Spec->canonpath($root);
+        $base =~ s{/+\z}{} unless $base eq '/';
+        next unless length $base;
+        return 1 if $clean eq $base || index($clean, "$base/") == 0;
+    }
+
+    die "restoring into $dir is refused: it is not the configured datadir"
+        . (@roots ? ' and not under ' . join(', ', @roots) : '')
+        . "; add it to restore_roots in the config if this is intended\n";
+}
 
 # xtrabackup reads MYSQL_PWD; hand it the decrypted password.
 sub apply_password_env {

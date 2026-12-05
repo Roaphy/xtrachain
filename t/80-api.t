@@ -4,20 +4,26 @@ use FindBin ();
 use File::Spec ();
 use IO::Socket::INET;
 use JSON::PP ();
+use MIME::Base64 ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
 use XBMTest qw(workspace write_config new_backup slurp);
 
 # The UI talks to this API and nothing else, so start the real server and use it.
-my $ws   = workspace();
-my $conf = write_config($ws);
-my $cli  = File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xbm');
+my $ws  = workspace();
+my $cli = File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xbm');
 
 # One backup, so the point-in-time endpoint has something to answer with.
 my $backup = new_backup($ws);
 is($backup->take_full, 0, 'a full backup exists for the API to report');
 my $name = $backup->entries->[0]{name};
+
+# A known login, written after the backup above (which rewrites the config).
+my $token = 'test-token-0123456789abcdef';
+my $conf  = write_config($ws,
+    ui => { bind => '127.0.0.1', port => 8765, auth_token => $token });
+my $auth = 'Basic ' . MIME::Base64::encode_base64("xbm:$token", '');
 
 my $probe = IO::Socket::INET->new(
     LocalAddr => '127.0.0.1', LocalPort => 0, Proto => 'tcp',
@@ -53,12 +59,14 @@ sub stop_server {
 END { stop_server(); }
 
 sub request {
-    my ($method, $path, $body, $with_header) = @_;
+    my ($method, $path, $body, $with_header, $auth_header) = @_;
     my $sock = IO::Socket::INET->new(
         PeerAddr => '127.0.0.1', PeerPort => $port, Proto => 'tcp', Timeout => 10);
     return (0, '') unless $sock;
 
     my $request = "$method $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nConnection: close\r\n";
+    my $use_auth = defined $auth_header ? $auth_header : $auth;
+    $request .= "Authorization: $use_auth\r\n" if length $use_auth;
     $request .= "X-Requested-With: xbm\r\n" if $with_header;
     if (defined $body) {
         $request .= "Content-Type: application/json\r\n";
@@ -90,9 +98,29 @@ if (!$up) {
     plan skip_all => 'the UI server did not start';
 }
 
+# ------------------------------------------------------------ login ------
+
+my ($status, $body) = request('GET', '/api/state', undef, 0, '');
+is($status, 401, 'the API refuses a request without a login');
+like($body, qr/login required/, 'and says what is missing');
+
+($status) = request('GET', '/', undef, 0, '');
+is($status, 401, 'the page itself needs the login too');
+
+($status) = request('POST', '/api/cancel', '{}', 1, '');
+is($status, 401, 'a state-changing call without a login is refused first');
+
+my $wrong = 'Basic ' . MIME::Base64::encode_base64("xbm:not-the-token", '');
+($status) = request('GET', '/api/state', undef, 0, $wrong);
+is($status, 401, 'a wrong password is refused');
+
+($status) = request('GET', '/api/state', undef, 0,
+    'Basic ' . MIME::Base64::encode_base64('nobody:' . $token, ''));
+is($status, 401, 'a wrong user is refused');
+
 # ------------------------------------------------------------- GET -------
 
-my ($status, $body) = request('GET', '/api/state');
+($status, $body) = request('GET', '/api/state');
 is($status, 200, 'GET /api/state answers 200');
 
 my $state = JSON::PP->new->utf8->decode($body);
@@ -106,6 +134,7 @@ is($state->{config}{backup_root}, File::Spec->catdir($ws, 'backups'), 'and the b
 is(scalar @{ $state->{backups} }, 1, 'it lists the one backup');
 is($state->{backups}[0]{name}, $name, 'with its name');
 is($state->{backups}[0]{status}, 'ok', 'and its status');
+unlike($body, qr/\Q$token\E/, 'the state never hands back the login token');
 ok(exists $state->{schedule}{next_inc_at}, 'and the schedule countdown');
 ok(!$state->{password_set}, 'no password is stored');
 
@@ -141,6 +170,13 @@ is($status, 422, 'an invalid config change is rejected without saving');
 
 ($status) = request('POST', '/api/config', '{}', 1);
 is($status, 200, 'an empty config change is accepted');
+
+# ------------------------------------------- restore target is bounded ----
+
+($status, $body) = request('POST', '/api/restore',
+    JSON::PP->new->encode({ datadir => File::Spec->rootdir() . 'xbm-not-allowed' }), 1);
+is($status, 400, 'a restore outside the allowed roots is refused');
+like($body, qr/restore_roots/, 'and the error names the setting to change');
 
 stop_server();
 done_testing();

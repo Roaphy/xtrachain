@@ -5,6 +5,7 @@ package XBM::Jobs;
 # an hour-long restore cannot block it.
 use strict;
 use warnings;
+use Fcntl qw(O_WRONLY O_CREAT O_TRUNC);
 use File::Basename ();
 use File::Path qw(make_path);
 use File::Spec ();
@@ -21,7 +22,10 @@ sub new {
         current     => undef,
         pid         => undef,
     };
-    make_path(File::Spec->catdir($self->{dir}, 'logs'));
+    my $logs = File::Spec->catdir($self->{dir}, 'logs');
+    make_path($logs);
+    # Job logs carry paths, LSNs and xtrabackup output: the service user's alone.
+    eval { chmod 0700, $self->{dir}; chmod 0700, $logs };
     bless $self, $class;
     $self->_load;
     return $self;
@@ -46,9 +50,11 @@ sub _decode {
 
 sub _encode {
     my ($self, $path, $data) = @_;
-    open my $fh, '>', $path or die "cannot write $path: $!\n";
+    sysopen my $fh, $path, O_WRONLY | O_CREAT | O_TRUNC, 0600
+        or die "cannot write $path: $!\n";
     print {$fh} JSON::PP->new->utf8->canonical->pretty->encode($data);
     close $fh;
+    chmod 0600, $path;
     return 1;
 }
 
@@ -108,11 +114,17 @@ sub start {
     }
 
     if ($pid == 0) {
-        # Child: detach from the server, capture all output.
+        # Child: detach from the server, capture all output. The request's
+        # deadline must not follow us here -- a backup runs far longer.
+        alarm 0;
+        $SIG{ALRM} = 'DEFAULT';
         for my $fh (@{ $self->{extra_close} }, @{ $job{close} || [] }) {
             eval { close $fh };
         }
-        open STDOUT, '>', $log_path or exit 1;
+        sysopen my $log_fh, $log_path, O_WRONLY | O_CREAT | O_TRUNC, 0600 or exit 1;
+        open STDOUT, '>&', $log_fh or exit 1;
+        close $log_fh;
+        chmod 0600, $log_path;
         open STDERR, '>&', \*STDOUT or exit 1;
         $| = 1;
         my $rc  = eval { $code->() };

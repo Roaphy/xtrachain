@@ -22,6 +22,10 @@ is($config->schedule->{inc_every_minutes}, 15, 'schedule default survives a load
 is($config->keep_full, 3, 'retention.full_backups is read');
 is($config->ui->{bind}, '127.0.0.1', 'ui bind is read');
 is($config->socket, '', 'no socket configured and none in the datadir');
+is($config->ui->{auth}, 1, 'the UI asks for a login by default');
+is($config->ui->{user}, 'xbm', 'with a fixed user name');
+is(File::Spec->canonpath(($config->restore_roots)[0]), File::Spec->canonpath($ws),
+    'restore_roots defaults to the datadir parent');
 
 # ------------------------------------------------------------- socket -------
 
@@ -97,6 +101,18 @@ is($with_restart->datadir_owner, 'mysql:mysql', 'the datadir owner is read');
 
 my $plain = XBM::Config->load(write_config($ws));
 is_deeply([ $plain->mysql_restart_command ], [], 'no restart command by default');
+
+my $bounded = XBM::Config->load(write_config($ws,
+    datadir => '/var/lib/mysql', restore_roots => ['/var/lib', '/var/backups']));
+is_deeply([ $bounded->restore_roots ], ['/var/lib', '/var/backups'],
+    'restore_roots is read from the config');
+
+like(error_of(restore_roots => 'everywhere'),
+    qr/restore_roots must be a list of absolute paths/, 'restore_roots must be a list');
+like(error_of(restore_roots => ['relative/dir']),
+    qr/restore_roots must be a list of absolute paths/, 'and every root must be absolute');
+like(error_of(ui => { auth => {} }), qr/ui\.auth must be true or false/,
+    'ui.auth is a boolean');
 
 # ---------------------------------------------------------- password -------
 

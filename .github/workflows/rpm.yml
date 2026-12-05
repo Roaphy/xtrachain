@@ -1,0 +1,42 @@
+name: rpm
+
+# Builds the noarch RPM on every commit, so a release is one download away and
+# a broken spec or missing file cannot land unnoticed.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  rpm:
+    name: build rpm
+    runs-on: ubuntu-latest
+    container: rockylinux:9
+    steps:
+      - name: Install the build tools
+        run: dnf -y install rpm-build git tar gzip findutils perl perl-JSON-PP
+
+      - uses: actions/checkout@v4
+
+      - name: Build the package
+        run: packaging/build-rpm.sh
+
+      - name: Show the package
+        run: |
+          set -e
+          ls -l rpmbuild/RPMS/noarch/
+          rpm -qip rpmbuild/RPMS/noarch/xtrachain-*.rpm
+          rpm -qlp rpmbuild/RPMS/noarch/xtrachain-*.rpm
+
+      - name: Install it into a scratch root and smoke-test the CLI
+        run: |
+          set -e
+          dnf -y install rpmbuild/RPMS/noarch/xtrachain-*.rpm
+          xbm --version
+          perl -c /opt/xtrachain/bin/xbm
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xtrachain-rpm
+          path: rpmbuild/RPMS/noarch/xtrachain-*.rpm
+          if-no-files-found: error

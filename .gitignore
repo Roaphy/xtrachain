@@ -17,6 +17,10 @@ backups/
 .stage/
 .xbm/
 
+# rpm build output
+rpmbuild/
+*.rpm
+
 # perl
 *.pm.bak
 blib/

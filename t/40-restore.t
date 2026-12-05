@@ -55,6 +55,16 @@ my $forcing = new_backup($ws, force => 1);
 is($forcing->restore(backup => $inc->{name}, datadir => $target), 0,
     'with force the same restore goes through');
 
+# A restore copies a whole datadir: it may only land under restore_roots.
+my $outside = File::Spec->catdir(File::Spec->rootdir(), 'xbm-not-allowed-' . $$);
+my $bounded = !eval {
+    new_backup($ws, force => 1)->restore(backup => $inc->{name}, datadir => $outside);
+    1;
+};
+ok($bounded, 'a restore outside restore_roots is refused');
+like($@, qr/restore_roots/, 'and the error names the setting to change');
+ok(!-e $outside, 'nothing was created there');
+
 # ------------------------------- restarting MySQL and resetting the chain ----
 
 my $ws2     = workspace();

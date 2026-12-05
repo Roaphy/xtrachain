@@ -4,6 +4,7 @@ package XBM::Schedule;
 # the scheduler should start next. State survives restarts.
 use strict;
 use warnings;
+use Fcntl qw(O_WRONLY O_CREAT O_TRUNC);
 use JSON::PP ();
 use File::Basename ();
 use File::Path ();
@@ -35,9 +36,12 @@ sub require_full {
     my $path = $self->marker_file or return 0;
     my $dir = File::Basename::dirname($path);
     File::Path::make_path($dir) unless -d $dir;
-    open my $fh, '>', $path or die "cannot write $path: $!\n";
+    eval { chmod 0700, $dir };
+    sysopen my $fh, $path, O_WRONLY | O_CREAT | O_TRUNC, 0600
+        or die "cannot write $path: $!\n";
     print {$fh} ($reason || 'chain reset') . "\n";
     close $fh;
+    chmod 0600, $path;
     return 1;
 }
 
@@ -78,9 +82,12 @@ sub save {
     return 0 unless defined $path && length $path;
     my $dir = File::Basename::dirname($path);
     File::Path::make_path($dir) unless -d $dir;
-    open my $fh, '>', $path or die "cannot write $path: $!\n";
+    eval { chmod 0700, $dir };
+    sysopen my $fh, $path, O_WRONLY | O_CREAT | O_TRUNC, 0600
+        or die "cannot write $path: $!\n";
     print {$fh} JSON::PP->new->utf8->canonical->pretty->encode($self->{data});
     close $fh;
+    chmod 0600, $path;
     return 1;
 }
 

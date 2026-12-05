@@ -1,0 +1,28 @@
+[Unit]
+Description=xtrachain — XtraBackup chain manager UI and scheduler
+Documentation=https://github.com/Roaphy/xtrachain
+After=network.target mysqld.service
+Wants=mysqld.service
+
+[Service]
+Type=simple
+User=mysql
+Group=mysql
+# the config lives outside the package, so an upgrade never touches it
+Environment=XBM_CONFIG=/etc/xtrachain/xtrachain.json
+# only if you do not store the password in the UI:
+# Environment=MYSQL_PWD=change-me
+ExecStart=/usr/bin/xbm gui
+Restart=on-failure
+RestartSec=5
+
+# The tool writes the config, its backups, its logs and the datadirs it
+# restores. Everything else stays read-only to it; "-" keeps a missing path
+# from failing the unit.
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+ReadWritePaths=-/etc/xtrachain -/var/backups -/var/log/xbm -/var/lib
+
+[Install]
+WantedBy=multi-user.target

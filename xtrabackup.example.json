@@ -18,6 +18,7 @@
     "max_age_days": 14
   },
   "restore_backup": 1,
+  "restore_roots": ["/var/lib"],
   "mysql_restart_command": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart", "mysqld"],
   "ui": {
     "bind": "127.0.0.1",

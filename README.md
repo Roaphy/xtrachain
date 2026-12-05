@@ -148,6 +148,39 @@ files are back: a JSON list, never a shell string, so nothing in the config is
 interpreted (`[]` or absent = never restart). `datadir_owner`, when set (e.g.
 `mysql:mysql`), is handed to the restored datadir with `chown -R`.
 
+`restore_roots` bounds where a restore may write: the configured `datadir`,
+plus anything under these absolute paths. Unset, it is the parent of `datadir`.
+A target outside them is refused before anything is copied, so a mistyped
+`--datadir` (or an API call) cannot put a backup over `/etc`. Set it when you
+restore into scratch directories elsewhere, e.g.
+`"restore_roots": ["/var/lib/mysql-data", "/var/lib/restore"]`.
+
+`ui.auth` (default `true`) turns the login off, and `ui.user` (default `xbm`)
+names the user it asks for. There is no reason to turn it off on a shared host.
+
+### Security notes for a production host
+
+- The UI is an administrative interface: it takes backups, prunes them and
+  **overwrites datadirs**. Treat its port like SSH, not like a status page.
+- Every request needs the login; every state-changing call also needs the
+  `X-Requested-With: xbm` header and a matching `Origin`, and a `Host` header
+  that names this machine, which blocks cross-site requests and DNS rebinding.
+- Files the tool writes are private: config `0600` (it holds the password
+  ciphertext), key `0600`, `ui-token`, schedule state and job logs `0600`, state
+  directories `0700`.
+- Passwords never reach a command line: an encrypted copy is in the config, the
+  plaintext goes to xtrabackup through a short-lived `0600` option file, and
+  `ps` never shows it.
+- External commands are run as argv, never through a shell, so no config value
+  can turn into a second command.
+- If an EDR agent (Cortex XDR and friends) watches the host, allow-list the
+  service user and `/opt/xtrachain`, and exclude `backup_root` from on-access
+  scanning: a backup tool reads and writes thousands of files at a time, and the
+  agent's own work is what usually makes it look slow or noisy. The tool never
+  downloads code, writes to system paths outside `backup_root`, `stage_root`,
+  `state_dir` and the restore target, installs a service or edits cron — so
+  there is nothing else to allow.
+
 ### 5. Run the UI as a service
 
 ```ini
@@ -178,10 +211,91 @@ journalctl -u xtrachain -f
 Open `http://127.0.0.1:8765` on the server, or from your laptop through a
 tunnel: `ssh -L 8765:127.0.0.1:8765 you@dbserver`, then the same URL locally.
 
-> The UI has **no login**. It binds to loopback for exactly that reason. If you
-> point it at `0.0.0.0`, anyone who can reach the port can restore over your
-> data: the server logs a warning, and you should put it behind a VPN or SSH
-> tunnel.
+### 6. Or install it as an RPM
+
+On RHEL, Rocky, Alma or Oracle Linux the whole thing is one package. Build it
+from a checkout, then install the result:
+
+```bash
+sudo dnf install -y rpm-build git tar gzip
+
+git clone https://github.com/Roaphy/xtrachain.git
+cd xtrachain
+packaging/build-rpm.sh          # -> rpmbuild/RPMS/noarch/xtrachain-1.0.0-1.*.rpm
+
+sudo dnf install -y ./rpmbuild/RPMS/noarch/xtrachain-1.0.0-1.*.rpm
+sudo systemctl enable --now xtrachain
+```
+
+The package owns `/opt/xtrachain` (the code), `/usr/bin/xbm` (a symlink), the
+systemd unit, and `/etc/xtrachain/xtrachain.json` as a `%config(noreplace)`
+file, so an upgrade never overwrites your settings. It also creates
+`/var/backups/mysql` and `/var/log/xbm`, owned by `mysql`, and pulls in the core
+Perl modules plus `openssl`. It does **not** install XtraBackup itself — that
+comes from the Percona repository (step 1) — and it does not start the service
+for you.
+
+CI builds this RPM on every push (`.github/workflows/rpm.yml`) and attaches it
+to the run as the `xtrachain-rpm` artifact, so you can download a package
+without a build host.
+
+---
+
+## Updating a host
+
+The config, the state directory and the backups are never part of the package,
+so an upgrade replaces code and the unit file only.
+
+```bash
+# on the machine you build on
+packaging/build-rpm.sh
+scp rpmbuild/RPMS/noarch/xtrachain-1.0.0-1.el9.noarch.rpm root@dbserver:/tmp/
+
+# on the database server
+sudo dnf -y upgrade /tmp/xtrachain-1.0.0-1.el9.noarch.rpm
+sudo systemctl restart xtrachain
+journalctl -u xtrachain -n 20 --no-pager
+```
+
+`dnf upgrade` keeps `/etc/xtrachain/xtrachain.json` (a `.rpmnew` is written
+beside it if the shipped default ever changes) and leaves `state_dir`, the
+encryption key and the backups alone. Restart the service between backups, not
+in the middle of one: a restart kills the running job.
+
+If you would rather not `scp` and `dnf upgrade` by hand, publish a tiny local
+repository on any web server and let `dnf` do it:
+
+```bash
+# on the build host
+sudo dnf install -y createrepo_c
+sudo mkdir -p /var/www/xtrachain
+sudo cp rpmbuild/RPMS/noarch/*.rpm /var/www/xtrachain/
+sudo createrepo_c --update /var/www/xtrachain
+
+# on the database server, once
+sudo tee /etc/yum.repos.d/xtrachain.repo >/dev/null <<'EOF'
+[xtrachain]
+name=xtrachain
+baseurl=http://build-host/xtrachain
+enabled=1
+gpgcheck=0
+EOF
+sudo dnf upgrade xtrachain
+```
+
+Set `gpgcheck=1` and sign the packages (`rpm --addsign`) once you have a key;
+then a host only installs a package you signed.
+
+Releasing a new version is: bump `Version:` in `packaging/xtrachain.spec`, add a
+`%changelog` line, and tag the commit (`git tag -a v1.0.1 -m v1.0.1`). The tag
+is what the build script archives, so the RPM always matches the tag.
+
+> The UI asks for a login: user `xbm` (or `ui.user`), password from
+> `ui.auth_token`, or — when that is unset — a random one generated on first
+> start into `state_dir/ui-token` (mode `0600`) and named in the service log.
+> It is HTTP basic, so the browser prompts once and remembers it. Keep the bind
+> on loopback anyway; if you point it at `0.0.0.0`, put a VPN or SSH tunnel in
+> front of it and use a long `ui.auth_token`.
 
 ---
 

@@ -30,6 +30,7 @@ sub _fh {
     my $dir = File::Basename::dirname($file);
     File::Path::make_path($dir) unless -d $dir;
     open my $fh, '>>', $file or die "cannot write log file $file: $!\n";
+    eval { chmod 0640, $file };    # best effort: it may live somewhere we do not own
     $fh->autoflush(1);
     return $self->{fh} = $fh;
 }

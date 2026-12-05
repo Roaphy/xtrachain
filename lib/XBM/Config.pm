@@ -64,6 +64,19 @@ sub new {
         $data->{mysql_restart_command} = [];
     }
 
+    # Where a restore may write. A restore copies a whole datadir, so an
+    # unbounded target is one typo away from overwriting the system.
+    my $roots = $data->{restore_roots};
+    if (defined $roots) {
+        die "restore_roots must be a list of absolute paths\n" unless ref $roots eq 'ARRAY';
+        for my $root (@$roots) {
+            die "restore_roots must be a list of absolute paths\n"
+                if ref $root || !defined $root || !length $root;
+            die "restore_roots must be a list of absolute paths\n"
+                unless File::Spec->file_name_is_absolute($root);
+        }
+    }
+
     my $retention = $data->{retention};
     if (defined $retention) {
         die "retention must be an object\n" unless ref $retention eq 'HASH';
@@ -97,6 +110,12 @@ sub new {
                 unless !ref $ui->{port} && $ui->{port} =~ /\A\d+\z/
                     && $ui->{port} >= 1 && $ui->{port} <= 65535;
         }
+        for my $key (qw(user auth_token)) {
+            die "ui.$key must be a string\n"
+                if defined $ui->{$key} && ref $ui->{$key};
+        }
+        die "ui.auth must be true or false\n"
+            if defined $ui->{auth} && ref $ui->{auth};    # JSON true/false is 1/0
     }
 
     for my $key (qw(stage_root state_dir socket password_enc password_key_file datadir_owner)) {
@@ -124,6 +143,21 @@ sub datadir_owner      { $_[0]{datadir_owner} }
 # How the manager is allowed to restart the database after a restore: an argv
 # list, never a shell string, so nothing in the config can be interpreted.
 sub mysql_restart_command { @{ $_[0]{mysql_restart_command} || [] } }
+
+# Restore may write the configured datadir and anything under these roots.
+# Unset, the parent of the datadir is the only root, so a restore stays where
+# the operator already pointed the tool instead of anywhere on the disk.
+sub restore_roots {
+    my $self = shift;
+    my $roots = $self->{restore_roots};
+    return @$roots if ref $roots eq 'ARRAY';
+
+    my $datadir = $self->datadir;
+    return () unless length $datadir;
+    my $parent = File::Basename::dirname($datadir);
+    return () unless length $parent && $parent ne $datadir && $parent ne '/';
+    return ($parent);
+}
 sub log_file           { $_[0]{log_file} }
 sub parallel           { $_[0]{parallel} }
 sub compress           { $_[0]{compress} }
@@ -166,6 +200,12 @@ sub ui {
     return {
         bind => (defined $ui->{bind} && length $ui->{bind}) ? $ui->{bind} : '127.0.0.1',
         port => ($ui->{port} ? $ui->{port} : 8765),
+        # On by default: the UI can restore over a live datadir, so it is not a
+        # page that may be left open to whoever can reach the port.
+        auth => (exists $ui->{auth} && !$ui->{auth}) ? 0 : 1,
+        user => (defined $ui->{user} && length $ui->{user}) ? $ui->{user} : 'xbm',
+        auth_token => (defined $ui->{auth_token} && length $ui->{auth_token})
+            ? $ui->{auth_token} : undef,
     };
 }
 
@@ -254,6 +294,7 @@ sub save {
     open my $fh, '>', $tmp or die "cannot write $tmp: $!\n";
     print {$fh} JSON::PP->new->utf8->canonical->pretty->encode(\%copy);
     close $fh;
+    chmod 0600, $tmp;    # the file carries the password ciphertext and the key path
     rename $tmp, $path or die "cannot replace $path: $!\n";
     return 1;
 }

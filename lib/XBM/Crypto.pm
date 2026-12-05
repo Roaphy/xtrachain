@@ -39,6 +39,31 @@ sub available {
     return $HAVE_OPENSSL = ($rc == 0 ? 1 : 0);
 }
 
+# Random bytes from the kernel, or a digest of process noise where there is no
+# /dev/urandom (Windows).
+sub random_bytes {
+    my $count = shift || 32;
+
+    my $bytes = '';
+    if (open my $rnd, '<:raw', '/dev/urandom') {
+        read($rnd, $bytes, $count);
+        close $rnd;
+    }
+    if (!defined $bytes || length($bytes) < $count) {
+        $bytes = Digest::SHA::sha256(join ':', time, $$, rand(), scalar(localtime), 'xbm-key');
+    }
+    return $bytes;
+}
+
+# A URL-safe token for the UI login: 43 characters from 32 random bytes.
+sub random_token {
+    my $count = shift || 32;
+    my $token = MIME::Base64::encode_base64(random_bytes($count), '');
+    $token =~ tr{+/}{-_};
+    $token =~ s/=+\z//;
+    return $token;
+}
+
 # Create the key file on first use: 32 random bytes, mode 0600.
 sub ensure_key {
     my $file = shift;
@@ -48,20 +73,12 @@ sub ensure_key {
     my $dir = File::Basename::dirname($file);
     File::Path::make_path($dir) unless -d $dir;
 
-    my $bytes = '';
-    if (open my $rnd, '<:raw', '/dev/urandom') {
-        read($rnd, $bytes, 32);
-        close $rnd;
-    }
-    if (!defined $bytes || length($bytes) < 32) {
-        # /dev/urandom missing (Windows): SHA-256 over process noise.
-        $bytes = Digest::SHA::sha256(join ':', time, $$, rand(), scalar(localtime), 'xbm-key');
-    }
+    my $bytes = random_bytes(32);
 
     open my $fh, '>', $file or die "cannot write $file: $!\n";
+    chmod 0600, $file;
     print {$fh} MIME::Base64::encode_base64($bytes, '') . "\n";
     close $fh;
-    chmod 0600, $file;
     return 1;
 }
 

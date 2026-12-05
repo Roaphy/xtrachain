@@ -52,6 +52,8 @@
   tr:last-child td { border-bottom: 0; }
   .tag { font-size: 11.5px; padding: 2px 7px; border-radius: 5px; background: #21262d; color: var(--muted); }
   .tag.full { color: #79c0ff; } .tag.inc { color: #d2a8ff; }
+  .pager { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+  .pager .muted { margin-right: auto; font-size: 12.5px; }
   .tag.ok { color: var(--accent); } .tag.failed { color: var(--bad); }
   .grid2 { display: grid; grid-template-columns: 1.15fr .85fr; gap: 16px; align-items: start; }
   @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
@@ -62,10 +64,12 @@
     height: 34px; line-height: 18px; }
   input[type=password], input[type=datetime-local] { font-family: inherit; }
   input[type=datetime-local] { -webkit-appearance: none; appearance: none; }
-  /* native pickers and their icons follow this, so they render light, not black */
-  input[type=datetime-local], input[type=password] { color-scheme: dark; }
+  input[type=password] { color-scheme: dark; }
+  /* the picker glyph is drawn black: keep it black here, then invert(1) below
+     turns it white on this dark field */
+  input[type=datetime-local] { color-scheme: light; }
   input[type=datetime-local]::-webkit-calendar-picker-indicator {
-    filter: invert(1); opacity: .85; cursor: pointer; }
+    filter: invert(1); opacity: .9; cursor: pointer; }
   /* the browser's own reveal button is black on this background: we draw our own */
   input[type=password]::-ms-reveal, input[type=password]::-ms-clear { display: none; }
   .pw { display: flex; gap: 6px; }
@@ -362,6 +366,9 @@ function render() {
   refreshLog();
 }
 
+const PAGE_SIZE = 15;
+let backupPage = 0;
+
 function renderBackups() {
   const host = $('backups');
   const list = state.backups || [];
@@ -386,8 +393,15 @@ function renderBackups() {
   head.appendChild(hr);
   table.appendChild(head);
 
+  // Newest first, 15 rows a page: one screen instead of a wall of rows.
+  const rows = list.slice().reverse();
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  if (backupPage > pages - 1) backupPage = pages - 1;
+  if (backupPage < 0) backupPage = 0;
+  const start = backupPage * PAGE_SIZE;
+
   const body = document.createElement('tbody');
-  for (const b of list.slice().reverse()) {
+  for (const b of rows.slice(start, start + PAGE_SIZE)) {
     const tr = document.createElement('tr');
 
     const name = document.createElement('td');
@@ -450,6 +464,39 @@ function renderBackups() {
   table.appendChild(body);
   host.innerHTML = '';
   host.appendChild(table);
+
+  if (pages > 1) {
+    const pager = document.createElement('div');
+    pager.className = 'pager';
+
+    const info = document.createElement('span');
+    info.className = 'muted';
+    info.textContent = 'Showing ' + (start + 1) + '\u2013'
+      + Math.min(start + PAGE_SIZE, rows.length) + ' of ' + rows.length;
+    pager.appendChild(info);
+
+    const prev = document.createElement('button');
+    prev.className = 'small';
+    prev.textContent = '\u2039 Newer';
+    prev.disabled = backupPage === 0;
+    prev.onclick = () => { backupPage -= 1; renderBackups(); };
+    pager.appendChild(prev);
+
+    const next = document.createElement('button');
+    next.className = 'small';
+    next.textContent = 'Older \u203a';
+    next.disabled = backupPage >= pages - 1;
+    next.onclick = () => { backupPage += 1; renderBackups(); };
+    pager.appendChild(next);
+
+    const label = document.createElement('span');
+    label.className = 'muted';
+    label.style.marginRight = '0';
+    label.textContent = 'Page ' + (backupPage + 1) + ' of ' + pages;
+    pager.appendChild(label);
+
+    host.appendChild(pager);
+  }
 }
 
 function fillForm() {

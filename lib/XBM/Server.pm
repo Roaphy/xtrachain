@@ -8,6 +8,7 @@ use warnings;
 use IO::Select ();
 use IO::Socket::INET ();
 use JSON::PP ();
+use MIME::Base64 ();
 use File::Path ();
 use File::Spec ();
 use POSIX qw(strftime);
@@ -24,6 +25,7 @@ sub new {
     my $config = $args{config};
     my $state  = $config->state_dir;
     File::Path::make_path($state) unless -d $state;
+    eval { chmod 0700, $state };    # schedule state, job logs and the UI token live here
 
     my $self = {
         config             => $config,
@@ -48,6 +50,131 @@ sub jobs     { $_[0]{jobs} }
 sub schedule { $_[0]{schedule} }
 sub log      { $_[0]{log} }
 
+# ------------------------------------------------------------------- login ---
+
+# The UI can replace a live datadir, so an unauthenticated port is a data-loss
+# button. Every request (the page included) needs HTTP basic credentials: the
+# browser shows its own prompt, so the page needs no login form.
+
+sub token_file {
+    my $self = shift;
+    return File::Spec->catfile($self->config->state_dir, 'ui-token');
+}
+
+# The password the UI asks for: ui.auth_token when the config sets one,
+# otherwise a random one generated on first start into the state directory
+# (mode 0600), beside the schedule state.
+sub _token {
+    my $self = shift;
+    return $self->{token} if defined $self->{token};
+
+    my $given = $self->config->ui->{auth_token};
+    return $self->{token} = $given if defined $given && length $given;
+
+    my $file  = $self->token_file;
+    my $token;
+    if (-f $file) {
+        if (open my $fh, '<', $file) {
+            $token = <$fh>;
+            close $fh;
+        }
+        $token = '' unless defined $token;
+        $token =~ s/\s+\z//;
+    }
+
+    if (length $token < 16) {
+        require XBM::Crypto;
+        $token = XBM::Crypto::random_token(32);
+        my $dir = $self->config->state_dir;
+        File::Path::make_path($dir) unless -d $dir;
+        chmod 0700, $dir;
+        open my $fh, '>', $file or die "cannot write $file: $!\n";
+        chmod 0600, $file;
+        print {$fh} "$token\n";
+        close $fh;
+    }
+
+    return $self->{token} = $token;
+}
+
+sub _log_login {
+    my $self = shift;
+    my $ui   = $self->config->ui;
+
+    unless ($ui->{auth}) {
+        $self->log->warn('ui.auth is false: the UI has no login, so anything that '
+            . 'can open it can restore over your data');
+        return 1;
+    }
+
+    $self->_token;
+    if (defined $ui->{auth_token}) {
+        $self->log->info('the UI login is user ' . $ui->{user} . ', password ui.auth_token');
+    } else {
+        $self->log->info('the UI login is user ' . $ui->{user}
+            . ', password in ' . $self->token_file);
+    }
+    return 1;
+}
+
+sub _authorized {
+    my ($self, $headers) = @_;
+    my $ui = $self->config->ui;
+    return 1 unless $ui->{auth};
+
+    my $header = $headers->{authorization};
+    return 0 unless defined $header && length $header;
+    my ($blob) = $header =~ /\ABasic[ \t]+([A-Za-z0-9+\/=._-]+)[ \t]*\z/i
+        or return 0;
+
+    my $decoded = eval { MIME::Base64::decode_base64($blob) };
+    return 0 unless defined $decoded && length $decoded;
+    my ($user, $password) = split /:/, $decoded, 2;
+    return 0 unless defined $password;
+
+    my $token = $self->_token;
+    return 0 unless defined $token && length $token;
+
+    my $user_ok     = _same($user,     $ui->{user});
+    my $password_ok = _same($password, $token);
+    return ($user_ok && $password_ok) ? 1 : 0;
+}
+
+# Compare without leaking where the first difference is.
+sub _same {
+    my ($a, $b) = @_;
+    return 0 unless defined $a && defined $b;
+    my $diff = length($a) ^ length($b);
+    my $len  = length($a) < length($b) ? length($a) : length($b);
+    $diff |= ord(substr($a, $_, 1)) ^ ord(substr($b, $_, 1)) for 0 .. $len - 1;
+    return $diff == 0 ? 1 : 0;
+}
+
+# DNS rebinding: a page on another origin can point its own name at 127.0.0.1
+# and then talk to this server as if it were same-origin. Only the names this
+# UI is served under are accepted.
+sub _host_ok {
+    my ($self, $host) = @_;
+    return 0 unless defined $host && length $host;
+
+    my ($name, $port) = $host =~ /\A(\[[^\]]+\]|[^:\[\]]+)(?::(\d+))?\z/
+        or return 0;
+    return 0 if defined $port && $port !~ /\A\d+\z/;
+
+    my %ok = map { lc($_) => 1 } ('127.0.0.1', 'localhost', '[::1]', '::1');
+    for my $extra ($self->config->ui->{bind}, $self->{bind}) {
+        $ok{ lc $extra } = 1 if defined $extra && length $extra;
+    }
+    return $ok{ lc $name } ? 1 : 0;
+}
+
+sub _origin_ok {
+    my ($self, $origin) = @_;
+    return 1 unless defined $origin && length $origin;
+    my ($host) = $origin =~ m{\Ahttps?://([^/]+)/?\z}i or return 0;
+    return $self->_host_ok($host);
+}
+
 # --------------------------------------------------------------------- http --
 
 sub run {
@@ -68,9 +195,10 @@ sub run {
 
     $self->log->info("xtrabackup UI: http://$addr:$port  (config " . $self->config->path . ')');
     if ($addr ne '127.0.0.1' && $addr ne 'localhost' && $addr ne '::1') {
-        $self->log->warn("this UI has no login; $addr is reachable from the network, "
-            . 'so anyone who can open it can restore over your data');
+        $self->log->warn("the UI is listening on $addr, not loopback: keep it behind "
+            . 'a VPN or an SSH tunnel, the login is the only thing in front of it');
     }
+    $self->_log_login;
 
     my $select = IO::Select->new($sock);
     while (1) {
@@ -87,7 +215,18 @@ sub run {
 sub handle {
     my ($self, $client) = @_;
     $client->autoflush(1);
-    my $ok = eval { $self->_handle($client); 1 };
+
+    # One request at a time and no worker pool, so a client that sends a line
+    # and then goes quiet would hang the UI (and the scheduler) for good.
+    my $ok = eval {
+        local $SIG{ALRM} = sub { die "request timed out\n" };
+        alarm 20;
+        $self->_handle($client);
+        alarm 0;
+        1;
+    };
+    alarm 0;
+
     if (!$ok) {
         my $err = $@ || 'unknown error';
         chomp $err;
@@ -103,16 +242,38 @@ sub _handle {
 
     my $request = <$client>;
     return 1 unless defined $request;
+    return $self->respond($client, 400, 'text/plain', "request line too long\n")
+        if length $request > 8192;
     $request =~ s/\r?\n\z//;
-    my ($method, $target) = $request =~ /\A([A-Za-z]+)\s+(\S+)/
+    my ($method, $target)
+        = $request =~ m{\A([A-Za-z]+)[ \t]+(\S+)(?:[ \t]+HTTP/\d+\.\d+)?\z}
         or return $self->respond($client, 400, 'text/plain', "bad request\n");
 
+    # Origin-form only: an absolute URI means someone is using this as a proxy.
+    return $self->respond($client, 400, 'text/plain', "absolute request targets are not accepted\n")
+        unless $target =~ m{\A/};
+
     my %headers;
+    my $header_bytes = 0;
     while (my $line = <$client>) {
+        $header_bytes += length $line;
+        return $self->respond($client, 431, 'text/plain', "request headers too large\n")
+            if $header_bytes > 32_768 || length($line) > 8192;
         $line =~ s/\r?\n\z//;
         last unless length $line;
         my ($key, $value) = $line =~ /\A([^:]+):\s*(.*)\z/ or next;
+        return $self->respond($client, 431, 'text/plain', "too many request headers\n")
+            if keys %headers >= 100;
         $headers{ lc $key } = $value;
+    }
+
+    unless ($self->_host_ok($headers{host})) {
+        return $self->respond($client, 400, 'text/plain', "unexpected Host header\n");
+    }
+
+    unless ($self->_authorized(\%headers)) {
+        return $self->respond($client, 401, 'text/plain', "login required\n",
+            "WWW-Authenticate: Basic realm=\"xtrachain\", charset=\"UTF-8\"\r\n");
     }
 
     my $body = '';
@@ -158,6 +319,10 @@ sub _handle {
         return $self->respond($client, 403, 'text/plain', "missing X-Requested-With: xbm\n");
     }
 
+    unless ($self->_origin_ok($headers{origin})) {
+        return $self->respond($client, 403, 'text/plain', "cross-origin request refused\n");
+    }
+
     my $json = {};
     if (length $body) {
         $json = eval { JSON::PP->new->utf8->decode($body) };
@@ -185,17 +350,25 @@ sub _decode {
 }
 
 sub respond {
-    my ($self, $client, $status, $type, $body) = @_;
+    my ($self, $client, $status, $type, $body, $extra) = @_;
     my %reason = (
-        200 => 'OK', 204 => 'No Content', 400 => 'Bad Request', 403 => 'Forbidden',
-        404 => 'Not Found', 405 => 'Method Not Allowed', 409 => 'Conflict',
-        422 => 'Unprocessable Entity', 500 => 'Internal Server Error',
+        200 => 'OK', 204 => 'No Content', 400 => 'Bad Request', 401 => 'Unauthorized',
+        403 => 'Forbidden', 404 => 'Not Found', 405 => 'Method Not Allowed',
+        409 => 'Conflict', 422 => 'Unprocessable Entity',
+        431 => 'Request Header Fields Too Large', 500 => 'Internal Server Error',
     );
     $body = '' unless defined $body;
     print {$client} "HTTP/1.1 $status " . ($reason{$status} || 'OK') . "\r\n";
     print {$client} "Content-Type: $type\r\n";
     print {$client} 'Content-Length: ' . length($body) . "\r\n";
     print {$client} "Cache-Control: no-store\r\n";
+    print {$client} "X-Content-Type-Options: nosniff\r\n";
+    print {$client} "X-Frame-Options: DENY\r\n";
+    print {$client} "Referrer-Policy: no-referrer\r\n";
+    print {$client} "Content-Security-Policy: default-src 'self'; img-src 'self' data:; "
+        . "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+        . "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n";
+    print {$client} $extra if defined $extra && length $extra;
     print {$client} "Connection: close\r\n\r\n";
     print {$client} $body;
     return 1;
@@ -305,6 +478,22 @@ sub api_restore {
 
     if (!defined $datadir || $datadir !~ m{\A/|\A[A-Za-z]:[\\/]}) {
         return $self->respond_json($client, 400, { error => 'an absolute datadir is required' });
+    }
+
+    # Answer before forking, so an out-of-bounds target is a clear 400 here
+    # instead of a job that fails a second later.
+    my $target_ok = eval {
+        XBM::Backup->new(
+            config => $self->config,
+            log    => $self->log,
+            run    => XBM::Run->new(log => $self->log),
+        )->check_restore_target($datadir);
+        1;
+    };
+    unless ($target_ok) {
+        my $error = $@ || 'invalid datadir';
+        $error =~ s/\s+\z//;
+        return $self->respond_json($client, 400, { error => $error });
     }
 
     if (defined $at && length $at) {
@@ -509,6 +698,7 @@ sub api_config {
 
     $self->{config} = $new;
     $self->{xtrabackup_version} = undef;    # the binary or its path may have changed
+    $self->{token} = undef;                 # ui.auth_token may have changed
     $self->{log}->info('configuration saved from the UI');
     return $self->respond_json($client, 200, { ok => 1, config => $self->state->{config} });
 }
@@ -583,7 +773,14 @@ sub state {
             restore_backup => $config->restore_backup,
             datadir_owner  => $config->datadir_owner,
             mysql_restart_command => [ $config->mysql_restart_command ],
-            ui             => $config->ui,
+            restore_roots  => [ $config->restore_roots ],
+            # never the login secret itself, only how it is enforced
+            ui             => {
+                bind => $config->ui->{bind},
+                port => $config->ui->{port},
+                auth => $config->ui->{auth},
+                user => $config->ui->{user},
+            },
         },
         backups => \@backups,
         job     => $self->jobs->current,
