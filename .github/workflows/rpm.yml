@@ -14,31 +14,50 @@ jobs:
     container: rockylinux:9
     steps:
       - name: Install the build tools
-        run: >
-          dnf -y install rpm-build git tar gzip findutils
-          perl-interpreter perl-JSON-PP perl-Digest perl-MIME-Base64 openssl
+        run: |
+          dnf -y install rpm-build git tar gzip findutils \
+            perl-interpreter perl-JSON-PP perl-Digest-SHA perl-MIME-Base64 openssl
 
       - uses: actions/checkout@v4
 
       - name: Build the package
-        run: packaging/build-rpm.sh
+        run: |
+          set -o pipefail
+          packaging/build-rpm.sh 2>&1 | tee "$RUNNER_TEMP/build.log"
 
       - name: Show the package
         run: |
           set -e
           ls -l rpmbuild/RPMS/noarch/
           rpm -qip rpmbuild/RPMS/noarch/xtrachain-*.rpm
+          rpm -qpR rpmbuild/RPMS/noarch/xtrachain-*.rpm
           rpm -qlp rpmbuild/RPMS/noarch/xtrachain-*.rpm
 
       - name: Install it and smoke-test the CLI
         run: |
-          set -e
-          rpm -qpR rpmbuild/RPMS/noarch/xtrachain-*.rpm
-          dnf -y install rpmbuild/RPMS/noarch/xtrachain-*.rpm
-          xbm --version
-          perl -c /opt/xtrachain/bin/xbm
-          test -f /usr/lib/systemd/system/xtrachain.service
-          systemd-analyze verify /usr/lib/systemd/system/xtrachain.service || true
+          set -o pipefail
+          {
+            dnf -y install rpmbuild/RPMS/noarch/xtrachain-*.rpm
+            xbm --version
+            perl -c /opt/xtrachain/bin/xbm
+            test -f /usr/lib/systemd/system/xtrachain.service
+            rpm -V xtrachain || true
+          } 2>&1 | tee "$RUNNER_TEMP/install.log"
+
+      # A failed step's log is a download; an annotation is readable from the
+      # API, which is how this is diagnosed without fetching the archive.
+      - name: Say why it failed
+        if: failure()
+        run: |
+          {
+            echo "=== build ==="
+            tail -c 3000 "$RUNNER_TEMP/build.log" 2>/dev/null || :
+            echo
+            echo "=== install ==="
+            tail -c 3000 "$RUNNER_TEMP/install.log" 2>/dev/null || :
+          } > "$RUNNER_TEMP/why.txt"
+          msg=$(perl -pe 's/%/%25/g; s/\r//g; s/\n/%0A/g' "$RUNNER_TEMP/why.txt")
+          echo "::error title=xtrachain rpm failure::$msg"
 
       - uses: actions/upload-artifact@v4
         with:
