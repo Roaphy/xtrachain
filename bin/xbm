@@ -63,7 +63,7 @@ GetOptions(
 usage(0) if $opt{help};
 
 if ($opt{version}) {
-    print "xbm $VERSION\n";
+    print "$PROG $VERSION\n";
     exit 0;
 }
 

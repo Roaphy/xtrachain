@@ -101,6 +101,19 @@ chown -R xtrachain:mysql /var/log/xbm 2>/dev/null || :
 if [ "$(stat -c %U /var/backups/mysql 2>/dev/null)" != "xtrachain" ]; then
     chown -R xtrachain:mysql /var/backups/mysql 2>/dev/null || :
 fi
+# the state dir can have been rewritten by the old account after the chown above,
+# so fix it directly instead of relying on the top-level check
+for dir in /var/backups/mysql/.xbm /var/backups/mysql/.stage; do
+    [ -d "$dir" ] && chown -R xtrachain:mysql "$dir" 2>/dev/null || :
+done
+# the stored MySQL password is only as readable as its key file, which older
+# installs kept as mysql:mysql (the default is /etc/xtrachain/xtrachain.key)
+for key in /etc/xtrachain.key /etc/xtrachain/xtrachain.key; do
+    if [ -f "$key" ]; then
+        chown xtrachain:mysql "$key" 2>/dev/null || :
+        chmod 0600 "$key" 2>/dev/null || :
+    fi
+done
 # the config, its key file and the UI token are written by the service
 chown xtrachain:xtrachain /etc/xtrachain 2>/dev/null || :
 chmod 0750 /etc/xtrachain 2>/dev/null || :

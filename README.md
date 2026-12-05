@@ -390,6 +390,37 @@ fix the rule. The job log prints the line to add.
 **UI shows an old version** — the footer shows the version the server reports.
 Restart the service after an upgrade.
 
+**`cannot write log file /var/log/xbm/xbm.log: Permission denied`** — the
+service is still running an old copy of the program, usually one installed by
+hand in `/usr/local/bin` before the package. Jobs from it run as `mysql` and
+cannot write the log the package now gives to `xtrachain`. Check and replace it:
+
+```bash
+ps -o user,args -p "$(systemctl show -p MainPID --value xtrachain)"
+ls -l /usr/local/bin/xbm /usr/local/lib/XBM 2>/dev/null
+sudo systemctl stop xtrachain
+sudo mv /usr/local/bin/xbm /root/xbm.stale 2>/dev/null
+sudo rm -rf /usr/local/lib/XBM
+sudo chown -R xtrachain:mysql /var/backups/mysql /var/log/xbm
+sudo systemctl start xtrachain
+ps -o user,args -p "$(systemctl show -p MainPID --value xtrachain)"
+```
+
+The last command must show user `xtrachain` and
+`/usr/bin/perl -I/opt/xtrachain/lib /opt/xtrachain/bin/xbm gui`.
+
+**`Access denied for user 'backup'@'localhost' (using password: NO)`** — the
+config holds an encrypted password but the key file cannot be read by the
+service account, so the password is dropped and xtrabackup connects without
+one. Point `password_key_file` at the key and give it to `xtrachain`:
+
+```bash
+grep password_key_file /etc/xtrachain/xtrachain.json
+sudo chown xtrachain:mysql /etc/xtrachain.key
+sudo chmod 0600 /etc/xtrachain.key
+sudo systemctl restart xtrachain
+```
+
 ---
 
 ## Build the RPM yourself
