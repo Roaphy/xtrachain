@@ -8,12 +8,20 @@ use File::Path ();
 use File::Spec ();
 use JSON::PP ();
 
+my @DEFAULT_PATHS = ('xtrabackup.json', '/etc/xtrachain/xtrachain.json');
+
 sub load {
     my ($class, $path) = @_;
     if (!defined $path || $path eq '') {
         $path = $ENV{XBM_CONFIG};
     }
-    $path = 'xtrabackup.json' unless defined $path && $path ne '';
+    if (!defined $path || $path eq '') {
+        # The package puts the config in /etc, so a shell that passes neither -c
+        # nor XBM_CONFIG still finds it; a file in the working directory wins,
+        # which is what an unpacked copy of the program expects.
+        my ($found) = grep { -f $_ } @DEFAULT_PATHS;
+        $path = defined $found ? $found : $DEFAULT_PATHS[0];
+    }
     die "config file not found: $path\n" unless -f $path;
 
     open my $fh, '<', $path or die "cannot read $path: $!\n";

@@ -287,7 +287,8 @@ Commands:
   passwd            Set the web UI login password (hashed, in the state dir)
 
 Options:
-  -c, --config PATH    config file (default: ./xtrabackup.json or \$XBM_CONFIG)
+  -c, --config PATH    config file (default: ./xtrabackup.json, \$XBM_CONFIG,
+                       or /etc/xtrachain/xtrachain.json)
   -b, --backup NAME    backup name (default: newest)
   -d, --datadir PATH   restore target directory
   -k, --keep N         chains to keep when pruning (default: retention.full_backups)

@@ -1,6 +1,6 @@
 Name:           xtrachain
 Version:        1.1.1
-Release:        4%{?dist}
+Release:        5%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
 License:        MIT
@@ -143,6 +143,11 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-5
+- `xtrachain passwd` and the other commands find the packaged config in
+  /etc/xtrachain/xtrachain.json without -c, so setting the UI password from a
+  shell works the way the README says.
+
 * Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-4
 - The web UI login is a stored password instead of a generated token: a fresh
   install starts as admin/admin and every request but the change form is
