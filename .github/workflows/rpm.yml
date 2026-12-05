@@ -73,13 +73,10 @@ jobs:
       - name: Say why it failed
         if: failure()
         run: |
-          {
-            echo "=== build ==="
-            tail -c 3000 "$RUNNER_TEMP/build.log" 2>/dev/null || :
-            echo
-            echo "=== install ==="
-            tail -c 3000 "$RUNNER_TEMP/install.log" 2>/dev/null || :
-          } > "$RUNNER_TEMP/why.txt"
+          # one log, its tail only: a long annotation is cut before its end
+          why="$RUNNER_TEMP/install.log"
+          [ -s "$why" ] || why="$RUNNER_TEMP/build.log"
+          tail -c 1500 "$why" 2>/dev/null > "$RUNNER_TEMP/why.txt" || :
           msg=$(perl -pe 's/%/%25/g; s/\r//g; s/\n/%0A/g' "$RUNNER_TEMP/why.txt")
           echo "::error title=xtrachain rpm failure::$msg"
 
