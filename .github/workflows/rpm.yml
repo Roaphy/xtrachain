@@ -15,8 +15,12 @@ jobs:
     steps:
       - name: Install the build tools
         run: |
-          dnf -y install rpm-build git tar gzip findutils \
-            perl-interpreter perl-JSON-PP perl-Digest-SHA perl-MIME-Base64 openssl
+          set -eux
+          dnf -y install perl perl-interpreter rpm-build git tar gzip findutils \
+            openssl perl-JSON-PP perl-Digest-SHA perl-MIME-Base64
+          perl -V:version
+          perl -MFindBin -e 'print "FindBin ok\n"'
+          rpm -q perl perl-interpreter perl-libs perl-JSON-PP perl-Digest-SHA perl-MIME-Base64
 
       - uses: actions/checkout@v4
 

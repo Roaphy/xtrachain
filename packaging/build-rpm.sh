@@ -13,7 +13,10 @@ here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(dirname "$here")
 cd "$root"
 
-version=$(perl bin/xbm --version | sed 's/^.* //')
+# The spec is the source of truth for the package version: taking it from the
+# script would need a working perl just to name the tarball.
+version=$(sed -n 's/^Version:[[:space:]]*//p' packaging/xtrachain.spec | head -n 1)
+[ -n "$version" ] || { echo "cannot read Version: from packaging/xtrachain.spec" >&2; exit 1; }
 name=xtrachain
 top=${RPMBUILD:-$PWD/rpmbuild}
 
