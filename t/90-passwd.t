@@ -65,12 +65,29 @@ is(scalar XBM::Passwd::load($file)->{user}, 'admin', 'load() reads the record ba
 ok(!defined XBM::Passwd::load(File::Spec->catfile($dir, 'missing.json')),
     'load() is undef when there is no file');
 
+# ------------------------------------------------ characters outside ASCII ---
+
+# A password with characters outside ASCII has to round-trip whichever form it
+# arrives in: JSON::PP hands back characters, a browser sends UTF-8 bytes.
+my $unicode = "p\x{e4}ssw\x{f6}rd-\x{663}";
+my $wide    = XBM::Passwd::record('admin', $unicode);
+ok(XBM::Passwd::verify($wide, 'admin', $unicode),
+    'a UTF-8 password verifies as characters');
+my $bytes = $unicode;
+utf8::encode($bytes);
+ok(XBM::Passwd::verify($wide, 'admin', $bytes),
+    'and as the bytes a browser sends');
+ok(!XBM::Passwd::verify($wide, 'admin', 'psswrd'),
+    'while another password is refused');
+
 # ---------------------------------------------------------- password policy ---
 
 like(XBM::Passwd::problem('short'), qr/at least 8/, 'a short password is refused');
 like(XBM::Passwd::problem('admin'), qr/default password/, 'the default cannot be kept');
 like(XBM::Passwd::problem("two\nlines"), qr/line break/, 'a line break is refused');
 like(XBM::Passwd::problem(''), qr/empty/, 'an empty password is refused');
+like(XBM::Passwd::problem('x' x 2000), qr/1024/, 'an absurdly long password is refused');
+ok(!defined XBM::Passwd::problem($unicode), 'a non-ASCII password is allowed');
 ok(!defined XBM::Passwd::problem('long-enough-1'), 'a sensible password is accepted');
 
 # -------------------------------------------------- the passwd CLI command ---

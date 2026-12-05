@@ -90,6 +90,12 @@ sub record {
     $user     = $DEFAULT_USER     unless defined $user && length $user;
     $password = $DEFAULT_PASSWORD unless defined $password;
 
+    # Hash UTF-8 bytes, never characters. hmac_sha256() refuses a character
+    # above U+00FF outright, and a Latin-1 character hashes differently from the
+    # same password arriving as bytes over HTTP, which made the record unusable.
+    $user     = _bytes($user);
+    $password = _bytes($password);
+
     my $salt = MIME::Base64::encode_base64(_random_bytes(16), '');
     my $hash = _pbkdf2(
         $password,
@@ -141,6 +147,8 @@ sub problem {
         if length($password) < $MIN_LENGTH;
     return 'the password must not contain a line break'
         if $password =~ /[\r\n]/;
+    return 'the password must be 1024 bytes or fewer'
+        if length(_bytes($password)) > 1024;
     return undef;
 }
 
@@ -148,6 +156,11 @@ sub verify {
     my ($record, $user, $password) = @_;
     return 0 unless ref $record eq 'HASH';
     return 0 unless defined $user && defined $password;
+
+    # The browser sends the password as UTF-8 bytes; the record was hashed from
+    # the same bytes.
+    $user     = _bytes($user);
+    $password = _bytes($password);
 
     my $want_user = defined $record->{user} ? $record->{user} : '';
     my $user_ok   = _same($user, $want_user);
@@ -202,6 +215,16 @@ sub _random_bytes {
         $bytes = XBM::Crypto::random_bytes($count);
     }
     return substr($bytes . ('0' x $count), 0, $count);
+}
+
+# Everything the hash touches is bytes: JSON::PP hands back character strings
+# with the UTF8 flag set, and a browser sends UTF-8 bytes.
+sub _bytes {
+    my $text = shift;
+    return '' unless defined $text;
+    my $copy = "$text";
+    utf8::encode($copy) if utf8::is_utf8($copy);
+    return $copy;
 }
 
 # Compare without leaking where the first difference is.

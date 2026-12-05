@@ -166,5 +166,22 @@ is($status, 200, 'the UI itself is served again');
 is($status, 200, 'the change form is still available');
 like($body, qr/Choose a new password/, 'without the first-sign-in wording');
 
+# The password comes from a browser as UTF-8 bytes, so a password with
+# characters outside ASCII has to be settable and usable.
+my $unicode = "w\x{f6}rd-long-\x{663}\x{664}";
+my $bytes   = $unicode;
+utf8::encode($bytes);
+
+($status, $body) = request('POST', '/password', auth => $new_auth, header => 1,
+    body => JSON::PP->new->canonical->utf8->encode({ new => $unicode, confirm => $unicode }));
+is($status, 200, 'a password with non-ASCII characters is accepted') or diag $body;
+
+my $unicode_auth = basic('admin', $bytes);
+($status, $body) = request('GET', '/api/state', auth => $unicode_auth);
+is($status, 200, 'and the same password as UTF-8 bytes signs in');
+
+($status) = request('GET', '/api/state', auth => $new_auth);
+is($status, 401, 'while the previous password stops working');
+
 stop_server();
 done_testing();

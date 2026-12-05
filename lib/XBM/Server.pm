@@ -556,10 +556,14 @@ sub api_password {
 
     my $saved = eval { XBM::Passwd::set_password($self->passwd_file, $user, $new) };
     if (!$saved) {
+        # Perl's own message, with its file and line, belongs in the log, not in
+        # the browser.
         my $error = $@ || 'could not save the new password';
+        $error =~ s/\s+at\s+\S+\s+line\s+\d+\.?\s*\z//;
         $error =~ s/\s+\z//;
         $self->log->warn("cannot save the UI password: $error");
-        return $self->respond_json($client, 500, { error => $error });
+        return $self->respond_json($client, 500,
+            { error => 'the password could not be saved; see the service log' });
     }
 
     $self->{auth_stamp} = undef;    # the cached hashes belong to the old password

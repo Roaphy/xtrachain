@@ -1,6 +1,6 @@
 Name:           xtrachain
 Version:        1.1.1
-Release:        6%{?dist}
+Release:        7%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
 License:        MIT
@@ -143,6 +143,14 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-7
+- The UI password is hashed as UTF-8 bytes, so a password with characters
+  outside ASCII can be set and then used. Before, a Latin-1 character made a
+  record nothing could match, and a character above U+00FF failed with a Perl
+  "Wide character in subroutine entry" error shown in the page.
+- A password that cannot be saved is reported in the page, and the detail goes
+  to the service log instead of printing a Perl message with its file and line.
+
 * Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-6
 - Fix the ownership of the UI password file after `xtrachain passwd` runs as
   root: a misplaced ternary made the chown act on the wrong thing, so the
