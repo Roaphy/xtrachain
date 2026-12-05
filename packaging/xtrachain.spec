@@ -1,6 +1,6 @@
 Name:           xtrachain
 Version:        1.1.1
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
 License:        MIT
@@ -143,6 +143,11 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-3
+- The UI is reachable again when ui.bind is 0.0.0.0: the Host header is now
+  accepted for an IP address of the machine, and ui.hosts lists the DNS names
+  the UI is served under.
+
 * Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-2
 - Rebuild of 1.1.1: an upgrade now also fixes the ownership of the job state
   directory and of the encrypted-password key, so the service account can read

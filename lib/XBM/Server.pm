@@ -165,7 +165,51 @@ sub _host_ok {
     for my $extra ($self->config->ui->{bind}, $self->{bind}) {
         $ok{ lc $extra } = 1 if defined $extra && length $extra;
     }
-    return $ok{ lc $name } ? 1 : 0;
+    # The names the operator says the UI is published under.
+    my $hosts = $self->config->ui->{hosts};
+    if (ref $hosts eq 'ARRAY') {
+        for my $extra (@$hosts) {
+            $ok{ lc $extra } = 1
+                if defined $extra && !ref $extra && length $extra;
+        }
+    }
+    return 1 if $ok{ lc $name };
+
+    # A wildcard bind puts the UI on an address this config never names, so the
+    # browser sends that address -- 192.168.1.30 or [fd00::1] -- as the Host,
+    # and refusing it makes the UI unreachable where it was deliberately
+    # published. An IP literal cannot be forged by a rebinding page, because
+    # that attack needs a name, so literals are accepted and names are not.
+    return 1 if _ip_literal($name) && _wildcard_bind($self->_bind_addr);
+
+    return 0;
+}
+
+# The address the UI listens on: --bind wins over ui.bind, and no setting at
+# all means every interface, which is what IO::Socket::INET does with an
+# undefined LocalAddr.
+sub _bind_addr {
+    my $self = shift;
+    my $bind = $self->{bind};
+    return $bind if defined $bind && length $bind;
+    my $ui = $self->config->ui->{bind};
+    return $ui if defined $ui && length $ui;
+    return '';
+}
+
+sub _wildcard_bind {
+    my $addr = shift;
+    return 1 unless defined $addr && length $addr;
+    return $addr eq '0.0.0.0' || $addr eq '::' || $addr eq '[::]' || $addr eq '*';
+}
+
+sub _ip_literal {
+    my $name = shift;
+    return 0 unless defined $name && length $name;
+    return 1 if $name =~ /\A\d{1,3}(?:\.\d{1,3}){3}\z/;
+    return 1 if $name =~ /\A\[[0-9A-Fa-f:.]+\]\z/;
+    return 1 if $name =~ /\A[0-9A-Fa-f]*(?::[0-9A-Fa-f]*){2,}\z/;
+    return 0;
 }
 
 sub _origin_ok {

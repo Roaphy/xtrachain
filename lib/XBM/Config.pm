@@ -114,6 +114,14 @@ sub new {
             die "ui.$key must be a string\n"
                 if defined $ui->{$key} && ref $ui->{$key};
         }
+        my $hosts = $ui->{hosts};
+        if (defined $hosts) {
+            die "ui.hosts must be a list of names\n" unless ref $hosts eq 'ARRAY';
+            for my $host (@$hosts) {
+                die "ui.hosts must be a list of names\n"
+                    if ref $host || !defined $host || !length $host;
+            }
+        }
         die "ui.auth must be true or false\n"
             if defined $ui->{auth} && ref $ui->{auth};    # JSON true/false is 1/0
     }
@@ -206,6 +214,9 @@ sub ui {
         user => (defined $ui->{user} && length $ui->{user}) ? $ui->{user} : 'xbm',
         auth_token => (defined $ui->{auth_token} && length $ui->{auth_token})
             ? $ui->{auth_token} : undef,
+        # The names the UI is served under, besides loopback and the bind
+        # address. Empty unless the operator publishes it under a DNS name.
+        hosts => ref $ui->{hosts} eq 'ARRAY' ? [ @{ $ui->{hosts} } ] : [],
     };
 }
 

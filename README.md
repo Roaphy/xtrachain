@@ -50,7 +50,7 @@ xtrabackup --version
 cd /tmp
 curl -fLO https://github.com/Roaphy/xtrachain/releases/download/v1.1.1/xtrachain-rpm.zip
 python3 -m zipfile -e xtrachain-rpm.zip .
-sudo dnf -y install ./xtrachain-1.1.1-2.el9.noarch.rpm
+sudo dnf -y install ./xtrachain-1.1.1-3.el9.noarch.rpm
 ```
 
 `dnf -y install ./file.rpm` and `dnf -y upgrade ./file.rpm` both work; use
@@ -146,6 +146,12 @@ tunnel:
 ssh -N -L 8765:127.0.0.1:8765 root@dbserver
 ```
 
+With `ui.bind` set to `0.0.0.0` you can open `http://<server-ip>:8765` directly
+on the LAN. The Host header is checked, so the address the browser uses has to
+be loopback, the `ui.bind` address, or a name listed in `ui.hosts`; a bare IP
+address is always accepted on a `0.0.0.0` bind, a DNS name has to be in
+`ui.hosts`.
+
 User `xbm`. The password is `ui.auth_token` if you set one; otherwise a random
 one is generated on first start into `/var/backups/mysql/.xbm/ui-token`:
 
@@ -239,8 +245,9 @@ restarted and prints the command to run.
 | `restore_roots` | parent of `datadir` | where a restore may write |
 | `datadir_owner` | — | owner given to a restored datadir, e.g. `mysql:mysql` |
 | `mysql_restart_command` | `[]` | argv run after a restore; `[]` never restarts |
-| `ui.bind` | `127.0.0.1` | UI address |
+| `ui.bind` | `127.0.0.1` | UI address; `0.0.0.0` listens everywhere |
 | `ui.port` | `8765` | UI port |
+| `ui.hosts` | `[]` | DNS names the UI is served under, e.g. `["db.example.com"]` |
 | `ui.auth` | `true` | require a login |
 | `ui.user` | `xbm` | login user |
 | `ui.auth_token` | generated | login password |
@@ -253,7 +260,7 @@ restarted and prints the command to run.
 cd /tmp
 curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-rpm.zip
 python3 -m zipfile -e xtrachain-rpm.zip .
-sudo dnf -y upgrade ./xtrachain-1.1.1-2.el9.noarch.rpm
+sudo dnf -y upgrade ./xtrachain-1.1.1-3.el9.noarch.rpm
 sudo systemctl restart xtrachain
 ```
 
@@ -405,7 +412,7 @@ sudo dnf install -y rpm-build git tar gzip
 git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
 packaging/build-rpm.sh
-sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-1.1.1-2.*.rpm
+sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-1.1.1-3.*.rpm
 ```
 
 The spec is the source of truth for the version. CI builds the same package on

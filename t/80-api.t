@@ -99,6 +99,25 @@ if (!$up) {
     plan skip_all => 'the UI server did not start';
 }
 
+# Raw request with a chosen Host, so the Host check is exercised over the wire.
+sub request_host {
+    my ($host, $path) = @_;
+    my $sock = IO::Socket::INET->new(
+        PeerAddr => '127.0.0.1', PeerPort => $port, Proto => 'tcp', Timeout => 10);
+    return 0 unless $sock;
+    print {$sock} "GET $path HTTP/1.1\r\nHost: $host\r\nAuthorization: $auth\r\n"
+        . "Connection: close\r\n\r\n";
+    my $raw = do { local $/; <$sock> };
+    close $sock;
+    my ($status) = ($raw || '') =~ m{\AHTTP/1\.1 (\d{3})};
+    return $status || 0;
+}
+
+is(request_host("192.168.1.30:$port", '/'), 400,
+    'a LAN Host is refused while the UI is bound to loopback');
+is(request_host("evil.example:$port", '/'), 400,
+    'a foreign Host name is refused');
+
 # ------------------------------------------------------------ login ------
 
 my ($status, $body) = request('GET', '/api/state', undef, 0, '');
