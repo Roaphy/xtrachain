@@ -1,5 +1,5 @@
 Name:           xtrachain
-Version:        1.0.0
+Version:        1.1.0
 Release:        1%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
@@ -88,6 +88,14 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xbm
 
 %changelog
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.0-1
+- The UI asks for a login, validates Host/Origin, keeps restores inside
+  restore_roots and writes config, keys and job logs with private modes.
+- Backups are listed ten a page, the table is no longer rebuilt on every poll,
+  and the page shows its version and copyright.
+- Ships as an RPM: code under /opt/xtrachain, /usr/bin/xbm as a wrapper, a
+  hardened systemd unit and /etc/xtrachain/xtrachain.json as a config file.
+
 * Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.0.0-1
 - First package: CLI, web UI, scheduler, encrypted password storage, restore
   with bounded targets and chain reset, optional MySQL restart after restore.

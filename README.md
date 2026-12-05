@@ -224,9 +224,9 @@ sudo dnf install -y rpm-build git tar gzip
 
 git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
-packaging/build-rpm.sh          # -> rpmbuild/RPMS/noarch/xtrachain-1.0.0-1.*.rpm
+packaging/build-rpm.sh          # -> rpmbuild/RPMS/noarch/xtrachain-1.1.0-1.*.rpm
 
-sudo dnf install -y ./rpmbuild/RPMS/noarch/xtrachain-1.0.0-1.*.rpm
+sudo dnf install -y ./rpmbuild/RPMS/noarch/xtrachain-1.1.0-1.*.rpm
 sudo systemctl enable --now xtrachain
 ```
 
@@ -252,10 +252,10 @@ so an upgrade replaces code and the unit file only.
 ```bash
 # on the machine you build on
 packaging/build-rpm.sh
-scp rpmbuild/RPMS/noarch/xtrachain-1.0.0-1.el9.noarch.rpm root@dbserver:/tmp/
+scp rpmbuild/RPMS/noarch/xtrachain-1.1.0-1.el9.noarch.rpm root@dbserver:/tmp/
 
 # on the database server
-sudo dnf -y upgrade /tmp/xtrachain-1.0.0-1.el9.noarch.rpm
+sudo dnf -y upgrade /tmp/xtrachain-1.1.0-1.el9.noarch.rpm
 sudo systemctl restart xtrachain
 journalctl -u xtrachain -n 20 --no-pager
 ```
@@ -290,7 +290,7 @@ Set `gpgcheck=1` and sign the packages (`rpm --addsign`) once you have a key;
 then a host only installs a package you signed.
 
 Releasing a new version is: bump `Version:` in `packaging/xtrachain.spec`, add a
-`%changelog` line, and tag the commit (`git tag -a v1.0.1 -m v1.0.1`). The tag
+`%changelog` line, and tag the commit (`git tag -a v1.1.0 -m v1.1.0`). The tag
 is what the build script archives, so the RPM always matches the tag.
 
 > The UI asks for a login: user `xbm` (or `ui.user`), password from
