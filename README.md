@@ -1,0 +1,378 @@
+# xtrachain
+
+A small Perl manager for [Percona XtraBackup](https://docs.percona.com/percona-xtrabackup/8.4/)
+**backup chains** — one full backup plus any number of incrementals — with a
+local web UI, so you never hand-write `xtrabackup` flags and never think about
+`--prepare`.
+
+```bash
+xbm gui    # web UI on http://127.0.0.1:8765 plus the 15-minute scheduler
+```
+
+Everything is **core Perl only**: no CPAN, no Node, no build step. It deploys to
+a locked-down database server as a handful of files.
+
+- **Config** — backup root, datadir, MySQL user, threads, compression, staging
+  directory, retention and schedule, all saved back to one JSON file. The MySQL
+  password is encrypted with AES-256 before it is written to disk.
+- **Full / Incremental** buttons, plus a scheduler that takes an incremental
+  every 15 minutes (configurable) and a fresh full every N days.
+- **Validate** — stages a copy of a chain, prepares it, and proves it is
+  restorable. Your live chain keeps accepting increments while it runs.
+- **Restore** — by backup name *or* by time ("give me 20:30" picks the nearest
+  backup), stages and prepares a copy, moves the datadir it is about to
+  overwrite aside first, then copies the prepared data back.
+- **Live log** for the running job and a history of finished ones.
+
+---
+
+## Status
+
+**Beta. One host.** The config, the backup root, the schedule and every restore
+target are paths on the machine it runs on, and the UI says so at the top of the
+page. That is deliberate: a backup tool earns trust by being watched on a real
+instance first, and a single-host deployment stays a handful of files with no
+agent to install.
+
+Planned, not built:
+
+- **Central management** — one controller for many servers, each running a small
+  agent, with backups still running locally when the controller is unreachable.
+  Everything the UI does today is already a JSON API (`/api/state`,
+  `/api/backup`, `/api/restore`, …), which is the foundation for it.
+- **Restore onto a different server** — take a chain from host A and restore it
+  on host B, gated on `Validate` having passed on the source.
+- **Finer point-in-time restore** — today "nearest backup" is the granularity;
+  replaying binlogs would reach an exact moment between two backups.
+
+Run it on the machine it backs up, keep the UI on loopback or behind an SSH
+tunnel, and watch it rather than treating it as set-and-forget.
+
+---
+
+## Install
+
+### 1. XtraBackup
+
+Debian / Ubuntu:
+
+```bash
+wget https://repo.percona.com/apt/percona-release_latest.$(lsb_release -sc)_all.deb
+sudo dpkg -i percona-release_latest.$(lsb_release -sc)_all.deb
+sudo percona-release enable-only tools release
+sudo apt update && sudo apt install -y percona-xtrabackup-84
+```
+
+RHEL / Rocky / Alma / Oracle Linux:
+
+```bash
+sudo dnf install -y https://repo.percona.com/yum/percona-release-latest.noarch.rpm
+sudo percona-release enable-only tools release
+sudo dnf install -y percona-xtrabackup-84
+```
+
+### 2. xtrachain
+
+```bash
+git clone https://github.com/Roaphy/xtrachain.git
+cd xtrachain
+sudo install -d /opt/xtrachain
+sudo cp -r bin lib assets /opt/xtrachain/
+sudo ln -sf /opt/xtrachain/bin/xbm /usr/local/bin/xbm
+xbm --version
+```
+
+`bin/xbm` locates `lib/` next to itself, and `assets/index.html` is the UI page,
+so keep `bin/`, `lib/` and `assets/` together.
+
+### 3. A backup user
+
+```sql
+CREATE USER 'backup'@'localhost' IDENTIFIED BY 'change-me';
+GRANT RELOAD, LOCK TABLES, PROCESS, REPLICATION CLIENT ON *.* TO 'backup'@'localhost';
+FLUSH PRIVILEGES;
+```
+
+### 4. Configuration
+
+```bash
+sudo install -d -o mysql -g mysql -m 750 /var/backups/mysql /var/log/xbm
+sudo install -o mysql -g mysql -m 640 /opt/xtrachain/xtrabackup.example.json /etc/xtrachain.json
+```
+
+```json
+{
+  "xtrabackup_bin": "xtrabackup",
+  "backup_root": "/var/backups/mysql",
+  "datadir": "/var/lib/mysql",
+  "defaults_file": "/etc/mysql/my.cnf",
+  "user": "backup",
+  "log_file": "/var/log/xbm/xbm.log",
+  "parallel": 2,
+  "compress": "none",
+  "extra_args": ["--no-version-check"],
+  "schedule": { "enabled": true, "inc_every_minutes": 15, "full_every_days": 7 },
+  "retention": { "full_backups": 3, "max_age_days": 14 },
+  "restore_backup": 1,
+  "ui": { "bind": "127.0.0.1", "port": 8765 }
+}
+```
+
+`stage_root`, `state_dir` and `ui` are optional and default to
+`backup_root/.stage`, `backup_root/.xbm` and `127.0.0.1:8765`.
+
+The MySQL password is never put on a command line — it would show up in `ps`.
+There is exactly **one** password setting: type it once in *Config → MySQL
+password*. It is encrypted (AES-256-CBC, PBKDF2 with 200k iterations, random
+salt) into `password_enc` in the config, and the key lives in its own file,
+`xtrachain.key`, beside the config with mode `0600`. The field never shows the
+stored value back — leave it empty to keep what is saved, or press **Clear** to
+forget it. `password_key_file` overrides where the key lives.
+
+If you would rather not store the password at all, leave the field empty and
+provide `MYSQL_PWD` in the service environment; XtraBackup reads it, so nothing
+is written to the config.
+
+`restore_backup` (default `1`) keeps a copy of the datadir a restore is about to
+overwrite; set it to `0` to stop doing that.
+
+### 5. Run the UI as a service
+
+```ini
+# /etc/systemd/system/xtrachain.service
+[Unit]
+Description=xtrachain — XtraBackup manager UI and scheduler
+After=network.target mysql.service
+
+[Service]
+Type=simple
+User=mysql
+# Environment=MYSQL_PWD=change-me   # only if you do not store the password in the UI
+Environment=XBM_CONFIG=/etc/xtrachain.json
+ExecStart=/usr/local/bin/xbm gui
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now xtrachain
+journalctl -u xtrachain -f
+```
+
+Open `http://127.0.0.1:8765` on the server, or from your laptop through a
+tunnel: `ssh -L 8765:127.0.0.1:8765 you@dbserver`, then the same URL locally.
+
+> The UI has **no login**. It binds to loopback for exactly that reason. If you
+> point it at `0.0.0.0`, anyone who can reach the port can restore over your
+> data: the server logs a warning, and you should put it behind a VPN or SSH
+> tunnel.
+
+---
+
+## Using the UI
+
+1. **Config** → set backup root, datadir, MySQL user and password → **Save**.
+2. **Full backup** once, to start a chain.
+3. Tick **Run backups automatically**, set 15 minutes and 7 days → **Save**.
+   Incrementals then run on their own and the header shows the countdown.
+4. **Validate** on any row proves the chain prepares into a restorable state —
+   the "will my restore work?" button.
+5. **Restore** → pick a row → target datadir → Restore. Stop MySQL first if you
+   are restoring into its live datadir; the target must be empty unless you tick
+   *force*.
+
+### Restoring to a point in time
+
+Every row shows **when** the backup was taken, next to its name. If you know the
+moment you need rather than the backup name, use the **Restore point in time**
+panel just below the backups: enter a date and time, press **Search**, and it
+lists every backup with its distance from that moment, marking the nearest.
+Ties go to the **earlier** backup. **Restore this…** opens the restore form for
+that backup; the form itself only asks for a target datadir. A row's own
+**Restore** button restores that exact backup instead.
+
+| You ask for | Backups | Restored |
+| --- | --- | --- |
+| 20:30 | 20:25, 20:35, 20:45 | **20:25** — both 5 min away, earlier wins |
+| 20:40 | 20:25, 20:35, 20:45 | **20:35** — tie again, earlier wins |
+| 20:26 | 20:25, 20:35 | **20:25** — 1 min before |
+| 20:34 | 20:25, 20:35 | **20:35** — 1 min after, closer than 9 min before |
+| 20:50 | 20:25, 20:35, 20:45 | **20:45** — nothing later exists |
+
+The same from the CLI: `xbm restore --at '2026-12-04 20:30' -d /var/lib/mysql-test`.
+`--at` also accepts `now` or a unix timestamp.
+
+### What a restore does about your current data
+
+`restore` **moves the existing datadir out of the way before writing anything**,
+to `<datadir>.pre-restore-YYYYmmdd-HHMMSS`, and creates a fresh empty directory
+in its place. If the copy-back then fails, the log tells you the exact `mv` that
+puts your original data back. Untick *Keep the current datadir* (or set
+`restore_backup: 0`) only when you truly do not want the copy.
+
+### Why you can trust an incremental restore
+
+A restore is not "copy some files and hope". Before anything is written the
+staged chain is prepared in order (full, then each increment by its LSN), and
+the tool then **reads the prepared `xtrabackup_checkpoints` and compares its
+`to_lsn` with the `to_lsn` of the backup you asked for**. If they differ — an
+increment that did not apply, a gap, a chain in the wrong order — the restore
+stops and nothing is written:
+
+```
+restore chain: 20261204-020000-full -> 20261204-021500-inc -> 20261204-023000-inc
+chain start 0 -> target LSN 400
+LSN check passed: prepared data ends at 400
+```
+
+Every action's output streams into the **Job log** panel and finished jobs stay
+in the history, so you can see exactly which command ran.
+
+---
+
+## CLI
+
+Same engine, no browser:
+
+```
+xbm full                                     take a full backup
+xbm inc                                      incremental since the newest backup
+xbm prepare -b NAME                          prepare in place (advanced: ends the chain)
+xbm verify [-b NAME]                         check chain integrity
+xbm restore -b NAME -d PATH                  staged prepare + copy-back
+xbm restore --at '2026-12-04 20:30' -d PATH  nearest backup to that time
+xbm list / xbm status
+xbm prune -k 3 --yes                         retention (the newest chain is always kept)
+xbm gui                                      web UI + scheduler
+```
+
+Options: `-c/--config`, `-b/--backup`, `-d/--datadir`, `-k/--keep`, `--at WHEN`,
+`-n/--dry-run`, `-f/--force`, `-y/--yes`, `-p/--port`, `--bind`, `--no-schedule`,
+`-v/--verbose`.
+
+Exit codes: `0` ok, `1` failure, `2` usage or config error.
+
+Retention removes a chain when it is beyond `retention.full_backups` **or**
+older than `retention.max_age_days`; the newest chain is never removed, and
+incrementals always go together with their full.
+
+---
+
+## How the hard parts work
+
+**Prepare is automatic.** `xtrabackup --prepare` mutates a backup in place, and
+a prepared chain can no longer accept new increments. So the UI never prepares
+your live chain: `Validate` and `Restore` copy the chain into the staging
+directory (`backup_root/.stage` by default), prepare *that*, and use or delete
+it. That costs disk space and copy time and keeps the chain incrementable.
+
+**Scheduling** keeps its state in `backup_root/.xbm/schedule.json`:
+
+- due for a **full** when `now >= last_full + full_every_days`;
+- otherwise due for an **incremental** when `now >= last_inc + inc_every_minutes`;
+- never two jobs at once — a second request gets a clear "job already running";
+- a failed backup backs off for 5 minutes instead of hammering;
+- the schedule can be paused from the UI without restarting anything.
+
+**Chain integrity.** Every backup gets a `manager.json` (type, status, LSNs,
+size, duration and the time it was taken). `verify`/`Validate` check that each
+increment's `from_lsn` continues the previous `to_lsn`, that checkpoints exist,
+that a full has `ibdata1`, and that nothing is marked failed. A gap is reported,
+never silently restored.
+
+**Secrets.** Plaintext and ciphertext travel through a pipe and the key through
+an environment variable, so neither appears on a command line or in a temporary
+file. The password is still only as safe as the key file: anyone who can read
+both can decrypt it. This is protection at rest (backups, config copies, a
+stray `git add`), not protection against `root`.
+
+---
+
+## Permissions on Linux
+
+Run everything — the UI service, the CLI, the scheduler — as the **`mysql`
+user**. That account already owns the datadir, so XtraBackup can read the InnoDB
+files without `root` or `sudo`:
+
+| Path | Owner | Mode | Why |
+| --- | --- | --- | --- |
+| `/opt/xtrachain`, `/usr/local/bin/xbm` | `root:root` | `755` | code, read-only at runtime |
+| `xtrabackup` binary | `root:root` | `755` | only needs to be executable |
+| `/etc/xtrachain.json` | `mysql:mysql` | `640` | settings; holds the ciphertext, not the password |
+| `xtrachain.key` (beside the config) | `mysql:mysql` | `600` | decrypts the stored password |
+| `backup_root` (`/var/backups/mysql`) | `mysql:mysql` | `750` | backups are written here |
+| `backup_root/.stage` | `mysql:mysql` | `750` | copy prepared by validate / restore |
+| `backup_root/.xbm` | `mysql:mysql` | `750` | schedule state, job history, job logs |
+| `log_file` (`/var/log/xbm/xbm.log`) | `mysql:mysql` | `640` | append log |
+| restore target datadir | `mysql:mysql` | `750` | MySQL must own what it later starts on |
+
+```bash
+sudo install -d -o mysql -g mysql -m 750 /var/backups/mysql /var/log/xbm
+sudo install -o mysql -g mysql -m 640 xtrabackup.example.json /etc/xtrachain.json
+sudo -u mysql xbm --version
+```
+
+The tool needs nothing beyond that: no `root`, no `setuid`, no capability. Two
+consequences worth knowing:
+
+- The staging copy needs room for one full chain, owned by the same user — if
+  `stage_root` is on another filesystem, make that directory `mysql:mysql` too.
+- On SELinux systems, give the backup root a label XtraBackup may write:
+  `sudo semanage fcontext -a -t mysqld_db_t "/var/backups/mysql(/.*)?"` then
+  `sudo restorecon -Rv /var/backups/mysql`.
+
+---
+
+## Safety notes
+
+- **Restoring is destructive, but it keeps an exit.** `restore` refuses a chain
+  it cannot stage, refuses a non-empty datadir without `--force` / the *force*
+  tick, verifies the prepared LSN before writing, keeps the old datadir as
+  `*.pre-restore-*`, and logs the exact `xtrabackup --copy-back` it ran. Delete
+  those directories once you are happy.
+- **Back up the key.** `xtrachain.key` decrypts the stored MySQL password. Copy
+  it somewhere safe — not next to the config in the same backup — or you will
+  have to type the password again after losing it.
+- **Staging needs space.** A validate or restore copies the chain before
+  preparing it, so keep `stage_root` on a filesystem with room for one full
+  chain; the tool checks free space and refuses rather than half-copying.
+- **Stop MySQL** before restoring into its datadir, then `chown -R mysql:mysql`
+  the datadir and start it.
+- The UI is loopback-only by default and requires a custom header on every
+  mutating request, so another web page cannot drive it.
+
+---
+
+## Verified so far
+
+The orchestration — chain detection, prepare ordering, LSN-gap detection,
+staging, validation, staged restore, retention, job forking, the scheduler state
+machine, and the HTTP API/UI — was first exercised end to end against a **mock
+`xtrabackup`** on a machine with no MySQL.
+
+It has since been run against the real thing: **Rocky Linux 9, MySQL 8.0.46,
+Percona XtraBackup 8.0.35**, on a scratch database, end to end —
+
+- a full backup and a follow-up incremental in one chain, `xbm verify` clean;
+- a new row inserted after the incremental, then a **point-in-time restore to
+  the earlier backup**: the chain was staged and prepared in order, the LSN
+  check passed, and MySQL started on the restored datadir returned exactly the
+  rows that existed at that backup;
+- the encrypted password written to config, reloaded and decrypted, with a wrong
+  key refused;
+- the live chain left untouched and still incrementable throughout.
+
+Two real-XtraBackup details are baked in from that run: `--defaults-file` has to
+be the **first** option on the command line, and XtraBackup 8 does **not** read
+`MYSQL_PWD`, so a short-lived `0600` defaults file carrying the password is used
+instead (removed as soon as the command exits).
+
+---
+
+## Licence
+
+MIT — see [LICENSE](LICENSE).
