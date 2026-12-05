@@ -148,16 +148,47 @@ sub latest_entry {
     return @$entries ? $entries->[-1] : undef;
 }
 
-# The newest backup, used as the base for the next increment.
+# A backup that finished and has checkpoints, so its data is complete. A failed
+# run leaves an almost empty directory behind: nothing can be built on it or
+# restored from it.
+sub restorable {
+    my ($self, $entry) = @_;
+    return 0 unless $entry;
+    my $meta = $entry->{meta} || {};
+    return 0 if defined $meta->{status} && $meta->{status} ne 'ok';
+    my $cp = $entry->{checkpoints} || {};
+    return defined $cp->{to_lsn} && length $cp->{to_lsn} ? 1 : 0;
+}
+
+# A backup an increment may build on: complete, and not already prepared (a
+# prepared base cannot take another increment).
+sub usable {
+    my ($self, $entry) = @_;
+    return 0 unless $self->restorable($entry);
+    my $cp = $entry->{checkpoints} || {};
+    return 0 if ($cp->{backup_type} || '') =~ /prepared/;
+    return 1;
+}
+
+# The newest backup an increment can build on. Failed and prepared backups are
+# skipped (with a warning), so one bad run cannot poison the rest of the chain.
 sub chain_tip {
     my ($self) = @_;
     my $entries = $self->entries;
     return undef unless @$entries;
-    my $tip = $entries->[-1];
-    if (my $meta = $tip->{meta}) {
-        if (defined $meta->{status} && $meta->{status} ne 'ok') {
-            $self->log->warn("newest backup $tip->{name} is marked '$meta->{status}'");
-        }
+
+    my $newest = $entries->[-1];
+    my @usable = grep { $self->usable($_) } @$entries;
+
+    if (!@usable) {
+        $self->log->warn("no usable backup to build on; newest is $newest->{name}");
+        return undef;
+    }
+
+    my $tip = $usable[-1];
+    if ($tip->{name} ne $newest->{name}) {
+        my @skipped = map { $_->{name} } grep { !$self->usable($_) } @$entries;
+        $self->log->warn('skipping unusable backup(s): ' . join(', ', @skipped));
     }
     return $tip;
 }
@@ -195,11 +226,12 @@ sub take_full {
     my $started = time;
     my $rc = $self->run->run(
         $cfg->xtrabackup_bin,
+        $self->defaults_args,
         '--backup',
         '--target-dir=' . $dir,
-        $cfg->connection_args,
         $self->tuning_args,
     );
+    $self->cleanup_defaults;
 
     return 0 if $self->run->dry_run;
 
@@ -236,12 +268,13 @@ sub take_incremental {
     my $started = time;
     my $rc = $self->run->run(
         $cfg->xtrabackup_bin,
+        $self->defaults_args,
         '--backup',
         '--target-dir=' . $dir,
         '--incremental-basedir=' . $tip->{dir},
-        $cfg->connection_args,
         $self->tuning_args,
     );
+    $self->cleanup_defaults;
 
     return 0 if $self->run->dry_run;
 
@@ -297,7 +330,17 @@ sub record {
 # Apply the log of a chain. $base is the full backup entry, @$chain the full
 # plus increments. Works on any directory pair, so it serves both the in-place
 # prepare command and the staged copy used by validate/restore.
+# The temporary option file from defaults_args() must go away whatever happens.
 sub prepare_dirs {
+    my ($self, $base, $chain) = @_;
+    my $rc  = eval { $self->_prepare_dirs($base, $chain) };
+    my $err = $@;
+    $self->cleanup_defaults;
+    die $err if $err;
+    return defined $rc ? $rc : 1;
+}
+
+sub _prepare_dirs {
     my ($self, $base, $chain) = @_;
     $self->apply_password_env;
     my $cfg = $self->config;
@@ -305,15 +348,15 @@ sub prepare_dirs {
     if ($cfg->compress) {
         for my $entry (@$chain) {
             my $rc = $self->run->run(
-                $cfg->xtrabackup_bin, '--decompress', '--remove-original',
+                $cfg->xtrabackup_bin, $self->defaults_args, '--decompress', '--remove-original',
                 '--target-dir=' . $entry->{dir},
             );
             return 1 if $rc != 0;
         }
     }
 
-    my @prepare = ($cfg->xtrabackup_bin, '--prepare');
-    my @conn    = $cfg->connection_args;
+    my @prepare = ($cfg->xtrabackup_bin, $self->defaults_args, '--prepare');
+    my @conn    = ();
 
     if (@$chain == 1) {
         my $rc = $self->run->run(@prepare, '--target-dir=' . $base->{dir}, @conn);
@@ -802,6 +845,71 @@ sub apply_password_env {
     return 1;
 }
 
+# xtrabackup requires --defaults-file to be the FIRST option on the command
+# line, and the MySQL password must never appear in argv (ps would show it). So
+# a short-lived 0600 option file is written: it includes the configured my.cnf
+# and adds the password, and cleanup_defaults() removes it straight afterwards.
+sub defaults_args {
+    my $self = shift;
+    return @{ $self->{defaults_argv} } if $self->{defaults_argv};
+
+    my $cfg  = $self->config;
+    my $real = $cfg->defaults_file;
+    my $password = $cfg->password;
+
+    my @args;
+    if (length $real && -f $real && !(defined $password && length $password)) {
+        # The host's own option file already has what xtrabackup needs.
+        push @args, '--defaults-file=' . $real;
+    } else {
+        # A password has to travel in the file, not in argv -- and a config may
+        # point at a my.cnf that this host does not have. Either way we write our
+        # own option file: it includes the real one when it exists, and always
+        # states datadir/socket so a missing my.cnf is not a fatal error.
+        push @args, '--defaults-file=' . $self->_write_defaults(
+            (length $real && -f $real) ? $real : undef, $password);
+    }
+
+    push @args, '--socket=' . $cfg->socket if length $cfg->socket;
+    push @args, '--user=' . $cfg->user if length $cfg->user;
+    $self->{defaults_argv} = \@args;
+    return @args;
+}
+
+sub _write_defaults {
+    my ($self, $include, $password) = @_;
+    my $cfg = $self->config;
+
+    require File::Temp;
+    my ($fh, $path) = File::Temp::tempfile('xbm-XXXXXX', TMPDIR => 1, SUFFIX => '.cnf');
+    print {$fh} "!include $include\n\n" if defined $include;
+
+    print {$fh} "[mysqld]\n";
+    print {$fh} 'datadir=' . $cfg->datadir . "\n" if length $cfg->datadir;
+    print {$fh} 'socket=' . $cfg->socket . "\n" if length $cfg->socket;
+
+    if (defined $password && length $password) {
+        print {$fh} "\n[client]\n";
+        print {$fh} 'user=' . $cfg->user . "\n" if length $cfg->user;
+        my $value = $password;
+        $value = '"' . $value . '"' if $value =~ /[\s"'\\#;]/;
+        print {$fh} "password=$value\n";
+    }
+
+    close $fh;
+    chmod 0600, $path;
+    $self->{temp_defaults} = $path;
+    return $path;
+}
+
+sub cleanup_defaults {
+    my $self = shift;
+    delete $self->{defaults_argv};
+    my $path = delete $self->{temp_defaults};
+    unlink $path if defined $path && -f $path;
+    return 1;
+}
+
 # When a backup was taken: recorded epoch, else parsed from its name.
 sub entry_time {
     my ($self, $entry) = @_;
@@ -825,6 +933,7 @@ sub nearest_to {
 
     my @candidates;
     for my $entry (@{ $self->entries }) {
+        next unless $self->restorable($entry);    # a failed run is not a restore point
         my $time = $self->entry_time($entry);
         next unless defined $time;
         push @candidates, [$time, $entry];
