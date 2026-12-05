@@ -42,6 +42,7 @@ jobs:
           set -o pipefail
           {
             dnf -y install rpmbuild/RPMS/noarch/xtrachain-*.rpm
+            test -x /usr/bin/xbm
             xbm --version
             perl -c /opt/xtrachain/bin/xbm
             test -f /usr/lib/systemd/system/xtrachain.service

@@ -42,6 +42,8 @@ Everything is core Perl only: no CPAN, no Node, no build step.
 install -d %{buildroot}/opt/xtrachain
 cp -r bin lib assets %{buildroot}/opt/xtrachain/
 find %{buildroot}/opt/xtrachain -name '*.bak' -delete
+# the checkout may not carry the mode, but /usr/bin/xbm must be runnable
+chmod 0755 %{buildroot}/opt/xtrachain/bin/xbm
 
 install -d %{buildroot}%{_bindir}
 # a symlink, not a copy: bin/xbm finds lib/ and assets/ through its own path
