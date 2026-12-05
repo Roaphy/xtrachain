@@ -1,0 +1,244 @@
+package XBM::Config;
+
+# Loads and validates the manager's JSON configuration.
+use strict;
+use warnings;
+use File::Basename ();
+use File::Path ();
+use File::Spec ();
+use JSON::PP ();
+
+sub load {
+    my ($class, $path) = @_;
+    if (!defined $path || $path eq '') {
+        $path = $ENV{XBM_CONFIG};
+    }
+    $path = 'xtrabackup.json' unless defined $path && $path ne '';
+    die "config file not found: $path\n" unless -f $path;
+
+    open my $fh, '<', $path or die "cannot read $path: $!\n";
+    my $raw = do { local $/; <$fh> };
+    close $fh;
+
+    my $data = eval { JSON::PP->new->utf8->decode($raw) };
+    die "$path is not valid JSON: $@" if $@;
+    die "$path must contain a JSON object\n" unless ref $data eq 'HASH';
+
+    return $class->new($data, $path);
+}
+
+sub new {
+    my ($class, $data, $path) = @_;
+
+    die "backup_root is required in the config\n"
+        unless defined $data->{backup_root} && length $data->{backup_root};
+
+    $data->{xtrabackup_bin} = 'xtrabackup'
+        unless defined $data->{xtrabackup_bin} && length $data->{xtrabackup_bin};
+    for my $key (qw(datadir defaults_file user log_file compress)) {
+        $data->{$key} = '' unless defined $data->{$key};
+    }
+
+    if (defined $data->{parallel} && $data->{parallel} !~ /\A\d+\z/) {
+        die "parallel must be a whole number\n";
+    }
+
+    my $extra = $data->{extra_args};
+    if (defined $extra) {
+        die "extra_args must be a list of strings\n" unless ref $extra eq 'ARRAY';
+        for my $arg (@$extra) {
+            die "extra_args must be a list of strings\n" if ref $arg;
+        }
+    } else {
+        $data->{extra_args} = [];
+    }
+
+    my $retention = $data->{retention};
+    if (defined $retention) {
+        die "retention must be an object\n" unless ref $retention eq 'HASH';
+        for my $key (sort keys %$retention) {
+            die "retention.$key must be a whole number\n"
+                unless defined $retention->{$key} && !ref $retention->{$key}
+                    && $retention->{$key} =~ /\A\d+\z/;
+        }
+    } else {
+        $data->{retention} = {};
+    }
+
+    my $schedule = $data->{schedule};
+    if (defined $schedule) {
+        die "schedule must be an object\n" unless ref $schedule eq 'HASH';
+        for my $key (qw(inc_every_minutes full_every_days)) {
+            next unless defined $schedule->{$key};
+            die "schedule.$key must be a whole number\n"
+                unless !ref $schedule->{$key} && $schedule->{$key} =~ /\A\d+\z/;
+        }
+    }
+
+    my $ui = $data->{ui};
+    if (defined $ui) {
+        die "ui must be an object\n" unless ref $ui eq 'HASH';
+        if (defined $ui->{bind} && ref $ui->{bind}) {
+            die "ui.bind must be a string\n";
+        }
+        if (defined $ui->{port}) {
+            die "ui.port must be a number between 1 and 65535\n"
+                unless !ref $ui->{port} && $ui->{port} =~ /\A\d+\z/
+                    && $ui->{port} >= 1 && $ui->{port} <= 65535;
+        }
+    }
+
+    for my $key (qw(stage_root state_dir password_enc password_key_file)) {
+        die "$key must be a string\n" if defined $data->{$key} && ref $data->{$key};
+    }
+
+    if (defined $data->{restore_backup} && ref $data->{restore_backup}) {
+        die "restore_backup must be true or false\n";
+    }
+
+    $data->{_path} = $path;
+    return bless $data, $class;
+}
+
+sub path               { $_[0]{_path} }
+sub xtrabackup_bin     { $_[0]{xtrabackup_bin} }
+sub backup_root        { $_[0]{backup_root} }
+sub datadir            { $_[0]{datadir} }
+sub defaults_file      { $_[0]{defaults_file} }
+sub user               { $_[0]{user} }
+sub log_file           { $_[0]{log_file} }
+sub parallel           { $_[0]{parallel} }
+sub compress           { $_[0]{compress} }
+sub extra_args         { @{ $_[0]{extra_args} } }
+sub retention          { $_[0]{retention} || {} }
+
+sub keep_full {
+    my $self = shift;
+    my $keep = $self->retention->{full_backups};
+    return defined $keep ? $keep : 3;
+}
+
+sub max_age_days { $_[0]->retention->{max_age_days} }
+
+sub schedule {
+    my $self = shift;
+    my $s = $self->{schedule} || {};
+    return {
+        enabled           => $s->{enabled} ? 1 : 0,
+        inc_every_minutes => defined $s->{inc_every_minutes} ? $s->{inc_every_minutes} : 15,
+        full_every_days   => defined $s->{full_every_days} ? $s->{full_every_days} : 7,
+    };
+}
+
+sub ui {
+    my $self = shift;
+    my $ui = $self->{ui} || {};
+    return {
+        bind => (defined $ui->{bind} && length $ui->{bind}) ? $ui->{bind} : '127.0.0.1',
+        port => ($ui->{port} ? $ui->{port} : 8765),
+    };
+}
+
+sub stage_root {
+    my $self = shift;
+    my $root = $self->{stage_root};
+    return (defined $root && length $root) ? $root
+        : File::Spec->catdir($self->backup_root, '.stage');
+}
+
+sub state_dir {
+    my $self = shift;
+    my $dir = $self->{state_dir};
+    return (defined $dir && length $dir) ? $dir
+        : File::Spec->catdir($self->backup_root, '.xbm');
+}
+
+# Where the encryption key lives: beside the config by default, mode 0600.
+sub password_key_file {
+    my $self = shift;
+    my $file = $self->{password_key_file};
+    return (defined $file && length $file) ? $file
+        : File::Spec->catfile(File::Basename::dirname($self->path), 'xtrachain.key');
+}
+
+sub password_set { (defined $_[0]{password_enc} && length $_[0]{password_enc}) ? 1 : 0 }
+
+# The stored password, decrypted on demand. Never written in clear anywhere.
+sub password {
+    my $self = shift;
+    return $self->{_password} if exists $self->{_password};
+
+    return $self->{_password} = undef unless $self->password_set;
+
+    require XBM::Crypto;
+    my $plain = eval { XBM::Crypto::decrypt($self->{password_enc}, $self->password_key_file) };
+    if ($@) {
+        my $error = $@;
+        $error =~ s/\s+\z//;
+        warn "could not decrypt the stored MySQL password: $error\n";
+        return $self->{_password} = undef;
+    }
+    return $self->{_password} = $plain;
+}
+
+# Encrypt and remember a new password (does not save the file by itself).
+sub set_password {
+    my ($self, $plain, $keyfile) = @_;
+    require XBM::Crypto;
+    my $key = (defined $keyfile && length $keyfile) ? $keyfile : $self->password_key_file;
+    $self->{password_enc} = XBM::Crypto::encrypt($plain, $key);
+    $self->{password_key_file} = $key;
+    $self->{_password} = $plain;
+    return 1;
+}
+
+sub clear_password {
+    my $self = shift;
+    delete $self->{password_enc};
+    delete $self->{_password};
+    return 1;
+}
+
+# Keep a copy of the datadir being overwritten by a restore.
+sub restore_backup {
+    my $self = shift;
+    return 1 unless exists $self->{restore_backup};
+    return 1 if $self->{restore_backup};
+    return 0;
+}
+
+# Persist the current configuration, atomically.
+sub save {
+    my ($self, $path) = @_;
+    $path ||= $self->{_path};
+    die "no config path to save to\n" unless defined $path && length $path;
+
+    my %copy = %$self;
+    delete $copy{_path};
+    delete $copy{_password};
+
+    my $dir = File::Basename::dirname($path);
+    File::Path::make_path($dir) unless -d $dir;
+
+    my $tmp = "$path.tmp";
+    open my $fh, '>', $tmp or die "cannot write $tmp: $!\n";
+    print {$fh} JSON::PP->new->utf8->canonical->pretty->encode(\%copy);
+    close $fh;
+    rename $tmp, $path or die "cannot replace $path: $!\n";
+    return 1;
+}
+
+# Connection arguments shared by every xtrabackup invocation.
+#
+# The password is deliberately not passed on the command line: xtrabackup
+# reads MYSQL_PWD, which Backup.pm fills from the encrypted config value (or
+# leaves alone, so a service started with MYSQL_PWD exported still works).
+sub connection_args {
+    my $self = shift;
+    my @args;
+    push @args, '--defaults-file=' . $self->defaults_file if length $self->defaults_file;
+    push @args, '--user=' . $self->user if length $self->user;
+    return @args;
+}
+
+1;
