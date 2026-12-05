@@ -82,4 +82,27 @@ my $died = !eval { $other->take_incremental; 1 };
 ok($died, 'an incremental refuses a prepared chain');
 like($@, qr/no full backup found/, 'and says why');
 
+# ------------------------------------ a failed full does not head the chain --
+
+my $ws3  = workspace();
+my $last = new_backup($ws3);
+
+is($last->take_full, 0, 'a first full backup succeeds');
+tick();
+{
+    local $ENV{XBM_MOCK_FAIL} = '1';
+    is($last->take_full, 1, 'a failing full backup reports failure');
+}
+tick();
+is($last->take_incremental, 0, 'an incremental still runs after a failed full');
+
+my $all = $last->entries;
+is(scalar @$all, 3, 'two fulls and one increment exist');
+is($all->[2]{meta}{basedir}, $all->[0]{name}, 'the increment built on the finished full');
+
+my $chain = $last->chain_for($all->[2]{name});
+is(scalar @$chain, 2, 'the chain starts at the last finished full');
+is($chain->[0]{name}, $all->[0]{name}, 'and not at the failed one');
+is($last->verify($all->[2]{name}), 0, 'so the chain verifies');
+
 done_testing();
