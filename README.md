@@ -78,7 +78,7 @@ git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
 sudo install -d /opt/xtrachain
 sudo cp -r bin lib assets /opt/xtrachain/
-sudo ln -sf /opt/xtrachain/bin/xbm /usr/local/bin/xbm
+sudo install -m 755 /opt/xtrachain/bin/xbm /usr/local/bin/xbm
 xbm --version
 ```
 
