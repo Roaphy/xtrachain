@@ -8,7 +8,7 @@ use MIME::Base64 ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBMTest qw(workspace write_config new_backup slurp);
+use XBMTest qw(workspace write_config new_backup slurp tick);
 
 # The UI talks to this API and nothing else, so start the real server and use it.
 my $ws  = workspace();
@@ -174,6 +174,9 @@ is($status, 200, 'an empty config change is accepted');
 
 # ------------------------------------------------ job log download -------
 
+# Backup names are second-resolution: wait for the clock so the job cannot
+# collide with the backup taken above.
+tick();
 ($status, $body) = request('POST', '/api/backup', JSON::PP->new->encode({ type => 'full' }), 1);
 is($status, 200, 'a full backup job starts from the API');
 
