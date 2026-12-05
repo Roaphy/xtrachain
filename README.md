@@ -360,35 +360,22 @@ sudo restorecon -Rv /var/backups/mysql
 
 ## Troubleshooting
 
-**`xtrachain: command not found`** — the package is not installed, or the shell
-has an old hash: `sudo dnf -y install ./xtrachain-*.rpm`, then `hash -r`. Check
-with `rpm -q xtrachain`.
-
-**`sudo: a password is required` in the job log** — the sudo rule is missing or
-does not match the command. Check:
-
-```bash
-sudo -l -U xtrachain
-sudo visudo -cf /etc/sudoers.d/xtrachain
-grep -E 'datadir_owner|mysql_restart_command' /etc/xtrachain/xtrachain.json
-```
-
-The rule has to name the exact datadir and the exact `systemctl` arguments. The
-data was restored; run the chown (if the log shows one) and start MySQL, then
-fix the rule. The job log prints the line to add.
-
-**Restore refused: target outside `restore_roots`** — add the directory to
-`restore_roots` in the config.
-
-**Restore refused: datadir is not empty** — the target has files; pass
-`--force` or pick an empty directory.
+**Restore refused** — `target outside restore_roots`: add that directory to
+`restore_roots`. `datadir is not empty`: pass `--force` or pick an empty
+directory.
 
 **Backups fail with access denied** — the MySQL user needs `RELOAD`,
-`LOCK TABLES`, `PROCESS`, `REPLICATION CLIENT`, and the password must be set in
-*Config* or in `MYSQL_PWD`.
+`LOCK TABLES`, `PROCESS` and `REPLICATION CLIENT`, and a password must be set in
+*Config* or in `MYSQL_PWD`. If the log still says `(using password: NO)`, the
+stored password cannot be decrypted because the key file is not readable by the
+service account:
 
-**UI shows an old version** — the footer shows the version the server reports.
-Restart the service after an upgrade.
+```bash
+grep password_key_file /etc/xtrachain/xtrachain.json
+sudo chown xtrachain:mysql /etc/xtrachain.key
+sudo chmod 0600 /etc/xtrachain.key
+sudo systemctl restart xtrachain
+```
 
 **`cannot write log file /var/log/xbm/xbm.log: Permission denied`** — the
 service is still running an old copy of the program, usually one installed by
@@ -408,18 +395,6 @@ ps -o user,args -p "$(systemctl show -p MainPID --value xtrachain)"
 
 The last command must show user `xtrachain` and
 `/usr/bin/perl -I/opt/xtrachain/lib /opt/xtrachain/bin/xbm gui`.
-
-**`Access denied for user 'backup'@'localhost' (using password: NO)`** — the
-config holds an encrypted password but the key file cannot be read by the
-service account, so the password is dropped and xtrabackup connects without
-one. Point `password_key_file` at the key and give it to `xtrachain`:
-
-```bash
-grep password_key_file /etc/xtrachain/xtrachain.json
-sudo chown xtrachain:mysql /etc/xtrachain.key
-sudo chmod 0600 /etc/xtrachain.key
-sudo systemctl restart xtrachain
-```
 
 ---
 
