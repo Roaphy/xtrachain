@@ -152,12 +152,49 @@ be loopback, the `ui.bind` address, or a name listed in `ui.hosts`; a bare IP
 address is always accepted on a `0.0.0.0` bind, a DNS name has to be in
 `ui.hosts`.
 
-User `xbm`. The password is `ui.auth_token` if you set one; otherwise a random
-one is generated on first start into `/var/backups/mysql/.xbm/ui-token`:
+The UI uses HTTP basic auth, so the browser opens its own dialog asking for a
+user and a password:
+
+| | Default | Where it comes from |
+| --- | --- | --- |
+| user | `xbm` | `ui.user` |
+| password | a random token, generated on first start | `ui.auth_token`, else `/var/backups/mysql/.xbm/ui-token` |
+
+There is no fixed default password. Read the generated one:
 
 ```bash
 sudo cat /var/backups/mysql/.xbm/ui-token
 ```
+
+Log in as user `xbm` with that string. The service log names the user and where
+the password comes from:
+
+```bash
+journalctl -u xtrachain -n 20 --no-pager | grep 'UI login'
+```
+
+To pick your own user and password, set them in the config and restart the
+service:
+
+```json
+"ui": {
+  "bind": "127.0.0.1",
+  "port": 8765,
+  "user": "admin",
+  "auth_token": "a-long-random-string-of-your-own"
+}
+```
+
+```bash
+sudo systemctl restart xtrachain
+```
+
+`ui.auth_token` takes precedence over the token file, so once it is set the file
+is no longer read and can stay where it is. Close the tab or restart the browser
+after a change: basic auth is remembered per session, so an open tab keeps
+sending the old credentials. Setting `"auth": false` removes the login entirely
+— anyone who can reach the port can then restore over your data, so keep that
+for a loopback bind or a firewalled port.
 
 ### 7. First backup
 
@@ -250,7 +287,7 @@ restarted and prints the command to run.
 | `ui.hosts` | `[]` | DNS names the UI is served under, e.g. `["db.example.com"]` |
 | `ui.auth` | `true` | require a login |
 | `ui.user` | `xbm` | login user |
-| `ui.auth_token` | generated | login password |
+| `ui.auth_token` | generated | login password; set it to choose your own |
 
 ---
 
