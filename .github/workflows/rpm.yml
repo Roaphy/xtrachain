@@ -37,17 +37,37 @@ jobs:
           rpm -qpR rpmbuild/RPMS/noarch/xtrachain-*.rpm
           rpm -qlp rpmbuild/RPMS/noarch/xtrachain-*.rpm
 
-      - name: Install it and smoke-test the CLI
+      - name: Install the package
         run: |
           set -o pipefail
+          dnf -y install rpmbuild/RPMS/noarch/xtrachain-*.rpm 2>&1 | tee "$RUNNER_TEMP/install.log"
+
+      - name: Inspect what was installed
+        if: always()
+        run: |
           {
-            dnf -y install rpmbuild/RPMS/noarch/xtrachain-*.rpm
-            test -x /usr/bin/xbm
-            xbm --version
-            perl -c /opt/xtrachain/bin/xbm
-            test -f /usr/lib/systemd/system/xtrachain.service
-            rpm -V xtrachain || true
-          } 2>&1 | tee "$RUNNER_TEMP/install.log"
+            echo "=== payload"
+            rpm -qpl xtrachain
+            echo "=== modes"
+            ls -l /usr/bin/xbm
+            ls -l /opt/xtrachain/bin /opt/xtrachain/lib/XBM
+            echo "=== xbm --version"
+            /usr/bin/xbm --version; echo "rc=$?"
+            echo "=== perl -c"
+            perl -c /opt/xtrachain/bin/xbm; echo "rc=$?"
+            echo "=== unit"
+            ls -l /usr/lib/systemd/system/xtrachain.service
+            rpm -V xtrachain; echo "verify rc=$?"
+          } >> "$RUNNER_TEMP/install.log" 2>&1
+          tail -c 4000 "$RUNNER_TEMP/install.log"
+
+      - name: Check the installed CLI
+        run: |
+          set -e
+          test -x /usr/bin/xbm
+          xbm --version | grep -q '^xbm '
+          perl -I/opt/xtrachain/lib -c /opt/xtrachain/bin/xbm
+          test -f /usr/lib/systemd/system/xtrachain.service
 
       # A failed step's log is a download; an annotation is readable from the
       # API, which is how this is diagnosed without fetching the archive.
