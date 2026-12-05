@@ -1,0 +1,166 @@
+#!/bin/sh
+#
+# Mock xtrabackup for the test suite.
+#
+# It implements exactly the invocations XBM::Backup makes, and nothing else, so
+# the backup/restore logic can be tested end to end on a machine with no MySQL
+# and no Percona packages. What it imitates on purpose:
+#
+#   * --version prints to STDERR (the bug that made the real binary look
+#     "not found" to the UI);
+#   * every backup writes xtrabackup_checkpoints with backup_type/from_lsn/to_lsn
+#     and takes the next LSN from a counter, so increments must continue the
+#     previous to_lsn;
+#   * --prepare applies an --incremental-dir (its to_lsn and its data file win)
+#     and marks the base "full-prepared" only when --apply-log-only is absent;
+#   * --copy-back refuses an unprepared target and copies the files.
+#
+# Environment:
+#   XBM_MOCK_STATE      directory for the LSN counter and calls.log (required)
+#   XBM_MOCK_FAIL       non-empty: this backup fails after creating its directory
+#   XBM_MOCK_FAIL_KIND  full|inc: fail only that kind (default: either)
+
+set -u
+
+state="${XBM_MOCK_STATE:?XBM_MOCK_STATE must be set}"
+
+fail_now() {
+    printf 'mock xtrabackup: %s\n' "$*" >&2
+    exit 1
+}
+
+if [ "${1:-}" = "--version" ]; then
+    printf 'xtrabackup version 8.0.35-31 based on MySQL server 8.0.35 (mock)\n' >&2
+    exit 0
+fi
+
+mkdir -p "$state" || fail_now "cannot create $state"
+
+target=""
+basedir=""
+datadir=""
+incdir=""
+mode=""
+apply_only=0
+
+for arg in "$@"; do
+    case "$arg" in
+        --backup)                mode=backup ;;
+        --prepare)               mode=prepare ;;
+        --decompress)            mode=decompress ;;
+        --copy-back)             mode=copyback ;;
+        --apply-log-only)        apply_only=1 ;;
+        --defaults-file=*)       printf '%s\n' "${arg#--defaults-file=}" >> "$state/defaults.log" ;;
+        --target-dir=*)          target="${arg#--target-dir=}" ;;
+        --incremental-dir=*)     incdir="${arg#--incremental-dir=}" ;;
+        --incremental-basedir=*) basedir="${arg#--incremental-basedir=}" ;;
+        --datadir=*)             datadir="${arg#--datadir=}" ;;
+    esac
+done
+
+printf '%s\n' "mode=$mode target=$target basedir=$basedir incdir=$incdir datadir=$datadir" \
+    >> "$state/calls.log"
+
+next_lsn() {
+    n=$(cat "$state/lsn" 2>/dev/null || echo 1000)
+    n=$((n + 1000))
+    printf '%s\n' "$n" > "$state/lsn"
+    printf '%s\n' "$n"
+}
+
+value_of() {
+    # value_of FILE KEY -> prints the value or nothing
+    sed -n "s/^$2 *= *//p" "$1" 2>/dev/null | head -n 1
+}
+
+if [ "$mode" = "backup" ]; then
+    [ -n "$target" ] || fail_now "--target-dir is required"
+
+    kind=full
+    [ -n "$basedir" ] && kind=inc
+
+    if [ -n "${XBM_MOCK_FAIL:-}" ] && [ "${XBM_MOCK_FAIL_KIND:-$kind}" = "$kind" ]; then
+        # A failing real run leaves a nearly empty directory behind, and that is
+        # exactly what the manager has to cope with.
+        mkdir -p "$target" || fail_now "cannot create $target"
+        printf 'partial\n' > "$target/partial.tmp"
+        fail_now "forced failure of a $kind backup"
+    fi
+
+    mkdir -p "$target" || fail_now "cannot create $target"
+
+    from=0
+    if [ -n "$basedir" ]; then
+        [ -f "$basedir/xtrabackup_checkpoints" ] || fail_now "no checkpoints in $basedir"
+        from=$(value_of "$basedir/xtrabackup_checkpoints" to_lsn)
+        [ -n "$from" ] || fail_now "no to_lsn in $basedir"
+    fi
+    to=$(next_lsn)
+
+    {
+        printf 'backup_type = %s\n' "$([ -n "$basedir" ] && echo incremental || echo full)"
+        printf 'from_lsn = %s\n' "$from"
+        printf 'to_lsn = %s\n' "$to"
+    } > "$target/xtrabackup_checkpoints"
+
+    printf 'to_lsn=%s\n' "$to" > "$target/mock-data.txt"
+    if [ -z "$basedir" ]; then
+        printf 'mock innodb system tablespace\n' > "$target/ibdata1"
+    fi
+
+    printf 'completed OK!\n'
+    exit 0
+fi
+
+if [ "$mode" = "prepare" ]; then
+    [ -d "$target" ] || fail_now "no target directory $target"
+    cp_file="$target/xtrabackup_checkpoints"
+    [ -f "$cp_file" ] || fail_now "no checkpoints in $target"
+
+    from=$(value_of "$cp_file" from_lsn)
+
+    if [ -n "$incdir" ]; then
+        [ -d "$incdir" ] || fail_now "no incremental directory $incdir"
+        to=$(value_of "$incdir/xtrabackup_checkpoints" to_lsn)
+        [ -n "$to" ] || fail_now "no to_lsn in $incdir"
+        cp "$incdir/mock-data.txt" "$target/mock-data.txt" || fail_now "cannot apply $incdir"
+        if [ "$apply_only" = "1" ]; then
+            type=incremental-applied
+        else
+            type=full-prepared
+        fi
+    else
+        to=$(value_of "$cp_file" to_lsn)
+        type=full-prepared
+    fi
+
+    {
+        printf 'backup_type = %s\n' "$type"
+        printf 'from_lsn = %s\n' "$from"
+        printf 'to_lsn = %s\n' "$to"
+    } > "$cp_file"
+
+    printf 'completed OK!\n'
+    exit 0
+fi
+
+if [ "$mode" = "decompress" ]; then
+    printf 'completed OK!\n'
+    exit 0
+fi
+
+if [ "$mode" = "copyback" ]; then
+    [ -d "$target" ] || fail_now "no target directory $target"
+    type=$(value_of "$target/xtrabackup_checkpoints" backup_type)
+    case "$type" in
+        *prepared*) ;;
+        *) fail_now "refusing --copy-back from an unprepared backup (backup_type=$type)" ;;
+    esac
+    [ -n "$datadir" ] || fail_now "--datadir is required"
+    mkdir -p "$datadir" || fail_now "cannot create $datadir"
+    cp -a "$target"/. "$datadir"/ || fail_now "could not copy $target to $datadir"
+    printf 'completed OK!\n'
+    exit 0
+fi
+
+fail_now "unknown invocation: $*"

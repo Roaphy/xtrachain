@@ -1,0 +1,27 @@
+use strict;
+use warnings;
+use FindBin ();
+use File::Spec ();
+use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
+use lib File::Spec->catdir($FindBin::Bin, 'lib');
+use Test::More;
+
+require_ok($_) for qw(
+    XBM::Config
+    XBM::Run
+    XBM::Backup
+    XBM::Log
+    XBM::Crypto
+    XBM::Jobs
+    XBM::Schedule
+    XBM::Server
+);
+
+my $cli = File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xbm');
+ok(-f $cli, 'bin/xbm is present');
+
+my $version = `"$^X" "$cli" --version 2>&1`;
+is($? >> 8, 0, 'xbm --version exits 0');
+like($version, qr/\Axbm \d+\.\d+/, 'xbm --version prints its version');
+
+done_testing();
