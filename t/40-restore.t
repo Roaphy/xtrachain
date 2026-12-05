@@ -1,5 +1,6 @@
 use strict;
 use warnings;
+use Cwd ();
 use FindBin ();
 use File::Spec ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
@@ -54,6 +55,82 @@ my $forcing = new_backup($ws, force => 1);
 is($forcing->restore(backup => $inc->{name}, datadir => $target), 0,
     'with force the same restore goes through');
 
+# ------------------------------- restarting MySQL and resetting the chain ----
+
+my $ws2     = workspace();
+my $restart = File::Spec->catfile($ws2, 'restarted.txt');
+my $fresh   = new_backup($ws2,
+    mysql_restart_command => ['/bin/sh', '-c', "echo restarted >> '$restart'"]);
+
+is($fresh->take_full, 0, 'a full backup on the restart workspace');
+tick();
+is($fresh->take_incremental, 0, 'and an incremental');
+
+is($fresh->chain_state->full_required, undef, 'no full backup is required before a restore');
+
+my ($newest) = reverse @{ $fresh->entries };
+is($fresh->restore(backup => $newest->{name},
+                   datadir => File::Spec->catdir($ws2, 'restored')), 0,
+    'the restore succeeds');
+
+ok(-f $restart, 'the configured restart command ran');
+is(slurp($restart), "restarted\n", 'exactly once');
+
+like($fresh->chain_state->full_required, qr/restored/, 'the chain is marked as reset by the restore');
+is($fresh->chain_state->due($fresh->config->schedule), 'full',
+    'so the scheduler asks for a full backup next');
+
+my $refused_inc = !eval { $fresh->take_incremental; 1 };
+ok($refused_inc, 'an incremental is refused after a restore');
+like($@, qr/take a full backup first/, 'and says what to do');
+
+is($fresh->take_full, 0, 'a full backup is taken');
+is($fresh->chain_state->full_required, undef, 'which clears the reset');
+tick();
+is($fresh->take_incremental, 0, 'and incrementals work again');
+
+# A restart that fails must not be reported as a clean restore.
+my $ws3    = workspace();
+my $broken = new_backup($ws3, mysql_restart_command => ['/bin/false']);
+is($broken->take_full, 0, 'a full backup on the third workspace');
+my $broken_target = File::Spec->catdir($ws3, 'restored');
+my ($only) = @{ $broken->entries };
+
+is($broken->restore(backup => $only->{name}, datadir => $broken_target), 1,
+    'a restore whose restart fails is reported as failed');
+ok(-f File::Spec->catfile($broken_target, 'xtrabackup_checkpoints'),
+    'even though the data was copied back');
+
+# Restart can be turned off for a single restore.
+my $ws4   = workspace();
+my $quiet = new_backup($ws4, mysql_restart_command => ['/bin/sh', '-c', 'exit 0']);
+is($quiet->take_full, 0, 'a full backup on the fourth workspace');
+my ($sole) = @{ $quiet->entries };
+is($quiet->restore(backup => $sole->{name}, datadir => File::Spec->catdir($ws4, 'restored'),
+                   restart => 0), 0, 'restart can be turned off for one restore');
+
+# Cleaning the staged copy returns to the old working directory, which dies
+# when that directory is gone: the data is already back, so it must not fail.
+my $ws5  = workspace();
+my $cwd  = new_backup($ws5);
+is($cwd->take_full, 0, 'a full backup on the fifth workspace');
+
+my $gone = File::Spec->catdir($ws5, 'gone');
+mkdir $gone or die "mkdir $gone: $!";
+my $here  = Cwd::getcwd();
+my $moved = chdir($gone) ? rmdir($gone) : 0;
+
+if ($moved) {
+    my ($only_full) = reverse @{ $cwd->entries };
+    my $rc = $cwd->restore(backup => $only_full->{name},
+                           datadir => File::Spec->catdir($ws5, 'restored'));
+    is($rc, 0, 'a restore still succeeds when its working directory was removed');
+    chdir($here) or die "chdir $here: $!";
+} else {
+    chdir($here);
+    pass('this platform keeps the working directory around');
+}
+
 # ----------------------------------------------- restore point in time -----
 
 # Pin the recorded times so the choice is not a race against the clock.
@@ -91,8 +168,8 @@ like(slurp(File::Spec->catfile($at_target, 'xtrabackup_checkpoints')),
 
 # ---------------------------------------- a broken chain is not restored ---
 
-my $broken = slurp(File::Spec->catfile($inc->{dir}, 'xtrabackup_checkpoints'));
-(my $tampered = $broken) =~ s/from_lsn = \d+/from_lsn = 999999/;
+my $broken_cp = slurp(File::Spec->catfile($inc->{dir}, 'xtrabackup_checkpoints'));
+(my $tampered = $broken_cp) =~ s/from_lsn = \d+/from_lsn = 999999/;
 open my $out, '>', File::Spec->catfile($inc->{dir}, 'xtrabackup_checkpoints')
     or die "cannot write the tampered checkpoints: $!\n";
 print {$out} $tampered;

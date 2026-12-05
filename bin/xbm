@@ -25,6 +25,7 @@ my %opt = (
     dry_run => 0,
     force   => 0,
     yes     => 0,
+    restart => undef,
     port    => undef,
     bind    => undef,
     schedule => 1,
@@ -43,6 +44,8 @@ GetOptions(
     'dry-run|n'   => \$opt{dry_run},
     'force|f'     => \$opt{force},
     'yes|y'       => \$opt{yes},
+    'restart'     => \$opt{restart},
+    'no-restart'  => sub { $opt{restart} = 0 },
     'port|p=i'    => \$opt{port},
     'bind=s'      => \$opt{bind},
     'no-schedule' => sub { $opt{schedule} = 0 },
@@ -199,6 +202,9 @@ Options:
                        The nearest backup is restored; a tie goes to the earlier one.
   -n, --dry-run        print the xtrabackup commands without running them
   -f, --force          allow restore into a non-empty datadir
+      --restart        start MySQL again once the files are back (the default
+                       when mysql_restart_command is configured)
+      --no-restart     copy the data back and leave MySQL stopped
   -y, --yes            delete backups when pruning
   -p, --port N         UI port for `gui` (default: 8765)
       --bind ADDR      UI bind address for `gui` (default: 127.0.0.1)
