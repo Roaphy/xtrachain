@@ -366,8 +366,9 @@ function render() {
   refreshLog();
 }
 
-const PAGE_SIZE = 15;
+const PAGE_SIZE = 10;
 let backupPage = 0;
+let backupKey = null;
 
 function renderBackups() {
   const host = $('backups');
@@ -378,7 +379,10 @@ function renderBackups() {
     : '';
 
   if (!list.length) {
-    host.innerHTML = '<div class="empty">No backups yet. Use <b>Full backup</b> to create the first one.</div>';
+    if (backupKey !== 'empty') {
+      backupKey = 'empty';
+      host.innerHTML = '<div class="empty">No backups yet. Use <b>Full backup</b> to create the first one.</div>';
+    }
     return;
   }
 
@@ -393,12 +397,21 @@ function renderBackups() {
   head.appendChild(hr);
   table.appendChild(head);
 
-  // Newest first, 15 rows a page: one screen instead of a wall of rows.
+  // Newest first, ten rows a page: one screen instead of a wall of rows.
   const rows = list.slice().reverse();
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   if (backupPage > pages - 1) backupPage = pages - 1;
   if (backupPage < 0) backupPage = 0;
   const start = backupPage * PAGE_SIZE;
+
+  // The page is polled once a second. Rebuilding an identical table on every
+  // poll throws away the button under the reader's cursor, so a click can be
+  // lost: render only when the rows or the page actually changed.
+  const key = backupPage + '|' + rows
+    .map((b) => [b.name, b.type, b.status, b.size, b.time, b.to_lsn, b.prepared].join(':'))
+    .join('|');
+  if (key === backupKey) return;
+  backupKey = key;
 
   const body = document.createElement('tbody');
   for (const b of rows.slice(start, start + PAGE_SIZE)) {
