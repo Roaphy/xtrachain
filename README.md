@@ -74,20 +74,43 @@ sudo dnf install -y percona-xtrabackup-84
 
 ### 2. xtrachain
 
+On RHEL, Rocky, Alma and Oracle Linux the package is the install: it carries the
+code, the `/usr/bin/xbm` wrapper, the systemd unit and its own config file.
+
+```bash
+curl -fLO https://github.com/Roaphy/xtrachain/releases/download/v1.1.0/xtrachain-rpm.zip
+python3 -m zipfile -e xtrachain-rpm.zip .        # a minimal host has no unzip
+sudo dnf -y install ./xtrachain-1.1.0-1.el9.noarch.rpm
+xbm --version                                     # xbm 1.1.0
+```
+
+That is the whole install. The package creates `/var/backups/mysql` and
+`/var/log/xbm`, ships `/usr/lib/systemd/system/xtrachain.service`, and puts the
+config at `/etc/xtrachain/xtrachain.json`. So on a packaged host: edit that file
+in step 4 instead of running the two `install` commands shown there, and step 5
+is just `systemctl enable --now xtrachain` — the unit listed in it is the
+hand-install one. To build the package yourself, see step 6.
+
+#### Install without the package
+
+Only for a host without rpm/dnf, or for a quick look at the code. Keep `bin/`,
+`lib/` and `assets/` together and give it a wrapper — a **copy** of `bin/xbm` in
+`/usr/local/bin` does not work, because `FindBin` resolves the directory of the
+script it started from and would look for `/usr/local/lib/XBM`:
+
 ```bash
 git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
 sudo install -d /opt/xtrachain
 sudo cp -r bin lib assets /opt/xtrachain/
-sudo install -m 755 /opt/xtrachain/bin/xbm /usr/local/bin/xbm
+printf '#!/bin/sh\nexec /usr/bin/perl -I/opt/xtrachain/lib /opt/xtrachain/bin/xbm "$@"\n' \
+  | sudo tee /usr/local/bin/xbm >/dev/null
+sudo chmod 755 /usr/local/bin/xbm
 xbm --version
 ```
 
-`bin/xbm` locates `lib/` next to itself, and `assets/index.html` is the UI page,
-so keep `bin/`, `lib/` and `assets/` together. Install it as a symlink or a
-wrapper (`exec perl -I/opt/xtrachain/lib /opt/xtrachain/bin/xbm "$@"`), not as a
-copy: `FindBin` resolves the directory of the script it started from, so a copy
-in `/usr/local/bin` would look for `/usr/local/lib/XBM` and fail.
+A hand install has no unit and no packaged config: step 4 writes
+`/etc/xtrachain.json` and the unit in step 5 runs `/usr/local/bin/xbm`.
 
 ### 3. A backup user
 
@@ -103,6 +126,9 @@ FLUSH PRIVILEGES;
 sudo install -d -o mysql -g mysql -m 750 /var/backups/mysql /var/log/xbm
 sudo install -o mysql -g mysql -m 640 /opt/xtrachain/xtrabackup.example.json /etc/xtrachain.json
 ```
+
+Installed from the package? Both commands are already done for you and the file
+is `/etc/xtrachain/xtrachain.json` — edit that one.
 
 ```json
 {
@@ -186,6 +212,11 @@ names the user it asks for. There is no reason to turn it off on a shared host.
 
 ### 5. Run the UI as a service
 
+The package already installs `xtrachain.service`, so on a packaged host this
+step is `systemctl enable --now xtrachain` and nothing else. The unit below is
+the hand-install version, for `/usr/local/bin/xbm` and config in
+`/etc/xtrachain.json`:
+
 ```ini
 # /etc/systemd/system/xtrachain.service
 [Unit]
@@ -214,51 +245,59 @@ journalctl -u xtrachain -f
 Open `http://127.0.0.1:8765` on the server, or from your laptop through a
 tunnel: `ssh -L 8765:127.0.0.1:8765 you@dbserver`, then the same URL locally.
 
-### 6. Or install it as an RPM
+### 6. Building the package yourself
 
-On RHEL, Rocky, Alma or Oracle Linux the whole thing is one package. Build it
-from a checkout, then install the result:
+Step 2 downloads the release package, which is what most hosts want. Build your
+own when you need to change something first; the result installs the same way:
 
 ```bash
 sudo dnf install -y rpm-build git tar gzip
 
 git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
-packaging/build-rpm.sh          # -> rpmbuild/RPMS/noarch/xtrachain-1.1.0-1.*.rpm
+packaging/build-rpm.sh          # -> rpmbuild/RPMS/noarch/xtrachain-1.1.0-1.el9.noarch.rpm
 
 sudo dnf install -y ./rpmbuild/RPMS/noarch/xtrachain-1.1.0-1.*.rpm
-sudo systemctl enable --now xtrachain
 ```
 
-The package owns `/opt/xtrachain` (the code), `/usr/bin/xbm` (a symlink), the
-systemd unit, and `/etc/xtrachain/xtrachain.json` as a `%config(noreplace)`
-file, so an upgrade never overwrites your settings. It also creates
-`/var/backups/mysql` and `/var/log/xbm`, owned by `mysql`, and pulls in the core
-Perl modules plus `openssl`. It does **not** install XtraBackup itself — that
-comes from the Percona repository (step 1) — and it does not start the service
-for you.
+The package owns `/opt/xtrachain` (the code), `/usr/bin/xbm` (a wrapper, not a
+symlink: `FindBin` has to resolve `/opt/xtrachain/bin`), the systemd unit, and
+`/etc/xtrachain/xtrachain.json` as a `%config(noreplace)` file, so an upgrade
+never overwrites your settings. It also creates `/var/backups/mysql` and
+`/var/log/xbm`, owned by `mysql`, and pulls in the core Perl modules plus
+`openssl`. It does **not** install XtraBackup itself — that comes from the
+Percona repository (step 1) — and it does not start the service for you.
 
-CI builds this RPM on every push (`.github/workflows/rpm.yml`) and attaches it
-to the run as the `xtrachain-rpm` artifact, so you can download a package
-without a build host.
+CI runs the same build on every push (`.github/workflows/rpm.yml`), keeps the
+package on the run as the `xtrachain-rpm` artifact, and every tag carries it on
+its release page — so a database host needs nothing but `dnf` and the file.
 
 ---
 
 ## Updating a host
 
 The config, the state directory and the backups are never part of the package,
-so an upgrade replaces code and the unit file only.
+so an upgrade replaces code and the unit file only. Get the new package — from
+the release page, a CI artifact, or your own `packaging/build-rpm.sh` — and hand
+that file to dnf on the database server:
 
 ```bash
-# on the machine you build on
-packaging/build-rpm.sh
-scp rpmbuild/RPMS/noarch/xtrachain-1.1.0-1.el9.noarch.rpm root@dbserver:/tmp/
-
-# on the database server
-sudo dnf -y upgrade /tmp/xtrachain-1.1.0-1.el9.noarch.rpm
+sudo dnf -y upgrade /path/to/xtrachain-1.1.0-1.el9.noarch.rpm
 sudo systemctl restart xtrachain
 journalctl -u xtrachain -n 20 --no-pager
 ```
+
+`dnf upgrade <file>` is the command to use because it resolves what the package
+needs from the repositories already configured on the host. `rpm -Uvh <file>`
+also installs it but skips dependency resolution, so a missing Perl module stays
+missing; `dnf -y install <file>` is the same resolution and the right verb for
+the very first install.
+
+No `scp` in the normal case: build on the database server and the file is right
+there (`sudo dnf -y upgrade ./rpmbuild/RPMS/noarch/xtrachain-*.rpm`). Copying is
+only for the case where you built it somewhere else — then the single `.rpm` has
+to reach the database host once (`scp xtrachain-*.rpm root@dbserver:/tmp/`), and
+the `dnf upgrade` above runs there.
 
 `dnf upgrade` keeps `/etc/xtrachain/xtrachain.json` (a `.rpmnew` is written
 beside it if the shipped default ever changes) and leaves `state_dir`, the
@@ -464,9 +503,9 @@ files without `root` or `sudo`:
 
 | Path | Owner | Mode | Why |
 | --- | --- | --- | --- |
-| `/opt/xtrachain`, `/usr/local/bin/xbm` | `root:root` | `755` | code, read-only at runtime |
+| `/opt/xtrachain`, `/usr/bin/xbm` (package) or `/usr/local/bin/xbm` (hand install) | `root:root` | `755` | code, read-only at runtime |
 | `xtrabackup` binary | `root:root` | `755` | only needs to be executable |
-| `/etc/xtrachain.json` | `mysql:mysql` | `640` | settings; holds the ciphertext, not the password |
+| `/etc/xtrachain/xtrachain.json` (package) or `/etc/xtrachain.json` (hand install) | `mysql:mysql` | `640` | settings; holds the ciphertext, not the password |
 | `xtrachain.key` (beside the config) | `mysql:mysql` | `600` | decrypts the stored password |
 | `backup_root` (`/var/backups/mysql`) | `mysql:mysql` | `750` | backups are written here |
 | `backup_root/.stage` | `mysql:mysql` | `750` | copy prepared by validate / restore |
@@ -479,6 +518,9 @@ sudo install -d -o mysql -g mysql -m 750 /var/backups/mysql /var/log/xbm
 sudo install -o mysql -g mysql -m 640 xtrabackup.example.json /etc/xtrachain.json
 sudo -u mysql xbm --version
 ```
+
+On a packaged host the two `install` lines are already done, with the config at
+`/etc/xtrachain/xtrachain.json`; then the last line is all that is left.
 
 The tool needs nothing beyond that to back up and restore: no `root`, no
 `setuid`, no capability. The one exception is the optional restart after a
