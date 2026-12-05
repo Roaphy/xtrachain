@@ -13,6 +13,7 @@ require_ok($_) for qw(
     XBM::Log
     XBM::Crypto
     XBM::Jobs
+    XBM::Passwd
     XBM::Schedule
     XBM::Server
 );

@@ -211,7 +211,7 @@ sub ui {
         # On by default: the UI can restore over a live datadir, so it is not a
         # page that may be left open to whoever can reach the port.
         auth => (exists $ui->{auth} && !$ui->{auth}) ? 0 : 1,
-        user => (defined $ui->{user} && length $ui->{user}) ? $ui->{user} : 'xbm',
+        user => (defined $ui->{user} && length $ui->{user}) ? $ui->{user} : 'admin',
         auth_token => (defined $ui->{auth_token} && length $ui->{auth_token})
             ? $ui->{auth_token} : undef,
         # The names the UI is served under, besides loopback and the bind

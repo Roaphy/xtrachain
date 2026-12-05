@@ -34,6 +34,7 @@ my %opt = (
     restart => undef,
     port    => undef,
     bind    => undef,
+    user    => undef,
     schedule => 1,
     verbose => 0,
     help    => 0,
@@ -54,6 +55,7 @@ GetOptions(
     'no-restart'  => sub { $opt{restart} = 0 },
     'port|p=i'    => \$opt{port},
     'bind=s'      => \$opt{bind},
+    'user=s'      => \$opt{user},
     'no-schedule' => sub { $opt{schedule} = 0 },
     'verbose|v'   => \$opt{verbose},
     'help|h'      => \$opt{help},
@@ -91,6 +93,7 @@ my %commands = (
     status  => 'show the newest backup',
     prune   => 'delete old backup chains',
     gui     => 'start the web UI and scheduler',
+    passwd  => 'set the web UI login password',
 );
 
 if (!$commands{$command}) {
@@ -124,7 +127,7 @@ my $backup = XBM::Backup->new(
     yes    => $opt{yes},
 );
 
-if (!$config->password_set && !$ENV{MYSQL_PWD}) {
+if ($command ne 'passwd' && !$config->password_set && !$ENV{MYSQL_PWD}) {
     $log->warn('no MySQL password: set one in the UI (stored encrypted)'
         . ' or export MYSQL_PWD before running this');
 }
@@ -138,6 +141,7 @@ my $rc = eval {
     elsif ($command eq 'list')    { $backup->list_backups }
     elsif ($command eq 'status')  { $backup->status }
     elsif ($command eq 'prune')   { $backup->prune(keep => $opt{keep}) }
+    elsif ($command eq 'passwd')  { change_password($config, $opt{user}) }
     elsif ($command eq 'gui' || $command eq 'serve') {
         require XBM::Server;
         my $server = XBM::Server->new(
@@ -165,6 +169,88 @@ if ($@) {
 exit($rc || 0);
 
 # 'now', a unix timestamp, or a local 'YYYY-MM-DD HH:MM[:SS]' / ISO timestamp.
+# The UI login lives hashed in the state directory. This is both the way back in
+# when the password is forgotten and the way to set one before the UI is
+# published on the LAN.
+sub change_password {
+    my ($config, $user) = @_;
+    require XBM::Passwd;
+
+    my $file   = XBM::Passwd::path($config->state_dir);
+    my $record = XBM::Passwd::load($file);
+
+    if (!defined $user || !length $user) {
+        $user = $record && defined $record->{user} ? $record->{user} : '';
+    }
+    if (!length $user) {
+        $user = $config->ui->{user};
+    }
+    $user = XBM::Passwd::default_user() unless defined $user && length $user;
+
+    my $password = read_password('New password: ');
+    my $again    = read_password('Repeat password: ');
+
+    if ($password ne $again) {
+        print STDERR "$PROG: the two passwords are not the same\n";
+        exit 2;
+    }
+
+    my $problem = XBM::Passwd::problem($password);
+    if ($problem) {
+        print STDERR "$PROG: $problem\n";
+        exit 2;
+    }
+
+    my $saved = eval { XBM::Passwd::set_password($file, $user, $password) };
+    if (!$saved) {
+        my $error = $@ || 'could not save the password';
+        $error =~ s/\s+\z//;
+        print STDERR "$PROG: $error\n";
+        exit 1;
+    }
+
+    own_state_file($config->state_dir, $file);
+    print "password updated for user $user\n";
+    print "the UI accepts it on the next request; no restart needed\n";
+    return 0;
+}
+
+# Read one line without echoing it. Core Perl has no Term::ReadKey, and stty is
+# on every host the package supports; without a terminal the line is simply read
+# from stdin, which is what a script or a test does.
+sub read_password {
+    my $prompt = shift;
+
+    my $tty = -t STDIN;
+    print STDERR $prompt if $tty;
+
+    my $hidden = 0;
+    if ($tty) {
+        $hidden = system('stty', '-echo') == 0 ? 1 : 0;
+    }
+
+    my $line = <STDIN>;
+
+    if ($hidden) {
+        system('stty', 'echo');
+        print STDERR "\n";
+    }
+
+    return '' unless defined $line;
+    $line =~ s/\r?\n\z//;
+    return $line;
+}
+
+# A root shell leaves the record owned by root, and the service then cannot
+# rewrite it on the next change; hand it to whoever owns the state directory.
+sub own_state_file {
+    my ($dir, $file) = @_;
+    return 0 unless $> == 0;
+    my @stat = stat $dir;
+    return 0 unless @stat;
+    return chown $stat[4], $stat[5], $file ? 1 : 0;
+}
+
 sub parse_at {
     my $text = shift;
     return undef unless defined $text && length $text;
@@ -198,6 +284,7 @@ Commands:
   status            Show the newest backup
   prune             Delete chains beyond the retention policy
   gui               Start the web UI (http://127.0.0.1:8765) with the scheduler
+  passwd            Set the web UI login password (hashed, in the state dir)
 
 Options:
   -c, --config PATH    config file (default: ./xtrabackup.json or \$XBM_CONFIG)
@@ -214,6 +301,7 @@ Options:
   -y, --yes            delete backups when pruning
   -p, --port N         UI port for `gui` (default: 8765)
       --bind ADDR      UI bind address for `gui` (default: 127.0.0.1)
+      --user NAME      UI login name for `passwd` (default: the stored one)
       --no-schedule    run the UI without starting scheduled backups
   -v, --verbose        debug logging
   -h, --help           this help
@@ -227,6 +315,7 @@ Typical use:
   $PROG restore --backup=20261204-020000-full --datadir=/var/lib/mysql
   $PROG restore --at '2026-12-04 20:30' --datadir=/var/lib/mysql-restore
   $PROG prune --keep=3 --yes
+  $PROG passwd                     # set the web UI password
   $PROG gui                        # web UI + 15-minute scheduler
 
 xbm and xtrachain are the same command; the package installs both paths.

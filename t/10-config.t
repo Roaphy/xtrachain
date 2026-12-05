@@ -23,7 +23,7 @@ is($config->keep_full, 3, 'retention.full_backups is read');
 is($config->ui->{bind}, '127.0.0.1', 'ui bind is read');
 is($config->socket, '', 'no socket configured and none in the datadir');
 is($config->ui->{auth}, 1, 'the UI asks for a login by default');
-is($config->ui->{user}, 'xbm', 'with a fixed user name');
+is($config->ui->{user}, 'admin', 'with a fixed user name');
 is(File::Spec->canonpath(($config->restore_roots)[0]), File::Spec->canonpath($ws),
     'restore_roots defaults to the datadir parent');
 

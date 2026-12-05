@@ -1,0 +1,107 @@
+use strict;
+use warnings;
+use FindBin ();
+use File::Spec ();
+use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
+use lib File::Spec->catdir($FindBin::Bin, 'lib');
+use Test::More;
+use XBMTest qw(workspace write_config slurp);
+use XBM::Passwd;
+
+my $ws   = workspace();
+my $dir  = File::Spec->catdir($ws, 'state');
+my $file = XBM::Passwd::path($dir);
+
+is($file, File::Spec->catfile($dir, 'ui-passwd.json'), 'the record has a fixed name');
+
+# ------------------------------------------------------- the default record ---
+
+ok(!-f $file, 'no password file before the first start');
+
+my $record = XBM::Passwd::ensure($file, 'admin');
+ok($record, 'ensure() creates the record');
+ok(-f $file, 'and writes it to the state directory');
+is($record->{user}, 'admin', 'the default user is admin');
+ok($record->{must_change}, 'a fresh record is flagged for a change');
+is($record->{algo}, 'pbkdf2-sha256', 'the hash is PBKDF2-SHA256');
+ok($record->{iterations} >= 100_000, 'with a real round count');
+
+ok(XBM::Passwd::verify($record, 'admin', 'admin'), 'admin/admin is accepted');
+ok(!XBM::Passwd::verify($record, 'admin', 'nope'), 'another password is refused');
+ok(!XBM::Passwd::verify($record, 'root',  'admin'), 'another user is refused');
+ok(!XBM::Passwd::verify($record, 'admin', undef), 'an empty password is refused');
+
+is(XBM::Passwd::ensure($file, 'admin')->{salt}, $record->{salt},
+    'a second call keeps the record it found');
+
+# Windows (and the cygwin perl used to run the suite from one) derives the
+# group and other bits from the ACL, so only a real POSIX host can show 0600.
+if ($^O eq 'MSWin32' || $^O eq 'cygwin') {
+    ok(-r $file, 'the owner can read the file');
+} else {
+    is((stat $file)[2] & 07777, 0600, 'the file is readable by its owner only');
+}
+
+# ------------------------------------------------------------- a new password ---
+
+my $changed = XBM::Passwd::set_password($file, 'admin', 'S3cret-horse-9');
+ok(!$changed->{must_change}, 'setting a password clears the flag');
+unlike(slurp($file), qr/S3cret-horse-9/, 'the password is not stored in clear');
+ok(XBM::Passwd::verify($changed, 'admin', 'S3cret-horse-9'), 'the new password works');
+ok(!XBM::Passwd::verify($changed, 'admin', 'admin'), 'the default no longer does');
+
+is(scalar XBM::Passwd::load($file)->{user}, 'admin', 'load() reads the record back');
+ok(!defined XBM::Passwd::load(File::Spec->catfile($dir, 'missing.json')),
+    'load() is undef when there is no file');
+
+# ---------------------------------------------------------- password policy ---
+
+like(XBM::Passwd::problem('short'), qr/at least 8/, 'a short password is refused');
+like(XBM::Passwd::problem('admin'), qr/default password/, 'the default cannot be kept');
+like(XBM::Passwd::problem("two\nlines"), qr/line break/, 'a line break is refused');
+like(XBM::Passwd::problem(''), qr/empty/, 'an empty password is refused');
+ok(!defined XBM::Passwd::problem('long-enough-1'), 'a sensible password is accepted');
+
+# -------------------------------------------------- the passwd CLI command ---
+
+my $conf = write_config($ws);
+my $cli  = File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xbm');
+my $in   = File::Spec->catfile($ws, 'password-in.txt');
+
+sub cli_passwd {
+    my ($password, $again) = @_;
+    $again = $password unless defined $again;
+    open my $fh, '>', $in or die "cannot write $in: $!\n";
+    print {$fh} "$password\n$again\n";
+    close $fh;
+    my $out = `"$^X" "$cli" -c "$conf" passwd < "$in" 2>&1`;
+    return ($? >> 8, $out);
+}
+
+my ($rc, $out) = cli_passwd('cli-secret-1');
+is($rc, 0, 'xbm passwd exits 0') or diag $out;
+like($out, qr/password updated for user admin/, 'and names the user');
+
+my $stored = XBM::Passwd::load(XBM::Passwd::path(
+    File::Spec->catdir($ws, 'backups', '.xbm')));
+ok($stored, 'the command wrote the record the server reads');
+ok(XBM::Passwd::verify($stored, 'admin', 'cli-secret-1'), 'with the password it was given');
+ok(!$stored->{must_change}, 'and without the change flag');
+
+($rc, $out) = cli_passwd('cli-secret-2', 'cli-secret-3');
+is($rc, 2, 'mismatched passwords exit 2');
+like($out, qr/not the same/, 'and say so');
+
+($rc, $out) = cli_passwd('short');
+is($rc, 2, 'a short password exits 2');
+like($out, qr/at least 8/, 'and says why');
+
+# A name other than the stored one is allowed: the record carries the login.
+($rc, $out) = cli_passwd('another-secret-4');
+is($rc, 0, 'the password can be set again');
+
+my $help = `"$^X" "$cli" --help 2>&1`;
+like($help, qr/^\s+passwd\s/m, 'the help lists the command');
+like($help, qr/--user NAME/, 'and the option to set the login name');
+
+done_testing();

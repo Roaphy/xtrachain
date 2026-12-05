@@ -50,7 +50,7 @@ xtrabackup --version
 cd /tmp
 curl -fLO https://github.com/Roaphy/xtrachain/releases/download/v1.1.1/xtrachain-rpm.zip
 python3 -m zipfile -e xtrachain-rpm.zip .
-sudo dnf -y install ./xtrachain-1.1.1-3.el9.noarch.rpm
+sudo dnf -y install ./xtrachain-1.1.1-4.el9.noarch.rpm
 ```
 
 `dnf -y install ./file.rpm` and `dnf -y upgrade ./file.rpm` both work; use
@@ -155,46 +155,42 @@ address is always accepted on a `0.0.0.0` bind, a DNS name has to be in
 The UI uses HTTP basic auth, so the browser opens its own dialog asking for a
 user and a password:
 
-| | Default | Where it comes from |
+| | Default | Where it is changed |
 | --- | --- | --- |
-| user | `xbm` | `ui.user` |
-| password | a random token, generated on first start | `ui.auth_token`, else `/var/backups/mysql/.xbm/ui-token` |
+| user | `admin` | `ui.user`, or `xtrachain passwd --user NAME` |
+| password | `admin` until the first sign-in | the change form, or `xtrachain passwd` |
 
-There is no fixed default password. Read the generated one:
+A fresh install starts as **admin / admin**, and the UI answers every request
+but the form with `password change required`: the first page is **Set a new
+password**, and nothing else is served until one is saved. Set it from a shell
+instead, before you open the UI, if the port is already on the LAN:
 
 ```bash
-sudo cat /var/backups/mysql/.xbm/ui-token
+sudo xtrachain passwd
 ```
 
-Log in as user `xbm` with that string. The service log names the user and where
-the password comes from:
+It prompts twice without echoing, stores the hash and names the user it was set
+for. No restart is needed: the next request uses the new record. The same
+command is the way back in after a forgotten password:
+
+```bash
+sudo xtrachain passwd --user admin
+```
+
+The password is not in the config and not in clear anywhere: the state
+directory holds `/var/backups/mysql/.xbm/ui-passwd.json` (mode `0600`) with the
+user, a random salt and a PBKDF2-SHA256 hash. The service log says who the login
+is, and whether the default is still in place:
 
 ```bash
 journalctl -u xtrachain -n 20 --no-pager | grep 'UI login'
 ```
 
-To pick your own user and password, set them in the config and restart the
-service:
-
-```json
-"ui": {
-  "bind": "127.0.0.1",
-  "port": 8765,
-  "user": "admin",
-  "auth_token": "a-long-random-string-of-your-own"
-}
-```
-
-```bash
-sudo systemctl restart xtrachain
-```
-
-`ui.auth_token` takes precedence over the token file, so once it is set the file
-is no longer read and can stay where it is. Close the tab or restart the browser
-after a change: basic auth is remembered per session, so an open tab keeps
-sending the old credentials. Setting `"auth": false` removes the login entirely
-— anyone who can reach the port can then restore over your data, so keep that
-for a loopback bind or a firewalled port.
+`ui.auth_token` in the config is the older shared-secret login and still works:
+when it is set, it is the password (with `ui.user`), and both the change form
+and `xtrachain passwd` refuse to touch it. Setting `"auth": false` removes the
+login entirely — anyone who can reach the port can then restore over your data,
+so keep that for a loopback bind or a firewalled port.
 
 ### 7. First backup
 
@@ -286,8 +282,8 @@ restarted and prints the command to run.
 | `ui.port` | `8765` | UI port |
 | `ui.hosts` | `[]` | DNS names the UI is served under, e.g. `["db.example.com"]` |
 | `ui.auth` | `true` | require a login |
-| `ui.user` | `xbm` | login user |
-| `ui.auth_token` | generated | login password; set it to choose your own |
+| `ui.user` | `admin` | login name a fresh install starts with |
+| `ui.auth_token` | — | fixed login password; overrides the stored record |
 
 ---
 
@@ -297,18 +293,23 @@ restarted and prints the command to run.
 cd /tmp
 curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-rpm.zip
 python3 -m zipfile -e xtrachain-rpm.zip .
-sudo dnf -y upgrade ./xtrachain-1.1.1-3.el9.noarch.rpm
+sudo dnf -y upgrade ./xtrachain-1.1.1-4.el9.noarch.rpm
 sudo systemctl restart xtrachain
 ```
 
-The config, the key, the UI token and the backups are not part of the package,
-so they survive the upgrade. `dnf` keeps your `/etc/xtrachain/xtrachain.json`
+The config, the key, the UI password and the backups are not part of the
+package, so they survive the upgrade. `dnf` keeps your `/etc/xtrachain/xtrachain.json`
 and writes a `.rpmnew` beside it only if the shipped default changed. Restart
 the service between jobs, not during one: a restart stops the running job.
 
 Upgrading from 1.1.0 moves the service account from `mysql` to `xtrachain`; the
 package fixes the ownership of `/var/backups/mysql`, `/var/log/xbm` and
 `/etc/xtrachain` for you.
+
+1.1.1-4 replaces the generated login token in `.xbm/ui-token` with a stored
+password. The old token stops working: the first sign-in after the upgrade is
+**admin / admin**, and it has to be changed right there — or set first with
+`sudo xtrachain passwd`.
 
 ---
 
@@ -362,12 +363,13 @@ xtrachain restore -b NAME -d PATH                   staged prepare + copy-back
 xtrachain restore --at '2026-12-04 20:30' -d PATH   nearest backup to that time
 xtrachain list | xtrachain status
 xtrachain prune -k 3 --yes                          retention
+xtrachain passwd                                    set the web UI password
 xtrachain gui                                       web UI + scheduler
 ```
 
 Options: `-c/--config`, `-b/--backup`, `-d/--datadir`, `-k/--keep`, `--at`,
 `-n/--dry-run`, `-f/--force`, `--restart`, `--no-restart`, `-y/--yes`,
-`-p/--port`, `--bind`, `--no-schedule`, `-v/--verbose`, `-h/--help`,
+`-p/--port`, `--bind`, `--user`, `--no-schedule`, `-v/--verbose`, `-h/--help`,
 `-V/--version`. Exit codes: `0` ok, `1` failure, `2` usage or config error.
 
 Run the CLI as the service account:
@@ -389,6 +391,7 @@ sudo XBM_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 | `/etc/sudoers.d/xtrachain` | `root:root` | `440` |
 | `/var/backups/mysql` | `xtrachain:mysql` | `750` |
 | `/var/backups/mysql/.xbm` | `xtrachain:mysql` | `700` |
+| `/var/backups/mysql/.xbm/ui-passwd.json` | `xtrachain:mysql` | `600` |
 | `/var/log/xbm/xbm.log` | `xtrachain:mysql` | `640` |
 | restored datadir | `mysql:mysql` | `750` |
 
@@ -403,6 +406,10 @@ sudo restorecon -Rv /var/backups/mysql
 ---
 
 ## Troubleshooting
+
+**Forgotten UI password** — `sudo xtrachain passwd` sets a new one for the
+record on this host; the next request uses it and the service does not need a
+restart.
 
 **Restore refused** — `target outside restore_roots`: add that directory to
 `restore_roots`. `datadir is not empty`: pass `--force` or pick an empty
@@ -449,7 +456,7 @@ sudo dnf install -y rpm-build git tar gzip
 git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
 packaging/build-rpm.sh
-sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-1.1.1-3.*.rpm
+sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-1.1.1-4.*.rpm
 ```
 
 The spec is the source of truth for the version. CI builds the same package on

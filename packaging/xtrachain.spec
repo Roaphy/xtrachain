@@ -1,6 +1,6 @@
 Name:           xtrachain
 Version:        1.1.1
-Release:        3%{?dist}
+Release:        4%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
 License:        MIT
@@ -114,7 +114,7 @@ for key in /etc/xtrachain.key /etc/xtrachain/xtrachain.key; do
         chmod 0600 "$key" 2>/dev/null || :
     fi
 done
-# the config, its key file and the UI token are written by the service
+# the config, its key file and the UI password are written by the service
 chown xtrachain:xtrachain /etc/xtrachain 2>/dev/null || :
 chmod 0750 /etc/xtrachain 2>/dev/null || :
 chown xtrachain:xtrachain /etc/xtrachain/xtrachain.json 2>/dev/null || :
@@ -143,6 +143,14 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-4
+- The web UI login is a stored password instead of a generated token: a fresh
+  install starts as admin/admin and every request but the change form is
+  refused until that is replaced, so the first sign-in sets one. The password
+  is kept as a PBKDF2-SHA256 hash with a random salt in the state directory
+  (mode 0600), never in the config and never in clear, and `xtrachain passwd`
+  sets or resets it from a shell.
+
 * Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-3
 - The UI is reachable again when ui.bind is 0.0.0.0: the Host header is now
   accepted for an IP address of the machine, and ui.hosts lists the DNS names

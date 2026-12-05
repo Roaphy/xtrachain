@@ -23,7 +23,7 @@ my $name = $backup->entries->[0]{name};
 my $token = 'test-token-0123456789abcdef';
 my $conf  = write_config($ws,
     ui => { bind => '127.0.0.1', port => 8765, auth_token => $token });
-my $auth = 'Basic ' . MIME::Base64::encode_base64("xbm:$token", '');
+my $auth = 'Basic ' . MIME::Base64::encode_base64("admin:$token", '');
 
 my $probe = IO::Socket::INET->new(
     LocalAddr => '127.0.0.1', LocalPort => 0, Proto => 'tcp',

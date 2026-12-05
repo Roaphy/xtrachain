@@ -17,6 +17,7 @@ use XBM::Backup;
 use XBM::Config;
 use XBM::Jobs;
 use XBM::Log;
+use XBM::Passwd;
 use XBM::Run;
 use XBM::Schedule;
 
@@ -56,45 +57,47 @@ sub log      { $_[0]{log} }
 # button. Every request (the page included) needs HTTP basic credentials: the
 # browser shows its own prompt, so the page needs no login form.
 
-sub token_file {
+sub passwd_file {
     my $self = shift;
-    return File::Spec->catfile($self->config->state_dir, 'ui-token');
+    return XBM::Passwd::path($self->config->state_dir);
 }
 
-# The password the UI asks for: ui.auth_token when the config sets one,
-# otherwise a random one generated on first start into the state directory
-# (mode 0600), beside the schedule state.
-sub _token {
+# The record the login is checked against. ui.auth_token, when the config sets
+# one, is the older shared-secret login and needs no file; otherwise the record
+# lives in the state directory, created as admin/admin on first use.
+sub credentials {
     my $self = shift;
-    return $self->{token} if defined $self->{token};
+    my $ui   = $self->config->ui;
+    return undef if defined $ui->{auth_token} && length $ui->{auth_token};
 
-    my $given = $self->config->ui->{auth_token};
-    return $self->{token} = $given if defined $given && length $given;
+    my $file   = $self->passwd_file;
+    my $record = XBM::Passwd::load($file);
+    return $record if $record;
 
-    my $file  = $self->token_file;
-    my $token;
-    if (-f $file) {
-        if (open my $fh, '<', $file) {
-            $token = <$fh>;
-            close $fh;
-        }
-        $token = '' unless defined $token;
-        $token =~ s/\s+\z//;
+    my $new = eval { XBM::Passwd::ensure($file, $ui->{user}) };
+    if (!$new) {
+        my $error = $@ || 'cannot create the UI password file';
+        $error =~ s/\s+\z//;
+        $self->log->warn($error);
+        return undef;
     }
+    return $new;
+}
 
-    if (length $token < 16) {
-        require XBM::Crypto;
-        $token = XBM::Crypto::random_token(32);
-        my $dir = $self->config->state_dir;
-        File::Path::make_path($dir) unless -d $dir;
-        chmod 0700, $dir;
-        open my $fh, '>', $file or die "cannot write $file: $!\n";
-        chmod 0600, $file;
-        print {$fh} "$token\n";
-        close $fh;
+# One hash check per distinct password, not one per request: a browser sends
+# basic credentials on every poll and PBKDF2 is slow on purpose. The cache is
+# dropped when the password file changes, so `xtrachain passwd` takes effect
+# without a restart.
+sub _auth_cache {
+    my $self = shift;
+    my $file = $self->passwd_file;
+    my @stat = defined $file ? stat $file : ();
+    my $stamp = @stat ? join(':', @stat[7, 9]) : 'none';
+    if (!defined $self->{auth_stamp} || $self->{auth_stamp} ne $stamp) {
+        $self->{auth_stamp} = $stamp;
+        $self->{auth_cache} = {};
     }
-
-    return $self->{token} = $token;
+    return $self->{auth_cache} ||= {};
 }
 
 sub _log_login {
@@ -107,12 +110,25 @@ sub _log_login {
         return 1;
     }
 
-    $self->_token;
-    if (defined $ui->{auth_token}) {
+    if (defined $ui->{auth_token} && length $ui->{auth_token}) {
         $self->log->info('the UI login is user ' . $ui->{user} . ', password ui.auth_token');
+        return 1;
+    }
+
+    my $record = $self->credentials;
+    if (!$record) {
+        $self->log->warn('the UI has no usable password, so nobody can sign in;'
+            . ' set one with: xtrachain passwd');
+        return 1;
+    }
+
+    if ($record->{must_change}) {
+        $self->log->info('the UI login is user ' . $record->{user}
+            . ' with the default password; it has to be changed at the first sign-in'
+            . ' (or run: xtrachain passwd)');
     } else {
-        $self->log->info('the UI login is user ' . $ui->{user}
-            . ', password in ' . $self->token_file);
+        $self->log->info('the UI login is user ' . $record->{user}
+            . '; the password is hashed in ' . $self->passwd_file);
     }
     return 1;
 }
@@ -132,12 +148,34 @@ sub _authorized {
     my ($user, $password) = split /:/, $decoded, 2;
     return 0 unless defined $password;
 
-    my $token = $self->_token;
-    return 0 unless defined $token && length $token;
+    if (defined $ui->{auth_token} && length $ui->{auth_token}) {
+        my $user_ok     = _same($user,     $ui->{user});
+        my $password_ok = _same($password, $ui->{auth_token});
+        return ($user_ok && $password_ok) ? 1 : 0;
+    }
 
-    my $user_ok     = _same($user,     $ui->{user});
-    my $password_ok = _same($password, $token);
-    return ($user_ok && $password_ok) ? 1 : 0;
+    my $key   = "$user\0$password";
+    my $cache = $self->_auth_cache;
+    return 1 if $cache->{$key};
+
+    my $record = $self->credentials;
+    return 0 unless $record;
+
+    my $ok = XBM::Passwd::verify($record, $user, $password);
+    $cache->{$key} = 1 if $ok;
+    return $ok;
+}
+
+# A fresh install starts as admin/admin and stays flagged until that is
+# replaced, so every route but the form is refused before a real password
+# exists.
+sub _must_change {
+    my $self = shift;
+    my $ui   = $self->config->ui;
+    return 0 unless $ui->{auth};
+    return 0 if defined $ui->{auth_token} && length $ui->{auth_token};
+    my $record = $self->credentials;
+    return ($record && $record->{must_change}) ? 1 : 0;
 }
 
 # Compare without leaking where the first difference is.
@@ -349,7 +387,17 @@ sub _handle {
         return $self->respond($client, 405, 'text/plain', "method not allowed\n");
     }
 
+    # Until the default password is replaced nothing but the change form is
+    # reachable: the UI can restore over a live datadir, so an install left on
+    # admin/admin is an open data-loss button on whatever port it listens on.
+    if ($path ne '/password' && $self->_must_change) {
+        return $self->serve_password_page($client)
+            if $method eq 'GET' && ($path eq '/' || $path eq '/index.html');
+        return $self->respond($client, 403, 'text/plain', "password change required\n");
+    }
+
     if ($method eq 'GET') {
+        return $self->serve_password_page($client) if $path eq '/password';
         return $self->serve_index($client) if $path eq '/' || $path eq '/index.html';
         return $self->respond($client, 204, 'text/plain', '') if $path eq '/favicon.ico';
         return $self->respond_json($client, 200, $self->state) if $path eq '/api/state';
@@ -375,6 +423,7 @@ sub _handle {
             unless ref $json eq 'HASH';
     }
 
+    return $self->api_password($client, $json) if $path eq '/password';
     return $self->api_nearest($client, $json)  if $path eq '/api/nearest';
     return $self->api_pitr($client, $json)     if $path eq '/api/pitr';
     return $self->api_backup($client, $json)   if $path eq '/api/backup';
@@ -433,6 +482,79 @@ sub serve_index {
     my $html = do { local $/; <$fh> };
     close $fh;
     return $self->respond($client, 200, 'text/html; charset=utf-8', $html);
+}
+
+# The change form, served while the password is still the default and whenever
+# someone opens /password on purpose.
+sub serve_password_page {
+    my ($self, $client) = @_;
+    my $file = File::Spec->catfile($self->{assets}, 'password.html');
+    return $self->respond($client, 500, 'text/plain', "missing $file\n") unless -f $file;
+    open my $fh, '<', $file
+        or return $self->respond($client, 500, 'text/plain', "cannot read $file\n");
+    my $html = do { local $/; <$fh> };
+    close $fh;
+
+    my $ui     = $self->config->ui;
+    my $record = $self->credentials;
+    my $user   = $record && defined $record->{user} ? $record->{user} : $ui->{user};
+    $user = XBM::Passwd::default_user() unless defined $user && length $user;
+
+    my $mode = $self->_must_change ? 'first' : 'change';
+    $html =~ s/\{\{USER\}\}/_escape($user)/ge;
+    $html =~ s/\{\{MODE\}\}/$mode/ge;
+    return $self->respond($client, 200, 'text/html; charset=utf-8', $html);
+}
+
+sub _escape {
+    my $text = defined $_[0] ? "$_[0]" : '';
+    $text =~ s/&/&amp;/g;
+    $text =~ s/</&lt;/g;
+    $text =~ s/>/&gt;/g;
+    $text =~ s/"/&quot;/g;
+    $text =~ s/'/&#39;/g;
+    return $text;
+}
+
+sub api_password {
+    my ($self, $client, $json) = @_;
+    my $ui = $self->config->ui;
+
+    if (defined $ui->{auth_token} && length $ui->{auth_token}) {
+        return $self->respond_json($client, 409, { error =>
+            'the password is fixed by ui.auth_token in the config; change it there' });
+    }
+
+    my $new     = ref $json->{new}     ? '' : ($json->{new}     // '');
+    my $confirm = ref $json->{confirm} ? '' : ($json->{confirm} // '');
+
+    if ($new ne $confirm) {
+        return $self->respond_json($client, 422,
+            { error => 'the two passwords are not the same' });
+    }
+
+    my $problem = XBM::Passwd::problem($new);
+    return $self->respond_json($client, 422, { error => $problem }) if $problem;
+
+    my $record = $self->credentials;
+    my $user   = $record && defined $record->{user} ? $record->{user} : $ui->{user};
+    $user = XBM::Passwd::default_user() unless defined $user && length $user;
+
+    my $saved = eval { XBM::Passwd::set_password($self->passwd_file, $user, $new) };
+    if (!$saved) {
+        my $error = $@ || 'could not save the new password';
+        $error =~ s/\s+\z//;
+        $self->log->warn("cannot save the UI password: $error");
+        return $self->respond_json($client, 500, { error => $error });
+    }
+
+    $self->{auth_stamp} = undef;    # the cached hashes belong to the old password
+    $self->log->info("the UI password for user $user was changed from the UI");
+    return $self->respond_json($client, 200, {
+        ok      => 1,
+        user    => $user,
+        message => 'Password changed. Sign in again with the new password.',
+    });
 }
 
 sub serve_log {
@@ -756,7 +878,7 @@ sub api_config {
 
     $self->{config} = $new;
     $self->{xtrabackup_version} = undef;    # the binary or its path may have changed
-    $self->{token} = undef;                 # ui.auth_token may have changed
+    $self->{auth_stamp} = undef;            # ui.auth_token may have changed
     $self->{log}->info('configuration saved from the UI');
     return $self->respond_json($client, 200, { ok => 1, config => $self->state->{config} });
 }
