@@ -1,6 +1,6 @@
 Name:           xtrachain
 Version:        1.1.1
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
 License:        MIT
@@ -143,6 +143,12 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-2
+- Rebuild of 1.1.1: an upgrade now also fixes the ownership of the job state
+  directory and of the encrypted-password key, so the service account can read
+  its password and write its logs after the switch away from mysql.
+- `xtrachain --version` names the command that was run.
+
 * Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-1
 - The service runs as its own xtrachain account (member of mysql) instead of
   mysql, and ships /etc/sudoers.d/xtrachain so the ownership change and the
