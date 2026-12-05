@@ -8,8 +8,18 @@
   "parallel": 2,
   "compress": "none",
   "extra_args": ["--no-version-check"],
+  "schedule": {
+    "enabled": true,
+    "inc_every_minutes": 15,
+    "full_every_days": 7
+  },
   "retention": {
     "full_backups": 3,
     "max_age_days": 14
+  },
+  "restore_backup": 1,
+  "ui": {
+    "bind": "127.0.0.1",
+    "port": 8765
   }
 }
