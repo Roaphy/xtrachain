@@ -50,4 +50,24 @@ is($reloaded->due($every, $t0 + 5000 + 901), 'inc', 'and the reloaded state stil
 my $empty = XBM::Schedule->new(file => File::Spec->catfile($ws, 'never-written.json'));
 is_deeply($empty->data, {}, 'a missing state file starts empty');
 
+# A restore ends the chain: the marker forces a full backup next.
+$schedule->mark('inc', $t0 + 6000);
+is($schedule->full_required, undef, 'no full is required normally');
+
+$schedule->require_full('restored 20261205-120000-inc');
+like($schedule->full_required, qr/restored/, 'the marker records why a full is needed');
+is($schedule->due($every, $t0 + 6100), 'full', 'a full is due whatever the intervals say');
+
+$schedule->mark('full', $t0 + 6200);
+is($schedule->full_required, undef, 'taking a full clears the marker');
+is($schedule->due($every, $t0 + 7000), 'inc', 'and incrementals resume');
+
+# The marker is on disk, so it survives a restart of the tool.
+$schedule->require_full('restored again');
+my $again = XBM::Schedule->new(file => $file);
+like($again->full_required, qr/restored again/, 'the reason is read back after a reload');
+is($again->due($every, $t0 + 7300), 'full', 'and the reloaded schedule still wants a full');
+$again->clear_full_required;
+is($again->full_required, undef, 'the marker can be cleared');
+
 done_testing();

@@ -7,6 +7,7 @@ use warnings;
 use JSON::PP ();
 use File::Basename ();
 use File::Path ();
+use File::Spec ();
 
 sub new {
     my ($class, %args) = @_;
@@ -18,6 +19,46 @@ sub new {
 
 sub file { $_[0]{file} }
 sub data { $_[0]{data} }
+
+# A restore into the live datadir ends the chain: everything the increments were
+# built on is gone, so the next backup must be a full one. The marker sits
+# beside schedule.json, so the scheduler, the CLI and the UI all see it.
+sub marker_file {
+    my $self = shift;
+    my $file = $self->{file};
+    return undef unless defined $file && length $file;
+    return File::Spec->catfile(File::Basename::dirname($file), 'full-required');
+}
+
+sub require_full {
+    my ($self, $reason) = @_;
+    my $path = $self->marker_file or return 0;
+    my $dir = File::Basename::dirname($path);
+    File::Path::make_path($dir) unless -d $dir;
+    open my $fh, '>', $path or die "cannot write $path: $!\n";
+    print {$fh} ($reason || 'chain reset') . "\n";
+    close $fh;
+    return 1;
+}
+
+sub full_required {
+    my $self = shift;
+    my $path = $self->marker_file or return undef;
+    return undef unless -f $path;
+    open my $fh, '<', $path or return 'chain reset';
+    my $why = <$fh>;
+    close $fh;
+    $why = 'chain reset' unless defined $why && length $why;
+    $why =~ s/\s+\z//;
+    return $why;
+}
+
+sub clear_full_required {
+    my $self = shift;
+    my $path = $self->marker_file or return 0;
+    unlink $path if defined $path && -f $path;
+    return 1;
+}
 
 sub _load {
     my $self = shift;
@@ -50,6 +91,7 @@ sub mark {
     $self->{data}{last_kind} = $kind;
     delete $self->{data}{failed_at};
     $self->save;
+    $self->clear_full_required if $kind eq 'full';
     return 1;
 }
 
@@ -73,6 +115,10 @@ sub due {
     $now ||= time;
     return undef unless ref $settings eq 'HASH' && $settings->{enabled};
     return undef if $self->retry_blocked($now);
+
+    # A restore reset the chain: a full backup comes first, whatever the
+    # intervals say.
+    return 'full' if $self->full_required;
 
     my $last_full = $self->{data}{last_full} || 0;
     my $last_inc  = $self->{data}{last_inc}  || $last_full;
