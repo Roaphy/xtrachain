@@ -1,0 +1,34 @@
+# local configuration (never commit a real config: it carries the ciphertext)
+xtrabackup.json
+xtrachain.json
+*.local.json
+
+# encryption key beside the config
+xtrachain.key
+*.key
+
+# runtime output
+*.log
+logs/
+.pid
+
+# backups, if backup_root points inside the checkout
+backups/
+.stage/
+.xbm/
+
+# perl
+*.pm.bak
+blib/
+Makefile
+MYMETA.*
+pm_to_blib
+
+# editor / OS
+.DS_Store
+.idea/
+.vscode/
+
+# agent and chat attachments
+.freebuff/
+.cloud-attachments/
