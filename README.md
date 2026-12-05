@@ -21,7 +21,8 @@ a locked-down database server as a handful of files.
   restorable. Your live chain keeps accepting increments while it runs.
 - **Restore** — by backup name *or* by time ("give me 20:30" picks the nearest
   backup), stages and prepares a copy, moves the datadir it is about to
-  overwrite aside first, then copies the prepared data back.
+  overwrite aside first, then copies the prepared data back and starts MySQL
+  again.
 - **Live log** for the running job and a history of finished ones.
 
 ---
@@ -114,6 +115,8 @@ sudo install -o mysql -g mysql -m 640 /opt/xtrachain/xtrabackup.example.json /et
   "schedule": { "enabled": true, "inc_every_minutes": 15, "full_every_days": 7 },
   "retention": { "full_backups": 3, "max_age_days": 14 },
   "restore_backup": 1,
+  "datadir_owner": "mysql:mysql",
+  "mysql_restart_command": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart", "mysqld"],
   "ui": { "bind": "127.0.0.1", "port": 8765 }
 }
 ```
@@ -139,6 +142,11 @@ is written to the config.
 
 `restore_backup` (default `1`) keeps a copy of the datadir a restore is about to
 overwrite; set it to `0` to stop doing that.
+
+`mysql_restart_command` is the argv run to start the database again once the
+files are back: a JSON list, never a shell string, so nothing in the config is
+interpreted (`[]` or absent = never restart). `datadir_owner`, when set (e.g.
+`mysql:mysql`), is handed to the restored datadir with `chown -R`.
 
 ### 5. Run the UI as a service
 
@@ -185,9 +193,10 @@ tunnel: `ssh -L 8765:127.0.0.1:8765 you@dbserver`, then the same URL locally.
    Incrementals then run on their own and the header shows the countdown.
 4. **Validate** on any row proves the chain prepares into a restorable state —
    the "will my restore work?" button.
-5. **Restore** → pick a row → target datadir → Restore. Stop MySQL first if you
-   are restoring into its live datadir; the target must be empty unless you tick
-   *force*.
+5. **Restore** → pick a row → target datadir → Restore. The tick boxes on the
+   restore card decide whether the integrity check runs, whether the current
+   datadir is kept, whether MySQL is started again, and whether a non-empty
+   target may be overwritten.
 
 ### Restoring to a point in time
 
@@ -217,6 +226,35 @@ to `<datadir>.pre-restore-YYYYmmdd-HHMMSS`, and creates a fresh empty directory
 in its place. If the copy-back then fails, the log tells you the exact `mv` that
 puts your original data back. Untick *Keep the current datadir* (or set
 `restore_backup: 0`) only when you truly do not want the copy.
+
+### Starting MySQL again, and why the chain starts over
+
+A restore replaces the datadir under a running server, so the last step is a
+restart — and the tool cannot assume it may do that. Set `mysql_restart_command`
+to the argv that starts your service and let the account that runs xtrachain run
+exactly that one command:
+
+```json
+"mysql_restart_command": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart", "mysqld"]
+```
+
+```
+# /etc/sudoers.d/xtrachain   (install -m 0440, check with visudo -c)
+mysql ALL=(root) NOPASSWD: /usr/bin/systemctl restart mysqld
+```
+
+On RHEL/Rocky the unit is `mysqld`, on Debian it is `mysql`. Distributions with
+polkit can drop the wrapper and let the service user manage just
+`mysqld.service` instead. Without the permission the data is still restored, and
+the log says plainly that MySQL was not restarted, and prints the exact command
+to run. The UI has a **Start MySQL again when the copy is done** tick box, and
+the CLI has `--restart` / `--no-restart`.
+
+A restore also ends the chain: the data the increments were built on is gone, so
+they can never be applied again. The restore marks the chain as reset, `xbm inc`
+refuses with *take a full backup first*, and the scheduler's next job is a full
+one whatever the intervals say. The UI shows *chain reset — the next backup will
+be a full one* with the restore that caused it, and taking that full clears it.
 
 ### Why you can trust an incremental restore
 
@@ -255,8 +293,8 @@ xbm gui                                      web UI + scheduler
 ```
 
 Options: `-c/--config`, `-b/--backup`, `-d/--datadir`, `-k/--keep`, `--at WHEN`,
-`-n/--dry-run`, `-f/--force`, `-y/--yes`, `-p/--port`, `--bind`, `--no-schedule`,
-`-v/--verbose`.
+`-n/--dry-run`, `-f/--force`, `--restart`, `--no-restart`, `-y/--yes`,
+`-p/--port`, `--bind`, `--no-schedule`, `-v/--verbose`.
 
 Exit codes: `0` ok, `1` failure, `2` usage or config error.
 
@@ -281,6 +319,10 @@ it. That costs disk space and copy time and keeps the chain incrementable.
 - never two jobs at once — a second request gets a clear "job already running";
 - a failed backup backs off for 5 minutes instead of hammering;
 - the schedule can be paused from the UI without restarting anything.
+
+A restore writes a small marker next to that state file (`full-required`). While
+it exists the scheduler and the CLI treat a full backup as due and refuse
+incrementals; taking that full removes it.
 
 **Chain integrity.** Every backup gets a `manager.json` (type, status, LSNs,
 size, duration and the time it was taken). `verify`/`Validate` check that each
@@ -321,7 +363,9 @@ sudo install -o mysql -g mysql -m 640 xtrabackup.example.json /etc/xtrachain.jso
 sudo -u mysql xbm --version
 ```
 
-The tool needs nothing beyond that: no `root`, no `setuid`, no capability. Two
+The tool needs nothing beyond that to back up and restore: no `root`, no
+`setuid`, no capability. The one exception is the optional restart after a
+restore, which the sudo rule under *Starting MySQL again* allows. Two
 consequences worth knowing:
 
 - The staging copy needs room for one full chain, owned by the same user — if
@@ -345,8 +389,9 @@ consequences worth knowing:
 - **Staging needs space.** A validate or restore copies the chain before
   preparing it, so keep `stage_root` on a filesystem with room for one full
   chain; the tool checks free space and refuses rather than half-copying.
-- **Stop MySQL** before restoring into its datadir, then `chown -R mysql:mysql`
-  the datadir and start it.
+- **Restarting MySQL after a restore needs one permission.** The files are put
+  back by the tool itself, but starting the service again is the configured
+  `mysql_restart_command`; grant it with the single rule above.
 - The UI is loopback-only by default and requires a custom header on every
   mutating request, so another web page cannot drive it.
 
@@ -395,8 +440,8 @@ prove -Ilib -It/lib t/40-restore.t   # or one file
 | `t/10-config.t` | config validation, socket discovery, the encrypted password |
 | `t/20-backup.t` | full + incrementals, LSN continuity, no temp credential files left |
 | `t/30-failure-recovery.t` | a failed run never seeds or is restored; prepared chains refuse increments |
-| `t/40-restore.t` | restore by name and by moment, force guard, broken chain refused |
-| `t/50-schedule.t` | due/next times, pause, 5-minute failure backoff, persistence |
+| `t/40-restore.t` | restore by name and by moment, force guard, restart, chain reset, broken chain refused |
+| `t/50-schedule.t` | due/next times, pause, 5-minute failure backoff, forced full after a restore, persistence |
 | `t/60-crypto.t` | encrypt/decrypt round-trips, wrong key refused |
 | `t/70-cli.t` | every CLI command, exit codes, restore guards |
 | `t/80-api.t` | `/api/state`, `/api/pitr`, the `X-Requested-With` guard, validation |
