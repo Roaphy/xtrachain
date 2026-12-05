@@ -37,33 +37,26 @@ jobs:
           rpm -qpR rpmbuild/RPMS/noarch/xtrachain-*.rpm
           rpm -qlp rpmbuild/RPMS/noarch/xtrachain-*.rpm
 
-      - name: Install the package
+      # Everything the package should provide is asserted in one place, and the
+      # whole step output lands in a file the failure step republishes.
+      - name: Install and check the package
         run: |
           set -o pipefail
-          dnf -y install rpmbuild/RPMS/noarch/xtrachain-*.rpm 2>&1 | tee "$RUNNER_TEMP/install.log"
-
-      - name: Inspect what was installed
-        if: always()
-        run: |
           {
-            echo "=== payload"
-            rpm -qpl xtrachain
+            dnf -y install rpmbuild/RPMS/noarch/xtrachain-*.rpm
             echo "=== modes"
-            ls -l /usr/bin/xbm
-            ls -l /opt/xtrachain/bin /opt/xtrachain/lib/XBM
-            echo "=== xbm --version"
-            /usr/bin/xbm --version; echo "rc=$?"
-            echo "=== perl -c"
-            perl -c /opt/xtrachain/bin/xbm; echo "rc=$?"
+            ls -dl /opt/xtrachain /usr/bin/xbm /opt/xtrachain/bin/xbm
+            ls -l /opt/xtrachain/bin /opt/xtrachain/lib
+            echo "=== shebang"
+            head -3 /opt/xtrachain/bin/xbm
+            echo "=== version"
+            /usr/bin/xbm --version; echo "version rc=$?"
+            echo "=== compile"
+            perl -I/opt/xtrachain/lib -c /opt/xtrachain/bin/xbm; echo "compile rc=$?"
             echo "=== unit"
             ls -l /usr/lib/systemd/system/xtrachain.service
-            rpm -V xtrachain; echo "verify rc=$?"
-          } >> "$RUNNER_TEMP/install.log" 2>&1
-          tail -c 4000 "$RUNNER_TEMP/install.log"
+          } 2>&1 | tee "$RUNNER_TEMP/install.log"
 
-      - name: Check the installed CLI
-        run: |
-          set -e
           test -x /usr/bin/xbm
           xbm --version | grep -q '^xbm '
           perl -I/opt/xtrachain/lib -c /opt/xtrachain/bin/xbm
