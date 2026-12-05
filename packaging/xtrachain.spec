@@ -1,6 +1,6 @@
 Name:           xtrachain
 Version:        1.1.1
-Release:        10%{?dist}
+Release:        11%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
 License:        MIT
@@ -130,6 +130,19 @@ chmod 0750 /etc/xtrachain 2>/dev/null || :
 chown xtrachain:xtrachain /etc/xtrachain/xtrachain.json 2>/dev/null || :
 chmod 0640 /etc/xtrachain/xtrachain.json 2>/dev/null || :
 chmod 0440 /etc/sudoers.d/xtrachain 2>/dev/null || :
+
+# The sudoers file is %config(noreplace), so an upgrade keeps the one already on
+# the host and a new rule would sit unread in .rpmnew. Add just the rule a
+# restore needs; every path the host has edited stays as it is.
+SUDO=/etc/sudoers.d/xtrachain
+if [ -f "$SUDO" ] && ! grep -q 'xtrachain-datadir' "$SUDO" 2>/dev/null; then
+    echo 'xtrachain ALL=(root) NOPASSWD: /usr/libexec/xtrachain-datadir move-aside /*' >> "$SUDO"
+    if ! visudo -cf "$SUDO" >/dev/null 2>&1; then
+        sed -i '/xtrachain-datadir/d' "$SUDO"
+    fi
+    chmod 0440 "$SUDO" 2>/dev/null || :
+fi
+rm -f "$SUDO.rpmnew" 2>/dev/null || :
 exit 0
 
 %preun
@@ -154,6 +167,10 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-11
+- An upgrade now adds the restore's datadir rule to an existing
+  /etc/sudoers.d/xtrachain instead of leaving it in an unread .rpmnew file,
+  which is why the previous package could still fail a restore after installing.
 * Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-10
 - A restore no longer dies at "Permission denied" moving the live datadir
   aside: the package ships /usr/libexec/xtrachain-datadir and allows exactly
