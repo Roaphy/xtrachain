@@ -1,4 +1,4 @@
-package XBM::Server;
+package Xtrachain::Server;
 
 # A small HTTP server on core Perl only (IO::Socket::INET, IO::Select) that
 # serves one HTML page and a JSON API, and ticks the backup scheduler once a
@@ -13,12 +13,12 @@ use File::Path ();
 use File::Spec ();
 use POSIX qw(strftime);
 
-use XBM::Backup;
-use XBM::Config;
-use XBM::Jobs;
-use XBM::Log;
-use XBM::Run;
-use XBM::Schedule;
+use Xtrachain::Backup;
+use Xtrachain::Config;
+use Xtrachain::Jobs;
+use Xtrachain::Log;
+use Xtrachain::Run;
+use Xtrachain::Schedule;
 
 sub new {
     my ($class, %args) = @_;
@@ -38,8 +38,8 @@ sub new {
         xtrabackup_version => undef,
         last_tick          => 0,
     };
-    $self->{jobs} = XBM::Jobs->new(dir => $state, log => $self->{log});
-    $self->{schedule} = XBM::Schedule->new(
+    $self->{jobs} = Xtrachain::Jobs->new(dir => $state, log => $self->{log});
+    $self->{schedule} = Xtrachain::Schedule->new(
         file => File::Spec->catfile($state, 'schedule.json'),
     );
     return bless $self, $class;
@@ -83,8 +83,8 @@ sub _token {
     }
 
     if (length $token < 16) {
-        require XBM::Crypto;
-        $token = XBM::Crypto::random_token(32);
+        require Xtrachain::Crypto;
+        $token = Xtrachain::Crypto::random_token(32);
         my $dir = $self->config->state_dir;
         File::Path::make_path($dir) unless -d $dir;
         chmod 0700, $dir;
@@ -275,7 +275,7 @@ sub handle {
         my $err = $@ || 'unknown error';
         chomp $err;
         $self->log->error("request failed: $err");
-        eval { $self->respond($client, 500, 'text/plain; charset=utf-8', "xbm: $err\n") };
+        eval { $self->respond($client, 500, 'text/plain; charset=utf-8', "xtrachain: $err\n") };
     }
     eval { close $client };
     return 1;
@@ -360,8 +360,8 @@ sub _handle {
 
     # Every state-changing call needs the custom header: a page on another
     # origin cannot send it without a preflight we never approve.
-    unless (($headers{'x-requested-with'} || '') eq 'xbm') {
-        return $self->respond($client, 403, 'text/plain', "missing X-Requested-With: xbm\n");
+    unless (($headers{'x-requested-with'} || '') eq 'xtrachain') {
+        return $self->respond($client, 403, 'text/plain', "missing X-Requested-With: xtrachain\n");
     }
 
     unless ($self->_origin_ok($headers{origin})) {
@@ -454,7 +454,7 @@ sub serve_log {
         my $text = defined $id ? $self->jobs->log_text($id) : undef;
         return $self->respond($client, 404, 'text/plain', "no job log yet\n")
             unless defined $text;
-        my $name = $id =~ /\A[A-Za-z0-9._-]+\z/ ? "$id.log" : 'xbm-job.log';
+        my $name = $id =~ /\A[A-Za-z0-9._-]+\z/ ? "$id.log" : 'xtrachain-job.log';
         return $self->respond($client, 200, 'text/plain; charset=utf-8', $text,
             "Content-Disposition: attachment; filename=\"$name\"\r\n");
     }
@@ -480,9 +480,9 @@ sub _job {
         label  => $label,
         close  => [$client_ref],
         code   => sub {
-            my $log = XBM::Log->new(file => $config->log_file);
-            my $run = XBM::Run->new(log => $log);
-            my $backup = XBM::Backup->new(
+            my $log = Xtrachain::Log->new(file => $config->log_file);
+            my $run = Xtrachain::Run->new(log => $log);
+            my $backup = Xtrachain::Backup->new(
                 config => $config,
                 log    => $log,
                 run    => $run,
@@ -541,10 +541,10 @@ sub api_restore {
     # Answer before forking, so an out-of-bounds target is a clear 400 here
     # instead of a job that fails a second later.
     my $target_ok = eval {
-        XBM::Backup->new(
+        Xtrachain::Backup->new(
             config => $self->config,
             log    => $self->log,
-            run    => XBM::Run->new(log => $self->log),
+            run    => Xtrachain::Run->new(log => $self->log),
         )->check_restore_target($datadir);
         1;
     };
@@ -590,10 +590,10 @@ sub api_pitr {
         unless defined $at && $at =~ /\A\d+\z/;
     $at = int $at;
 
-    my $backup = XBM::Backup->new(
+    my $backup = Xtrachain::Backup->new(
         config => $self->config,
         log    => $self->log,
-        run    => XBM::Run->new(log => $self->log),
+        run    => Xtrachain::Run->new(log => $self->log),
     );
 
     my @rows;
@@ -634,10 +634,10 @@ sub api_nearest {
     return $self->respond_json($client, 400, { error => 'at must be a unix timestamp' })
         unless defined $at && $at =~ /\A\d+\z/;
 
-    my $backup = XBM::Backup->new(
+    my $backup = Xtrachain::Backup->new(
         config => $self->config,
         log    => $self->log,
-        run    => XBM::Run->new(log => $self->log),
+        run    => Xtrachain::Run->new(log => $self->log),
     );
     my ($chosen, $delta) = $backup->nearest_to($at);
     return $self->respond_json($client, 404, { error => 'no backups to choose from' })
@@ -710,11 +710,11 @@ sub api_config {
     }
 
     if (defined $json->{password} && length $json->{password}) {
-        require XBM::Crypto;
+        require Xtrachain::Crypto;
         my $key = (defined $json->{password_key_file} && length $json->{password_key_file})
             ? $json->{password_key_file}
             : $current->password_key_file;
-        my $encrypted = eval { XBM::Crypto::encrypt($json->{password}, $key) };
+        my $encrypted = eval { Xtrachain::Crypto::encrypt($json->{password}, $key) };
         if (!defined $encrypted || !length $encrypted) {
             my $error = $@ || 'could not encrypt the password';
             $error =~ s/\s+\z//;
@@ -740,7 +740,7 @@ sub api_config {
         $raw{schedule} = \%schedule;
     }
 
-    my $new = eval { XBM::Config->new(\%raw, $current->path) };
+    my $new = eval { Xtrachain::Config->new(\%raw, $current->path) };
     if (!$new) {
         my $error = $@ || 'invalid configuration';
         $error =~ s/\s+\z//;
@@ -768,10 +768,10 @@ sub state {
     my $config = $self->config;
     my $logger = $self->log;
 
-    my $backup = XBM::Backup->new(
+    my $backup = Xtrachain::Backup->new(
         config => $config,
         log    => $logger,
-        run    => XBM::Run->new(log => $logger),
+        run    => Xtrachain::Run->new(log => $logger),
     );
 
     my $entries = eval { $backup->entries } || [];
@@ -782,7 +782,7 @@ sub state {
             name       => $entry->{name},
             type       => $entry->{type},
             size       => $meta->{bytes} || 0,
-            size_human => XBM::Backup::human_size($meta->{bytes} || 0),
+            size_human => Xtrachain::Backup::human_size($meta->{bytes} || 0),
             status     => $meta->{status} || 'unknown',
             to_lsn     => $entry->{checkpoints}{to_lsn},
             from_lsn   => $entry->{checkpoints}{from_lsn},
@@ -860,7 +860,7 @@ sub xtrabackup_version {
     return $self->{xtrabackup_version} if defined $self->{xtrabackup_version};
 
     my $bin = $self->config->xtrabackup_bin;
-    my $run = XBM::Run->new(log => $self->log);
+    my $run = Xtrachain::Run->new(log => $self->log);
     my ($out, $rc) = $run->capture($bin, '--version');
 
     my $text = join ' ', grep { defined } @{ $out || [] };
@@ -921,9 +921,9 @@ sub tick {
         kind  => $due,
         label => "scheduled $due backup",
         code  => sub {
-            my $log = XBM::Log->new(file => $config->log_file);
-            my $run = XBM::Run->new(log => $log);
-            my $backup = XBM::Backup->new(config => $config, log => $log, run => $run);
+            my $log = Xtrachain::Log->new(file => $config->log_file);
+            my $run = Xtrachain::Run->new(log => $log);
+            my $backup = Xtrachain::Backup->new(config => $config, log => $log, run => $run);
             return $due eq 'full' ? $backup->take_full : $backup->take_incremental;
         },
     );

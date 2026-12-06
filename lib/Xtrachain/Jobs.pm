@@ -1,4 +1,4 @@
-package XBM::Jobs;
+package Xtrachain::Jobs;
 
 # One background job at a time. A job is a forked child running a coderef,
 # with its output captured to a log file, so the web UI stays responsive and

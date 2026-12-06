@@ -13,10 +13,10 @@ User=xtrachain
 Group=xtrachain
 SupplementaryGroups=mysql
 # the config lives outside the package, so an upgrade never touches it
-Environment=XBM_CONFIG=/etc/xtrachain/xtrachain.json
+Environment=XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json
 # only if you do not store the password in the UI:
 # Environment=MYSQL_PWD=change-me
-ExecStart=/usr/bin/xbm gui
+ExecStart=/usr/bin/xtrachain gui
 Restart=on-failure
 RestartSec=5
 
@@ -26,7 +26,7 @@ RestartSec=5
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=full
-ReadWritePaths=-/etc/xtrachain -/var/backups -/var/log/xbm -/var/lib
+ReadWritePaths=-/etc/xtrachain -/var/backups -/var/log/xtrachain -/var/lib
 
 [Install]
 WantedBy=multi-user.target

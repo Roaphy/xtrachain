@@ -5,7 +5,7 @@ use File::Spec ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBMTest qw(workspace new_backup slurp mock_calls read_json tick);
+use XtrachainTest qw(workspace new_backup slurp mock_calls read_json tick);
 
 my $ws = workspace();
 my $backup = new_backup($ws);
@@ -69,7 +69,7 @@ is($backup->find($inc->{name})->{name}, $inc->{name}, 'find() locates a backup b
 my @chunks = mock_calls();
 cmp_ok(scalar @chunks, '>=', 3, 'the mock xtrabackup was actually called');
 
-my $defaults_log = File::Spec->catfile($ENV{XBM_MOCK_STATE}, 'defaults.log');
+my $defaults_log = File::Spec->catfile($ENV{XTRACHAIN_MOCK_STATE}, 'defaults.log');
 my @used = -f $defaults_log ? split(/\n/, slurp($defaults_log)) : ();
 ok(scalar @used >= 3, 'every backup was handed a --defaults-file');
 my @outside = grep { index($_, $ENV{TMPDIR}) != 0 } @used;
@@ -79,7 +79,7 @@ my @left = grep { -e $_ } @used;
 is(scalar @left, 0, 'and every option file is deleted afterwards')
     or diag "left behind: @left";
 
-my @temp = glob(File::Spec->catfile($ENV{TMPDIR}, 'xbm-*'));
+my @temp = glob(File::Spec->catfile($ENV{TMPDIR}, 'xtrachain-*'));
 is(scalar @temp, 0, 'no temporary defaults file is left in the temp directory');
 
 my @password_in_argv = grep { /password=/ } @chunks;

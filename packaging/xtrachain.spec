@@ -1,6 +1,6 @@
 Name:           xtrachain
-Version:        1.1.1
-Release:        3%{?dist}
+Version:        0.2.1
+Release:        13%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
 License:        MIT
@@ -11,8 +11,8 @@ BuildArch:      noarch
 BuildRequires:  tar
 BuildRequires:  gzip
 
-# The tool installs under /opt and is run through /usr/bin/xbm, so rpm's perl
-# generator would demand perl(XBM::Config) and friends, which nothing provides.
+# The tool installs under /opt and is run through /usr/bin/xtrachain, so rpm's perl
+# generator would demand perl(Xtrachain::Config) and friends, which nothing provides.
 # Every dependency is therefore stated here instead.
 AutoReq:        no
 Requires:       perl-interpreter
@@ -45,25 +45,23 @@ Everything is core Perl only: no CPAN, no Node, no build step.
 install -d %{buildroot}/opt/xtrachain
 cp -r bin lib assets %{buildroot}/opt/xtrachain/
 find %{buildroot}/opt/xtrachain -name '*.bak' -delete
-# the checkout may not carry the mode, but /usr/bin/xbm must be runnable
-chmod 0755 %{buildroot}/opt/xtrachain/bin/xbm
+# the checkout may not carry the mode, but /usr/bin/xtrachain must be runnable
+chmod 0755 %{buildroot}/opt/xtrachain/bin/xtrachain
 
 install -d %{buildroot}%{_bindir}
-# A wrapper, not a symlink and not a copy: bin/xbm finds lib/ and assets/
+# A wrapper, not a symlink and not a copy: bin/xtrachain finds lib/ and assets/
 # through FindBin, which uses the directory of the script it was started from.
-# Through a symlink that is /usr/bin, where there is no XBM/ anywhere.
-cat > %{buildroot}%{_bindir}/xbm <<'XBM'
+# Through a symlink that is /usr/bin, where there is no Xtrachain/ anywhere.
+cat > %{buildroot}%{_bindir}/xtrachain <<'Xtrachain'
 #!/bin/sh
 # xtrachain: hand perl the real script and its library directory, and tell it
 # which of the two names was run so --help and errors use that name.
-XBM_PROG=$(basename "$0")
-export XBM_PROG
-exec /usr/bin/perl -I/opt/xtrachain/lib /opt/xtrachain/bin/xbm "$@"
-XBM
-chmod 0755 %{buildroot}%{_bindir}/xbm
+XTRACHAIN_PROG=$(basename "$0")
+export XTRACHAIN_PROG
+exec /usr/bin/perl -I/opt/xtrachain/lib /opt/xtrachain/bin/xtrachain "$@"
+Xtrachain
+chmod 0755 %{buildroot}%{_bindir}/xtrachain
 # the same program under the name the service and the docs use
-ln -s xbm %{buildroot}%{_bindir}/xtrachain
-
 install -d %{buildroot}/usr/lib/systemd/system
 install -m 644 packaging/xtrachain.service \
     %{buildroot}/usr/lib/systemd/system/xtrachain.service
@@ -94,8 +92,8 @@ exit 0
 
 %post
 # the service account owns its state, its backups and its log
-install -d -o xtrachain -g mysql -m 0750 /var/backups/mysql /var/log/xbm 2>/dev/null || :
-chown -R xtrachain:mysql /var/log/xbm 2>/dev/null || :
+install -d -o xtrachain -g mysql -m 0750 /var/backups/mysql /var/log/xtrachain 2>/dev/null || :
+chown -R xtrachain:mysql /var/log/xtrachain 2>/dev/null || :
 # an upgrade from a package that ran as mysql: the old backups stay readable and
 # the new owner can write beside them
 if [ "$(stat -c %U /var/backups/mysql 2>/dev/null)" != "xtrachain" ]; then
@@ -103,7 +101,7 @@ if [ "$(stat -c %U /var/backups/mysql 2>/dev/null)" != "xtrachain" ]; then
 fi
 # the state dir can have been rewritten by the old account after the chown above,
 # so fix it directly instead of relying on the top-level check
-for dir in /var/backups/mysql/.xbm /var/backups/mysql/.stage; do
+for dir in /var/backups/mysql/.xtrachain /var/backups/mysql/.stage; do
     [ -d "$dir" ] && chown -R xtrachain:mysql "$dir" 2>/dev/null || :
 done
 # the stored MySQL password is only as readable as its key file, which older
@@ -139,11 +137,12 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %config(noreplace) %attr(0440,root,root) %{_sysconfdir}/sudoers.d/xtrachain
 /usr/lib/systemd/system/xtrachain.service
 /opt/xtrachain
-%{_bindir}/xbm
 %{_bindir}/xtrachain
 
 %changelog
-* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-3
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.1-13
+- The package ships one command, xtrachain; the old xbm name and its
+  /usr/bin symlink are gone.
 - The UI is reachable again when ui.bind is 0.0.0.0: the Host header is now
   accepted for an IP address of the machine, and ui.hosts lists the DNS names
   the UI is served under.
@@ -159,7 +158,7 @@ systemctl daemon-reload >/dev/null 2>&1 || :
   mysql, and ships /etc/sudoers.d/xtrachain so the ownership change and the
   restart after a restore work without a password prompt; a failed command now
   says exactly what to grant.
-- The package installs xtrachain as well as xbm, so `xtrachain --version` and
+- The package installs xtrachain as well as xtrachain, so `xtrachain --version` and
   `xtrachain --help` work.
 - The Job log panel can download the whole log of the job it shows.
 
@@ -168,7 +167,7 @@ systemctl daemon-reload >/dev/null 2>&1 || :
   restore_roots and writes config, keys and job logs with private modes.
 - Backups are listed ten a page, the table is no longer rebuilt on every poll,
   and the page shows its version and copyright.
-- Ships as an RPM: code under /opt/xtrachain, /usr/bin/xbm as a wrapper, a
+- Ships as an RPM: code under /opt/xtrachain, /usr/bin/xtrachain as a wrapper, a
   hardened systemd unit and /etc/xtrachain/xtrachain.json as a config file.
 
 * Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.0.0-1
