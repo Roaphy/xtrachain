@@ -54,20 +54,19 @@ it named here to be sure.
 
 ### 2. The xtrachain package
 
-Download `xtrachain-rpm.zip` from the
-[latest release](https://github.com/Roaphy/xtrachain/releases/latest), unzip it
-and install the RPM inside:
+Download the RPM for your release from the
+[latest release](https://github.com/Roaphy/xtrachain/releases/latest), one file
+per build, and install it:
 
 ```bash
 cd /tmp
-curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-rpm.zip
-python3 -m zipfile -e xtrachain-rpm.zip .
-dnf -y install ./xtrachain-0.3.0-1.el9.noarch.rpm     # the el8 file on EL8
+curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.3.0-1.el9.noarch.rpm
+dnf -y install ./xtrachain-0.3.0-1.el9.noarch.rpm
 ```
 
-The zip holds both builds: install `xtrachain-0.3.0-1.el8.noarch.rpm` on RHEL 8
-and `xtrachain-0.3.0-1.el9.noarch.rpm` on RHEL 9. The payload is noarch perl, so
-the files inside are the same.
+`xtrachain-0.3.0-1.el8.noarch.rpm` is the same package built on RHEL 8; take
+that file on an EL8 host. The payload is noarch perl, so the files inside are
+the same.
 
 Offline, with the RPM already copied to the host:
 
@@ -527,9 +526,8 @@ sudo restorecon -Rv /var/backups/mysql
 
 ```bash
 cd /tmp
-curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-rpm.zip
-python3 -m zipfile -e xtrachain-rpm.zip .
-sudo dnf -y upgrade ./xtrachain-0.3.0-1.el9.noarch.rpm     # the el8 file on EL8
+curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.3.0-1.el9.noarch.rpm   # the el8 file on EL8
+sudo dnf -y upgrade ./xtrachain-0.3.0-1.el9.noarch.rpm
 sudo systemctl restart xtrachain
 ```
 
