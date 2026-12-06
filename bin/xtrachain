@@ -1,6 +1,6 @@
 #!/usr/bin/perl
 #
-# xbm - a small Perl manager for Percona XtraBackup backup chains.
+# xtrachain - a small Perl manager for Percona XtraBackup backup chains.
 use strict;
 use warnings;
 use FindBin ();
@@ -9,10 +9,10 @@ use lib "$FindBin::Bin/../lib";
 
 use Getopt::Long qw(GetOptions);
 use POSIX qw(mktime);
-use XBM::Config;
-use XBM::Log;
-use XBM::Run;
-use XBM::Backup;
+use Xtrachain::Config;
+use Xtrachain::Log;
+use Xtrachain::Run;
+use Xtrachain::Backup;
 
 my $VERSION = '1.1.0';
 
@@ -57,14 +57,14 @@ GetOptions(
 usage(0) if $opt{help};
 
 if ($opt{version}) {
-    print "xbm $VERSION\n";
+    print "xtrachain $VERSION\n";
     exit 0;
 }
 
 if (defined $opt{at}) {
     my $epoch = parse_at($opt{at});
     if (!defined $epoch) {
-        print STDERR "xbm: --at wants 'now', a unix timestamp, or 'YYYY-MM-DD HH:MM[:SS]'\n";
+        print STDERR "xtrachain: --at wants 'now', a unix timestamp, or 'YYYY-MM-DD HH:MM[:SS]'\n";
         exit 2;
     }
     $opt{at} = $epoch;
@@ -88,29 +88,29 @@ my %commands = (
 );
 
 if (!$commands{$command}) {
-    print STDERR "xbm: unknown command '$command'\n";
+    print STDERR "xtrachain: unknown command '$command'\n";
     usage(2);
 }
 
 if (@ARGV) {
-    print STDERR "xbm: unexpected argument '$ARGV[0]'\n";
+    print STDERR "xtrachain: unexpected argument '$ARGV[0]'\n";
     usage(2);
 }
 
-my $config = eval { XBM::Config->load($opt{config}) };
+my $config = eval { Xtrachain::Config->load($opt{config}) };
 if (!$config) {
     my $error = $@ || 'could not load the config';
     $error .= "\n" unless $error =~ /\n\z/;
-    print STDERR "xbm: $error";
+    print STDERR "xtrachain: $error";
     exit 2;
 }
 
-my $log = XBM::Log->new(
+my $log = Xtrachain::Log->new(
     file    => $config->log_file,
     verbose => $opt{verbose},
 );
-my $run = XBM::Run->new(log => $log, dry_run => $opt{dry_run});
-my $backup = XBM::Backup->new(
+my $run = Xtrachain::Run->new(log => $log, dry_run => $opt{dry_run});
+my $backup = Xtrachain::Backup->new(
     config => $config,
     log    => $log,
     run    => $run,
@@ -133,8 +133,8 @@ my $rc = eval {
     elsif ($command eq 'status')  { $backup->status }
     elsif ($command eq 'prune')   { $backup->prune(keep => $opt{keep}) }
     elsif ($command eq 'gui' || $command eq 'serve') {
-        require XBM::Server;
-        my $server = XBM::Server->new(
+        require Xtrachain::Server;
+        my $server = Xtrachain::Server->new(
             config   => $config,
             log      => $log,
             assets   => File::Spec->catdir($FindBin::Bin, '..', 'assets'),
@@ -152,7 +152,7 @@ my $rc = eval {
 if ($@) {
     my $error = $@;
     $error .= "\n" unless $error =~ /\n\z/;
-    print STDERR "xbm: $error";
+    print STDERR "xtrachain: $error";
     exit 1;
 }
 
@@ -178,9 +178,9 @@ sub usage {
     my $code = shift;
     my $handle = $code ? \*STDERR : \*STDOUT;
     print {$handle} <<"USAGE";
-xbm $VERSION - Perl manager for Percona XtraBackup backup chains
+xtrachain $VERSION - Perl manager for Percona XtraBackup backup chains
 
-Usage: xbm <command> [options]
+Usage: xtrachain <command> [options]
 
 Commands:
   full              Take a full backup
@@ -194,7 +194,7 @@ Commands:
   gui               Start the web UI (http://127.0.0.1:8765) with the scheduler
 
 Options:
-  -c, --config PATH    config file (default: ./xtrabackup.json or \$XBM_CONFIG)
+  -c, --config PATH    config file (default: ./xtrabackup.json or \$XTRACHAIN_CONFIG)
   -b, --backup NAME    backup name (default: newest)
   -d, --datadir PATH   restore target directory
   -k, --keep N         chains to keep when pruning (default: retention.full_backups)
@@ -214,14 +214,14 @@ Options:
   -V, --version        version
 
 Typical use:
-  xbm full                       # nightly full backup
-  xbm inc                        # incremental since the newest backup
-  xbm prepare --backup=20261204-020000-full
-  xbm verify
-  xbm restore --backup=20261204-020000-full --datadir=/var/lib/mysql
-  xbm restore --at '2026-12-04 20:30' --datadir=/var/lib/mysql-restore
-  xbm prune --keep=3 --yes
-  xbm gui                        # web UI + 15-minute scheduler
+  xtrachain full                       # nightly full backup
+  xtrachain inc                        # incremental since the newest backup
+  xtrachain prepare --backup=20261204-020000-full
+  xtrachain verify
+  xtrachain restore --backup=20261204-020000-full --datadir=/var/lib/mysql
+  xtrachain restore --at '2026-12-04 20:30' --datadir=/var/lib/mysql-restore
+  xtrachain prune --keep=3 --yes
+  xtrachain gui                        # web UI + 15-minute scheduler
 USAGE
     exit $code;
 }

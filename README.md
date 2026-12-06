@@ -6,7 +6,7 @@ local web UI, so you never hand-write `xtrabackup` flags and never think about
 `--prepare`.
 
 ```bash
-xbm gui    # web UI on http://127.0.0.1:8765 plus the 15-minute scheduler
+xtrachain gui    # web UI on http://127.0.0.1:8765 plus the 15-minute scheduler
 ```
 
 Everything is **core Perl only**: no CPAN, no Node, no build step. It deploys to
@@ -79,15 +79,15 @@ git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
 sudo install -d /opt/xtrachain
 sudo cp -r bin lib assets /opt/xtrachain/
-sudo install -m 755 /opt/xtrachain/bin/xbm /usr/local/bin/xbm
-xbm --version
+sudo install -m 755 /opt/xtrachain/bin/xtrachain /usr/local/bin/xtrachain
+xtrachain --version
 ```
 
-`bin/xbm` locates `lib/` next to itself, and `assets/index.html` is the UI page,
+`bin/xtrachain` locates `lib/` next to itself, and `assets/index.html` is the UI page,
 so keep `bin/`, `lib/` and `assets/` together. Install it as a symlink or a
-wrapper (`exec perl -I/opt/xtrachain/lib /opt/xtrachain/bin/xbm "$@"`), not as a
+wrapper (`exec perl -I/opt/xtrachain/lib /opt/xtrachain/bin/xtrachain "$@"`), not as a
 copy: `FindBin` resolves the directory of the script it started from, so a copy
-in `/usr/local/bin` would look for `/usr/local/lib/XBM` and fail.
+in `/usr/local/bin` would look for `/usr/local/lib/Xtrachain` and fail.
 
 ### 3. A backup user
 
@@ -100,7 +100,7 @@ FLUSH PRIVILEGES;
 ### 4. Configuration
 
 ```bash
-sudo install -d -o mysql -g mysql -m 750 /var/backups/mysql /var/log/xbm
+sudo install -d -o mysql -g mysql -m 750 /var/backups/mysql /var/log/xtrachain
 sudo install -o mysql -g mysql -m 640 /opt/xtrachain/xtrabackup.example.json /etc/xtrachain.json
 ```
 
@@ -111,7 +111,7 @@ sudo install -o mysql -g mysql -m 640 /opt/xtrachain/xtrabackup.example.json /et
   "datadir": "/var/lib/mysql",
   "defaults_file": "/etc/mysql/my.cnf",
   "user": "backup",
-  "log_file": "/var/log/xbm/xbm.log",
+  "log_file": "/var/log/xtrachain/xtrachain.log",
   "parallel": 2,
   "compress": "none",
   "extra_args": ["--no-version-check"],
@@ -125,7 +125,7 @@ sudo install -o mysql -g mysql -m 640 /opt/xtrachain/xtrabackup.example.json /et
 ```
 
 `stage_root`, `state_dir` and `ui` are optional and default to
-`backup_root/.stage`, `backup_root/.xbm` and `127.0.0.1:8765`.
+`backup_root/.stage`, `backup_root/.xtrachain` and `127.0.0.1:8765`.
 
 `socket` is the MySQL unix socket handed to xtrabackup. Leave it unset and the
 tool uses `<datadir>/mysql.sock` when that socket exists, otherwise xtrabackup's
@@ -158,7 +158,7 @@ A target outside them is refused before anything is copied, so a mistyped
 restore into scratch directories elsewhere, e.g.
 `"restore_roots": ["/var/lib/mysql-data", "/var/lib/restore"]`.
 
-`ui.auth` (default `true`) turns the login off, and `ui.user` (default `xbm`)
+`ui.auth` (default `true`) turns the login off, and `ui.user` (default `xtrachain`)
 names the user it asks for. There is no reason to turn it off on a shared host.
 
 ### Security notes for a production host
@@ -166,7 +166,7 @@ names the user it asks for. There is no reason to turn it off on a shared host.
 - The UI is an administrative interface: it takes backups, prunes them and
   **overwrites datadirs**. Treat its port like SSH, not like a status page.
 - Every request needs the login; every state-changing call also needs the
-  `X-Requested-With: xbm` header and a matching `Origin`, and a `Host` header
+  `X-Requested-With: xtrachain` header and a matching `Origin`, and a `Host` header
   that names this machine, which blocks cross-site requests and DNS rebinding.
 - Files the tool writes are private: config `0600` (it holds the password
   ciphertext), key `0600`, `ui-token`, schedule state and job logs `0600`, state
@@ -196,8 +196,8 @@ After=network.target mysql.service
 Type=simple
 User=mysql
 # Environment=MYSQL_PWD=change-me   # only if you do not store the password in the UI
-Environment=XBM_CONFIG=/etc/xtrachain.json
-ExecStart=/usr/local/bin/xbm gui
+Environment=XTRACHAIN_CONFIG=/etc/xtrachain.json
+ExecStart=/usr/local/bin/xtrachain gui
 Restart=on-failure
 RestartSec=5
 
@@ -230,10 +230,10 @@ sudo dnf install -y ./rpmbuild/RPMS/noarch/xtrachain-1.1.0-1.*.rpm
 sudo systemctl enable --now xtrachain
 ```
 
-The package owns `/opt/xtrachain` (the code), `/usr/bin/xbm` (a symlink), the
+The package owns `/opt/xtrachain` (the code), `/usr/bin/xtrachain` (a symlink), the
 systemd unit, and `/etc/xtrachain/xtrachain.json` as a `%config(noreplace)`
 file, so an upgrade never overwrites your settings. It also creates
-`/var/backups/mysql` and `/var/log/xbm`, owned by `mysql`, and pulls in the core
+`/var/backups/mysql` and `/var/log/xtrachain`, owned by `mysql`, and pulls in the core
 Perl modules plus `openssl`. It does **not** install XtraBackup itself — that
 comes from the Percona repository (step 1) — and it does not start the service
 for you.
@@ -293,7 +293,7 @@ Releasing a new version is: bump `Version:` in `packaging/xtrachain.spec`, add a
 `%changelog` line, and tag the commit (`git tag -a v1.1.0 -m v1.1.0`). The tag
 is what the build script archives, so the RPM always matches the tag.
 
-> The UI asks for a login: user `xbm` (or `ui.user`), password from
+> The UI asks for a login: user `xtrachain` (or `ui.user`), password from
 > `ui.auth_token`, or — when that is unset — a random one generated on first
 > start into `state_dir/ui-token` (mode `0600`) and named in the service log.
 > It is HTTP basic, so the browser prompts once and remembers it. Keep the bind
@@ -333,7 +333,7 @@ row's own **Restore** button restores that exact backup instead.
 | 20:34 | 20:25, 20:35 | **20:35** — 1 min after, closer than 9 min before |
 | 20:50 | 20:25, 20:35, 20:45 | **20:45** — nothing later exists |
 
-The same from the CLI: `xbm restore --at '2026-12-04 20:30' -d /var/lib/mysql-test`.
+The same from the CLI: `xtrachain restore --at '2026-12-04 20:30' -d /var/lib/mysql-test`.
 `--at` also accepts `now` or a unix timestamp.
 
 ### What a restore does about your current data
@@ -368,7 +368,7 @@ to run. The UI has a **Start MySQL again when the copy is done** tick box, and
 the CLI has `--restart` / `--no-restart`.
 
 A restore also ends the chain: the data the increments were built on is gone, so
-they can never be applied again. The restore marks the chain as reset, `xbm inc`
+they can never be applied again. The restore marks the chain as reset, `xtrachain inc`
 refuses with *take a full backup first*, and the scheduler's next job is a full
 one whatever the intervals say. The UI shows *chain reset — the next backup will
 be a full one* with the restore that caused it, and taking that full clears it.
@@ -398,15 +398,15 @@ in the history, so you can see exactly which command ran.
 Same engine, no browser:
 
 ```
-xbm full                                     take a full backup
-xbm inc                                      incremental since the newest backup
-xbm prepare -b NAME                          prepare in place (advanced: ends the chain)
-xbm verify [-b NAME]                         check chain integrity
-xbm restore -b NAME -d PATH                  staged prepare + copy-back
-xbm restore --at '2026-12-04 20:30' -d PATH  nearest backup to that time
-xbm list / xbm status
-xbm prune -k 3 --yes                         retention (the newest chain is always kept)
-xbm gui                                      web UI + scheduler
+xtrachain full                                     take a full backup
+xtrachain inc                                      incremental since the newest backup
+xtrachain prepare -b NAME                          prepare in place (advanced: ends the chain)
+xtrachain verify [-b NAME]                         check chain integrity
+xtrachain restore -b NAME -d PATH                  staged prepare + copy-back
+xtrachain restore --at '2026-12-04 20:30' -d PATH  nearest backup to that time
+xtrachain list / xtrachain status
+xtrachain prune -k 3 --yes                         retention (the newest chain is always kept)
+xtrachain gui                                      web UI + scheduler
 ```
 
 Options: `-c/--config`, `-b/--backup`, `-d/--datadir`, `-k/--keep`, `--at WHEN`,
@@ -429,7 +429,7 @@ your live chain: `Validate` and `Restore` copy the chain into the staging
 directory (`backup_root/.stage` by default), prepare *that*, and use or delete
 it. That costs disk space and copy time and keeps the chain incrementable.
 
-**Scheduling** keeps its state in `backup_root/.xbm/schedule.json`:
+**Scheduling** keeps its state in `backup_root/.xtrachain/schedule.json`:
 
 - due for a **full** when `now >= last_full + full_every_days`;
 - otherwise due for an **incremental** when `now >= last_inc + inc_every_minutes`;
@@ -464,20 +464,20 @@ files without `root` or `sudo`:
 
 | Path | Owner | Mode | Why |
 | --- | --- | --- | --- |
-| `/opt/xtrachain`, `/usr/local/bin/xbm` | `root:root` | `755` | code, read-only at runtime |
+| `/opt/xtrachain`, `/usr/local/bin/xtrachain` | `root:root` | `755` | code, read-only at runtime |
 | `xtrabackup` binary | `root:root` | `755` | only needs to be executable |
 | `/etc/xtrachain.json` | `mysql:mysql` | `640` | settings; holds the ciphertext, not the password |
 | `xtrachain.key` (beside the config) | `mysql:mysql` | `600` | decrypts the stored password |
 | `backup_root` (`/var/backups/mysql`) | `mysql:mysql` | `750` | backups are written here |
 | `backup_root/.stage` | `mysql:mysql` | `750` | copy prepared by validate / restore |
-| `backup_root/.xbm` | `mysql:mysql` | `750` | schedule state, job history, job logs |
-| `log_file` (`/var/log/xbm/xbm.log`) | `mysql:mysql` | `640` | append log |
+| `backup_root/.xtrachain` | `mysql:mysql` | `750` | schedule state, job history, job logs |
+| `log_file` (`/var/log/xtrachain/xtrachain.log`) | `mysql:mysql` | `640` | append log |
 | restore target datadir | `mysql:mysql` | `750` | MySQL must own what it later starts on |
 
 ```bash
-sudo install -d -o mysql -g mysql -m 750 /var/backups/mysql /var/log/xbm
+sudo install -d -o mysql -g mysql -m 750 /var/backups/mysql /var/log/xtrachain
 sudo install -o mysql -g mysql -m 640 xtrabackup.example.json /etc/xtrachain.json
-sudo -u mysql xbm --version
+sudo -u mysql xtrachain --version
 ```
 
 The tool needs nothing beyond that to back up and restore: no `root`, no
@@ -524,7 +524,7 @@ machine, and the HTTP API/UI — was first exercised end to end against a **mock
 It has since been run against the real thing: **Rocky Linux 9, MySQL 8.0.46,
 Percona XtraBackup 8.0.35**, on a scratch database, end to end —
 
-- a full backup and a follow-up incremental in one chain, `xbm verify` clean;
+- a full backup and a follow-up incremental in one chain, `xtrachain verify` clean;
 - a new row inserted after the incremental, then a **point-in-time restore to
   the earlier backup**: the chain was staged and prepared in order, the LSN
   check passed, and MySQL started on the restored datadir returned exactly the

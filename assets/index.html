@@ -297,7 +297,7 @@ function toast(message, bad) {
 async function api(path, body) {
   const res = await fetch(path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'xbm' },
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'xtrachain' },
     body: JSON.stringify(body || {})
   });
   const text = await res.text();

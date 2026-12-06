@@ -1,4 +1,4 @@
-package XBM::Backup;
+package Xtrachain::Backup;
 
 # Backup operations on top of Percona XtraBackup: full and incremental
 # backups, chain preparation, verification, listing, retention and restore.
@@ -54,8 +54,8 @@ sub root {
 # the CLI) that the chain is gone and a full one has to come first.
 sub chain_state {
     my $self = shift;
-    require XBM::Schedule;
-    return XBM::Schedule->new(
+    require Xtrachain::Schedule;
+    return Xtrachain::Schedule->new(
         file => File::Spec->catfile($self->config->state_dir, 'schedule.json'));
 }
 
@@ -280,7 +280,7 @@ sub take_incremental {
     }
 
     my $tip = $self->chain_tip
-        or die "no full backup found; run `xbm full` first\n";
+        or die "no full backup found; run `xtrachain full` first\n";
     if (($tip->{checkpoints}{backup_type} || '') =~ /prepared/) {
         die "$tip->{name} is already prepared and cannot take more increments\n";
     }
@@ -914,11 +914,11 @@ sub restore {
         $self->log->warn('MySQL was not restarted: no mysql_restart_command configured');
         $self->log->warn('set one in Config (e.g. /usr/bin/systemctl, restart, mysqld) and start it by hand now');
     } else {
-        $self->log->info('restarting MySQL: ' . XBM::Run::display(@restart));
+        $self->log->info('restarting MySQL: ' . Xtrachain::Run::display(@restart));
         my $restart_rc = $self->run->run(@restart);
         if ($restart_rc != 0) {
             $self->log->error("the data was restored, but MySQL could not be restarted (exit $restart_rc)");
-            $self->log->error('the service needs permission to run: ' . XBM::Run::display(@restart));
+            $self->log->error('the service needs permission to run: ' . Xtrachain::Run::display(@restart));
             return 1;
         }
         $self->log->info('MySQL restarted');
@@ -1005,7 +1005,7 @@ sub _write_defaults {
     my $cfg = $self->config;
 
     require File::Temp;
-    my ($fh, $path) = File::Temp::tempfile('xbm-XXXXXX', TMPDIR => 1, SUFFIX => '.cnf');
+    my ($fh, $path) = File::Temp::tempfile('xtrachain-XXXXXX', TMPDIR => 1, SUFFIX => '.cnf');
     print {$fh} "!include $include\n\n" if defined $include;
 
     print {$fh} "[mysqld]\n";

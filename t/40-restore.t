@@ -6,7 +6,7 @@ use File::Spec ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBMTest qw(workspace new_backup slurp read_json write_json tick);
+use XtrachainTest qw(workspace new_backup slurp read_json write_json tick);
 
 my $ws = workspace();
 my $backup = new_backup($ws);
@@ -56,7 +56,7 @@ is($forcing->restore(backup => $inc->{name}, datadir => $target), 0,
     'with force the same restore goes through');
 
 # A restore copies a whole datadir: it may only land under restore_roots.
-my $outside = File::Spec->catdir(File::Spec->rootdir(), 'xbm-not-allowed-' . $$);
+my $outside = File::Spec->catdir(File::Spec->rootdir(), 'xtrachain-not-allowed-' . $$);
 my $bounded = !eval {
     new_backup($ws, force => 1)->restore(backup => $inc->{name}, datadir => $outside);
     1;
