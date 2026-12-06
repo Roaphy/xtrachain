@@ -1,4 +1,4 @@
-package XBM::Run;
+package Xtrachain::Run;
 
 # Runs external commands without a shell, logging what was executed.
 # In dry-run mode nothing is executed, the command is only logged.

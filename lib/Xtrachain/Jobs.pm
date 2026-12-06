@@ -1,4 +1,4 @@
-package XBM::Jobs;
+package Xtrachain::Jobs;
 
 # One background job at a time. A job is a forked child running a coderef,
 # with its output captured to a log file, so the web UI stays responsive and
@@ -129,7 +129,7 @@ sub start {
         $| = 1;
         # A backup names its directory after this id, so one backup has exactly
         # one job log and the UI can pair the row with it.
-        $ENV{XBM_JOB_ID} = $id;
+        $ENV{XTRACHAIN_JOB_ID} = $id;
         my $rc  = eval { $code->() };
         my $err = $@;
         if ($err) {

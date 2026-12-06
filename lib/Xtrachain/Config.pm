@@ -1,4 +1,4 @@
-package XBM::Config;
+package Xtrachain::Config;
 
 # Loads and validates the manager's JSON configuration.
 use strict;
@@ -13,11 +13,11 @@ my @DEFAULT_PATHS = ('xtrabackup.json', '/etc/xtrachain/xtrachain.json');
 sub load {
     my ($class, $path) = @_;
     if (!defined $path || $path eq '') {
-        $path = $ENV{XBM_CONFIG};
+        $path = $ENV{XTRACHAIN_CONFIG};
     }
     if (!defined $path || $path eq '') {
         # The package puts the config in /etc, so a shell that passes neither -c
-        # nor XBM_CONFIG still finds it; a file in the working directory wins,
+        # nor XTRACHAIN_CONFIG still finds it; a file in the working directory wins,
         # which is what an unpacked copy of the program expects.
         my ($found) = grep { -f $_ } @DEFAULT_PATHS;
         $path = defined $found ? $found : $DEFAULT_PATHS[0];
@@ -283,7 +283,7 @@ sub state_dir {
     my $self = shift;
     my $dir = $self->{state_dir};
     return (defined $dir && length $dir) ? $dir
-        : File::Spec->catdir($self->backup_root, '.xbm');
+        : File::Spec->catdir($self->backup_root, '.xtrachain');
 }
 
 # Where the encryption key lives: beside the config by default, mode 0600.
@@ -303,8 +303,8 @@ sub password {
 
     return $self->{_password} = undef unless $self->password_set;
 
-    require XBM::Crypto;
-    my $plain = eval { XBM::Crypto::decrypt($self->{password_enc}, $self->password_key_file) };
+    require Xtrachain::Crypto;
+    my $plain = eval { Xtrachain::Crypto::decrypt($self->{password_enc}, $self->password_key_file) };
     if ($@) {
         my $error = $@;
         $error =~ s/\s+\z//;
@@ -317,9 +317,9 @@ sub password {
 # Encrypt and remember a new password (does not save the file by itself).
 sub set_password {
     my ($self, $plain, $keyfile) = @_;
-    require XBM::Crypto;
+    require Xtrachain::Crypto;
     my $key = (defined $keyfile && length $keyfile) ? $keyfile : $self->password_key_file;
-    $self->{password_enc} = XBM::Crypto::encrypt($plain, $key);
+    $self->{password_enc} = Xtrachain::Crypto::encrypt($plain, $key);
     $self->{password_key_file} = $key;
     $self->{_password} = $plain;
     return 1;

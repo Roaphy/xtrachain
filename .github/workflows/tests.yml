@@ -26,7 +26,7 @@ jobs:
       - name: Compile every module and the CLI
         run: |
           set -e
-          for file in bin/xbm lib/XBM/*.pm; do
+          for file in bin/xtrachain lib/Xtrachain/*.pm; do
             perl -Ilib -c "$file"
           done
 
@@ -34,4 +34,4 @@ jobs:
         run: prove -Ilib -It/lib -r t
 
       - name: Show the tool's version
-        run: perl bin/xbm --version
+        run: perl bin/xtrachain --version

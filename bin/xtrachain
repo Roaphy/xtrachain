@@ -1,6 +1,6 @@
 #!/usr/bin/perl
 #
-# xbm - a small Perl manager for Percona XtraBackup backup chains.
+# xtrachain - a small Perl manager for Percona XtraBackup backup chains.
 use strict;
 use warnings;
 use FindBin ();
@@ -10,17 +10,17 @@ use lib "$FindBin::Bin/../lib";
 
 use Getopt::Long qw(GetOptions);
 use POSIX qw(mktime);
-use XBM::Config;
-use XBM::Log;
-use XBM::Run;
-use XBM::Backup;
+use Xtrachain::Config;
+use Xtrachain::Log;
+use Xtrachain::Run;
+use Xtrachain::Backup;
 
 my $VERSION = '1.1.3';
 
-# The package installs /usr/bin/xbm and /usr/bin/xtrachain, so every message
+# The package installs /usr/bin/xtrachain and /usr/bin/xtrachain, so every message
 # names the command that was actually run.
-my $PROG = (($ENV{XBM_PROG} || File::Basename::basename($0)) eq 'xtrachain')
-    ? 'xtrachain' : 'xbm';
+my $PROG = (($ENV{XTRACHAIN_PROG} || File::Basename::basename($0)) eq 'xtrachain')
+    ? 'xtrachain' : 'xtrachain';
 
 my %opt = (
     config  => undef,
@@ -106,7 +106,7 @@ if (@ARGV) {
     usage(2);
 }
 
-my $config = eval { XBM::Config->load($opt{config}) };
+my $config = eval { Xtrachain::Config->load($opt{config}) };
 if (!$config) {
     my $error = $@ || 'could not load the config';
     $error .= "\n" unless $error =~ /\n\z/;
@@ -114,12 +114,12 @@ if (!$config) {
     exit 2;
 }
 
-my $log = XBM::Log->new(
+my $log = Xtrachain::Log->new(
     file    => $config->log_file,
     verbose => $opt{verbose},
 );
-my $run = XBM::Run->new(log => $log, dry_run => $opt{dry_run});
-my $backup = XBM::Backup->new(
+my $run = Xtrachain::Run->new(log => $log, dry_run => $opt{dry_run});
+my $backup = Xtrachain::Backup->new(
     config => $config,
     log    => $log,
     run    => $run,
@@ -143,8 +143,8 @@ my $rc = eval {
     elsif ($command eq 'prune')   { $backup->prune(keep => $opt{keep}) }
     elsif ($command eq 'passwd')  { change_password($config, $opt{user}) }
     elsif ($command eq 'gui' || $command eq 'serve') {
-        require XBM::Server;
-        my $server = XBM::Server->new(
+        require Xtrachain::Server;
+        my $server = Xtrachain::Server->new(
             config   => $config,
             log      => $log,
             assets   => File::Spec->catdir($FindBin::Bin, '..', 'assets'),
@@ -174,10 +174,10 @@ exit($rc || 0);
 # published on the LAN.
 sub change_password {
     my ($config, $user) = @_;
-    require XBM::Passwd;
+    require Xtrachain::Passwd;
 
-    my $file   = XBM::Passwd::path($config->state_dir);
-    my $record = XBM::Passwd::load($file);
+    my $file   = Xtrachain::Passwd::path($config->state_dir);
+    my $record = Xtrachain::Passwd::load($file);
 
     if (!defined $user || !length $user) {
         $user = $record && defined $record->{user} ? $record->{user} : '';
@@ -185,7 +185,7 @@ sub change_password {
     if (!length $user) {
         $user = $config->ui->{user};
     }
-    $user = XBM::Passwd::default_user() unless defined $user && length $user;
+    $user = Xtrachain::Passwd::default_user() unless defined $user && length $user;
 
     my $password = read_password('New password: ');
     my $again    = read_password('Repeat password: ');
@@ -195,13 +195,13 @@ sub change_password {
         exit 2;
     }
 
-    my $problem = XBM::Passwd::problem($password);
+    my $problem = Xtrachain::Passwd::problem($password);
     if ($problem) {
         print STDERR "$PROG: $problem\n";
         exit 2;
     }
 
-    my $saved = eval { XBM::Passwd::set_password($file, $user, $password) };
+    my $saved = eval { Xtrachain::Passwd::set_password($file, $user, $password) };
     if (!$saved) {
         my $error = $@ || 'could not save the password';
         $error =~ s/\s+\z//;
@@ -289,7 +289,7 @@ Commands:
   passwd            Set the web UI login password (hashed, in the state dir)
 
 Options:
-  -c, --config PATH    config file (default: ./xtrabackup.json, \$XBM_CONFIG,
+  -c, --config PATH    config file (default: ./xtrabackup.json, \$XTRACHAIN_CONFIG,
                        or /etc/xtrachain/xtrachain.json)
   -b, --backup NAME    backup name (default: newest)
   -d, --datadir PATH   restore target directory
@@ -321,7 +321,7 @@ Typical use:
   $PROG passwd                     # set the web UI password
   $PROG gui                        # web UI + 15-minute scheduler
 
-xbm and xtrachain are the same command; the package installs both paths.
+xtrachain and xtrachain are the same command; the package installs both paths.
 USAGE
     exit $code;
 }

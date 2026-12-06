@@ -8,11 +8,11 @@ use MIME::Base64 ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBMTest qw(workspace write_config new_backup slurp tick);
+use XtrachainTest qw(workspace write_config new_backup slurp tick);
 
 # The UI talks to this API and nothing else, so start the real server and use it.
 my $ws  = workspace();
-my $cli = File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xbm');
+my $cli = File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xtrachain');
 
 # One backup, so the point-in-time endpoint has something to answer with.
 my $backup = new_backup($ws);
@@ -67,7 +67,7 @@ sub request {
     my $request = "$method $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nConnection: close\r\n";
     my $use_auth = defined $auth_header ? $auth_header : $auth;
     $request .= "Authorization: $use_auth\r\n" if length $use_auth;
-    $request .= "X-Requested-With: xbm\r\n" if $with_header;
+    $request .= "X-Requested-With: xtrachain\r\n" if $with_header;
     if (defined $body) {
         $request .= "Content-Type: application/json\r\n";
         $request .= 'Content-Length: ' . length($body) . "\r\n";
@@ -130,7 +130,7 @@ is($status, 401, 'the page itself needs the login too');
 ($status) = request('POST', '/api/cancel', '{}', 1, '');
 is($status, 401, 'a state-changing call without a login is refused first');
 
-my $wrong = 'Basic ' . MIME::Base64::encode_base64("xbm:not-the-token", '');
+my $wrong = 'Basic ' . MIME::Base64::encode_base64("xtrachain:not-the-token", '');
 ($status) = request('GET', '/api/state', undef, 0, $wrong);
 is($status, 401, 'a wrong password is refused');
 
@@ -236,7 +236,7 @@ is($own_status, 200, 'and it downloads as its own file');
 # ------------------------------------------- restore target is bounded ----
 
 ($status, $body) = request('POST', '/api/restore',
-    JSON::PP->new->encode({ datadir => File::Spec->rootdir() . 'xbm-not-allowed' }), 1);
+    JSON::PP->new->encode({ datadir => File::Spec->rootdir() . 'xtrachain-not-allowed' }), 1);
 is($status, 400, 'a restore outside the allowed roots is refused');
 like($body, qr/restore_roots/, 'and the error names the setting to change');
 
