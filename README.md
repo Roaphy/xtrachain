@@ -543,11 +543,9 @@ the package fixes the ownership of `/var/backups/mysql`, `/var/log/xtrachain` an
 password: the first sign-in is **admin / admin** and must be changed right there,
 or set first with `sudo xtrachain passwd`.
 
-One name, `xtrachain`. The old `xbm` command, its modules and its state
-directory are gone from the package, and an upgrade removes them. Nothing is
-read under the old name any more: a host that keeps its schedule, job history
-and UI password in `backup_root/.xbm` has to move that directory to
-`backup_root/.xtrachain`, then restart the service.
+One name, `xtrachain`. The command, the modules and the state directory all
+carry it — `/usr/bin/xtrachain`, `lib/Xtrachain`, `<backup_root>/.xtrachain` —
+and an upgrade keeps the config, the stored UI password and the backups.
 
 ---
 
@@ -581,7 +579,7 @@ the log the package gives to `xtrachain`:
 ps -o user,args -p "$(systemctl show -p MainPID --value xtrachain)"
 sudo systemctl stop xtrachain
 sudo mv /usr/local/bin/xtrachain /root/xtrachain.stale 2>/dev/null
-sudo rm -rf /usr/local/lib/Xtrachain /usr/local/lib/XBM   # modules from an old hand install
+sudo rm -rf /usr/local/lib/Xtrachain   # modules from a hand install
 sudo chown -R xtrachain:mysql /var/backups/mysql /var/log/xtrachain
 sudo systemctl start xtrachain
 ```
