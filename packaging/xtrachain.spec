@@ -192,6 +192,8 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 * Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.4-1
 - The command is xtrachain only: the old xbm name and its symlink are gone, and
   XBM_CONFIG and an existing .xbm state directory are still honoured.
+- The listener reports itself as xtrachain in ss -p and ps, not perl, so a
+  process check finds it by the command name.
 - Backups can be encrypted with xtrabackup's own encryption: none, AES128,
   AES192 or AES256, using a key file that is created on first use.
 - Every backup records its algorithm and key file, and a restore decrypts with

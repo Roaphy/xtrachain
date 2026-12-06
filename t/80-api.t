@@ -99,6 +99,17 @@ if (!$up) {
     plan skip_all => 'the UI server did not start';
 }
 
+# A process monitor names a script 'perl'; the listener should carry the command.
+SKIP: {
+    skip 'no /proc on this host', 1 unless -r "/proc/$pid/comm";
+    open my $comm, '<', "/proc/$pid/comm" or skip 'cannot read the comm', 1;
+    my $name = <$comm>;
+    close $comm;
+    $name = '' unless defined $name;
+    chomp $name;
+    is($name, 'xtrachain', 'the listener is named xtrachain, not perl');
+}
+
 # Raw request with a chosen Host, so the Host check is exercised over the wire.
 sub request_host {
     my ($host, $path) = @_;

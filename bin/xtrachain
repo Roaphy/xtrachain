@@ -152,6 +152,7 @@ my $rc = eval {
             port     => $opt{port},
             schedule => $opt{schedule},
         );
+        set_process_name($PROG);
         $server->run;
         0;
     }
@@ -265,6 +266,17 @@ sub parse_at {
 
     my $epoch = mktime($second, $minute, $hour, $day, $month - 1, $year - 1900);
     return defined $epoch ? $epoch : undef;
+}
+
+sub set_process_name {
+    my ($name) = @_;
+    # A process monitor names a script 'perl'; ss -p and ps -o comm read
+    # the kernel comm, so give the listener and its scheduler children the
+    # name an admin expects to see.  Linux only, and never fatal.
+    return unless open my $comm, '>', '/proc/self/comm';
+    print {$comm} $name;
+    close $comm;
+    return;
 }
 
 sub usage {
