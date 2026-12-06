@@ -8,13 +8,13 @@ use MIME::Base64 ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBM::Passwd;
-use XBMTest qw(workspace write_config slurp);
+use Xtrachain::Passwd;
+use XtrachainTest qw(workspace write_config slurp);
 
 # The whole sign-in flow over a real socket: the form, the session cookie it
 # sets, the forced password change, and the session surviving that change.
 my $ws   = workspace();
-my $cli  = File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xbm');
+my $cli  = File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xtrachain');
 my $conf = write_config($ws, ui => { bind => '127.0.0.1', port => 8765 });
 
 my $probe = IO::Socket::INET->new(
@@ -67,7 +67,7 @@ sub request {
     $request .= 'Accept: ' . $args{accept} . "\r\n" if defined $args{accept};
     $request .= 'Authorization: ' . $args{auth} . "\r\n" if defined $args{auth};
     $request .= 'Cookie: ' . $args{cookie} . "\r\n" if defined $args{cookie};
-    $request .= "X-Requested-With: xbm\r\n" if $args{header};
+    $request .= "X-Requested-With: xtrachain\r\n" if $args{header};
     if (defined $body) {
         $request .= "Content-Type: application/json\r\n";
         $request .= 'Content-Length: ' . length($body) . "\r\n";
@@ -150,7 +150,7 @@ is($status, 401, 'a wrong user is refused');
 is($status, 200, 'the default login works');
 my $answer = eval { JSON::PP->new->utf8->decode($body) } || {};
 is($answer->{redirect}, '/password', 'and leads to the change form first');
-my ($cookie) = ($headers->{'set-cookie'} || '') =~ /\A(xbm_session=[^;]+)/;
+my ($cookie) = ($headers->{'set-cookie'} || '') =~ /\A(xtrachain_session=[^;]+)/;
 ok($cookie, 'the answer sets a session cookie');
 like($headers->{'set-cookie'}, qr/HttpOnly/, 'which the page script cannot read');
 
@@ -239,7 +239,7 @@ is($status, 401, 'the old session is dead');
     { new => 'script-chosen-9', confirm => 'script-chosen-9' },
     auth => basic('admin', $bytes), header => 1);
 is($status, 200, 'a change over basic auth is accepted');
-my ($script_cookie) = ($headers->{'set-cookie'} || '') =~ /\A(xbm_session=[^;]+)/;
+my ($script_cookie) = ($headers->{'set-cookie'} || '') =~ /\A(xtrachain_session=[^;]+)/;
 ok($script_cookie, 'and it returns a session cookie');
 
 ($status) = request('GET', '/api/state', cookie => $script_cookie);

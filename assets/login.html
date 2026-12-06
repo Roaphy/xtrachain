@@ -78,7 +78,7 @@
 
     fetch('/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'xbm' },
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'xtrachain' },
       body: JSON.stringify({ user: user, password: password })
     }).then(function (response) {
       return response.json().catch(function () { return {}; })

@@ -6,7 +6,7 @@ use File::Spec ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBMTest qw(workspace new_backup slurp read_json write_json tick);
+use XtrachainTest qw(workspace new_backup slurp read_json write_json tick);
 
 my $ws = workspace();
 my $backup = new_backup($ws);
@@ -56,7 +56,7 @@ is($forcing->restore(backup => $inc->{name}, datadir => $target), 0,
     'with force the same restore goes through');
 
 # A restore copies a whole datadir: it may only land under restore_roots.
-my $outside = File::Spec->catdir(File::Spec->rootdir(), 'xbm-not-allowed-' . $$);
+my $outside = File::Spec->catdir(File::Spec->rootdir(), 'xtrachain-not-allowed-' . $$);
 my $bounded = !eval {
     new_backup($ws, force => 1)->restore(backup => $inc->{name}, datadir => $outside);
     1;
@@ -264,8 +264,8 @@ if ($^O =~ /MSWin32|cygwin|msys/i) {
     close $dh;
     chmod 0755, $double or die "cannot make $double executable: $!\n";
 
-    local $ENV{XBM_DATADIR_HELPER} = $double;
-    local $ENV{XBM_SUDO} = '';
+    local $ENV{XTRACHAIN_DATADIR_HELPER} = $double;
+    local $ENV{XTRACHAIN_SUDO} = '';
 
     my $swapping = new_backup($ws, force => 1);
     my $swapped = eval { $swapping->preserve_datadir($kept_dir) };
@@ -281,7 +281,7 @@ if ($^O =~ /MSWin32|cygwin|msys/i) {
     print {$again} "new pages\n";
     close $again;
     unlink $marker;
-    local $ENV{XBM_DATADIR_HELPER} = File::Spec->catfile($ws, 'no-such-helper');
+    local $ENV{XTRACHAIN_DATADIR_HELPER} = File::Spec->catfile($ws, 'no-such-helper');
     my $stuck = eval { $swapping->preserve_datadir($kept_dir); 1 };
     ok(!$stuck, 'without the helper the restore refuses to go on');
     like($@, qr/sudoers\.d\/xtrachain/, 'and names the sudoers file to fix');

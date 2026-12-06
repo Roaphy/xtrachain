@@ -5,9 +5,9 @@ use File::Spec ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBMTest qw(workspace write_config);
+use XtrachainTest qw(workspace write_config);
 
-require XBM::Server;
+require Xtrachain::Server;
 
 my $ws = workspace();
 
@@ -17,10 +17,10 @@ sub check {
     my ($bind, $host, %extra) = @_;
     my $conf = write_config($ws,
         ui => { bind => $bind, port => 8765, auth_token => 'token-0123456789', %extra });
-    my $config = XBM::Config->load($conf);
-    my $server = XBM::Server->new(
+    my $config = Xtrachain::Config->load($conf);
+    my $server = Xtrachain::Server->new(
         config  => $config,
-        log     => XBM::Log->new,
+        log     => Xtrachain::Log->new,
         version => 'test',
     );
     return $server->_host_ok($host);

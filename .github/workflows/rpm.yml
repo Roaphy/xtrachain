@@ -49,12 +49,12 @@ jobs:
           } >> "$log" 2>&1
           echo "dnf rc=$?" >> "$log"
           echo "=== modes" >> "$log"
-          ls -dl /opt/xtrachain /usr/bin/xbm /opt/xtrachain/bin/xbm >> "$log" 2>&1
+          ls -dl /opt/xtrachain /usr/bin/xtrachain /opt/xtrachain/bin/xtrachain >> "$log" 2>&1
           ls -l /opt/xtrachain/bin >> "$log" 2>&1
           echo "=== shebang" >> "$log"
-          head -3 /opt/xtrachain/bin/xbm >> "$log" 2>&1
+          head -3 /opt/xtrachain/bin/xtrachain >> "$log" 2>&1
           echo "=== version" >> "$log"
-          /usr/bin/xbm --version >> "$log" 2>&1
+          /usr/bin/xtrachain --version >> "$log" 2>&1
           echo "version rc=$?" >> "$log"
           /usr/bin/xtrachain --version >> "$log" 2>&1
           echo "xtrachain version rc=$?" >> "$log"
@@ -65,9 +65,9 @@ jobs:
           ls -l /etc/sudoers.d/xtrachain >> "$log" 2>&1
           visudo -cf /etc/sudoers.d/xtrachain >> "$log" 2>&1
           echo "visudo rc=$?" >> "$log"
-          ls -ld /var/backups/mysql /var/log/xbm /etc/xtrachain >> "$log" 2>&1
+          ls -ld /var/backups/mysql /var/log/xtrachain /etc/xtrachain >> "$log" 2>&1
           echo "=== compile" >> "$log"
-          perl -I/opt/xtrachain/lib -c /opt/xtrachain/bin/xbm >> "$log" 2>&1
+          perl -I/opt/xtrachain/lib -c /opt/xtrachain/bin/xtrachain >> "$log" 2>&1
           echo "compile rc=$?" >> "$log"
           echo "=== unit" >> "$log"
           ls -l /usr/lib/systemd/system/xtrachain.service >> "$log" 2>&1
@@ -77,7 +77,7 @@ jobs:
 
           # the gate: the package has to provide both commands, and the sudo
           # rule has to be one sudo itself accepts
-          test -x /usr/bin/xbm && xbm --version | grep -q '^xbm '
+          test -x /usr/bin/xtrachain && xtrachain --version | grep -q '^xtrachain '
           test -x /usr/bin/xtrachain && xtrachain --version | grep -q '^xtrachain '
           xtrachain --help | grep -q 'Usage: xtrachain'
           visudo -cf /etc/sudoers.d/xtrachain

@@ -1,4 +1,4 @@
-package XBM::Passwd;
+package Xtrachain::Passwd;
 
 # The web UI login, stored as a PBKDF2-HMAC-SHA256 hash.
 #
@@ -230,8 +230,8 @@ sub _random_bytes {
         close $rnd;
     }
     if (!defined $bytes || length($bytes) < $count) {
-        require XBM::Crypto;
-        $bytes = XBM::Crypto::random_bytes($count);
+        require Xtrachain::Crypto;
+        $bytes = Xtrachain::Crypto::random_bytes($count);
     }
     return substr($bytes . ('0' x $count), 0, $count);
 }

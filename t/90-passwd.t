@@ -5,10 +5,10 @@ use File::Spec ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBMTest qw(workspace write_config slurp);
-use XBM::Config;
-use XBM::Passwd;
-use XBM::Server;
+use XtrachainTest qw(workspace write_config slurp);
+use Xtrachain::Config;
+use Xtrachain::Passwd;
+use Xtrachain::Server;
 
 # A log that only remembers, so the server can be built without a terminal.
 package StubLog;
@@ -21,7 +21,7 @@ package main;
 
 my $ws   = workspace();
 my $dir  = File::Spec->catdir($ws, 'state');
-my $file = XBM::Passwd::path($dir);
+my $file = Xtrachain::Passwd::path($dir);
 
 is($file, File::Spec->catfile($dir, 'ui-passwd.json'), 'the record has a fixed name');
 
@@ -29,7 +29,7 @@ is($file, File::Spec->catfile($dir, 'ui-passwd.json'), 'the record has a fixed n
 
 ok(!-f $file, 'no password file before the first start');
 
-my $record = XBM::Passwd::ensure($file, 'admin');
+my $record = Xtrachain::Passwd::ensure($file, 'admin');
 ok($record, 'ensure() creates the record');
 ok(-f $file, 'and writes it to the state directory');
 is($record->{user}, 'admin', 'the default user is admin');
@@ -37,12 +37,12 @@ ok($record->{must_change}, 'a fresh record is flagged for a change');
 is($record->{algo}, 'pbkdf2-sha256', 'the hash is PBKDF2-SHA256');
 ok($record->{iterations} >= 100_000, 'with a real round count');
 
-ok(XBM::Passwd::verify($record, 'admin', 'admin'), 'admin/admin is accepted');
-ok(!XBM::Passwd::verify($record, 'admin', 'nope'), 'another password is refused');
-ok(!XBM::Passwd::verify($record, 'root',  'admin'), 'another user is refused');
-ok(!XBM::Passwd::verify($record, 'admin', undef), 'an empty password is refused');
+ok(Xtrachain::Passwd::verify($record, 'admin', 'admin'), 'admin/admin is accepted');
+ok(!Xtrachain::Passwd::verify($record, 'admin', 'nope'), 'another password is refused');
+ok(!Xtrachain::Passwd::verify($record, 'root',  'admin'), 'another user is refused');
+ok(!Xtrachain::Passwd::verify($record, 'admin', undef), 'an empty password is refused');
 
-is(XBM::Passwd::ensure($file, 'admin')->{salt}, $record->{salt},
+is(Xtrachain::Passwd::ensure($file, 'admin')->{salt}, $record->{salt},
     'a second call keeps the record it found');
 
 # Windows (and the cygwin perl used to run the suite from one) derives the
@@ -55,14 +55,14 @@ if ($^O eq 'MSWin32' || $^O eq 'cygwin') {
 
 # ------------------------------------------------------------- a new password ---
 
-my $changed = XBM::Passwd::set_password($file, 'admin', 'S3cret-horse-9');
+my $changed = Xtrachain::Passwd::set_password($file, 'admin', 'S3cret-horse-9');
 ok(!$changed->{must_change}, 'setting a password clears the flag');
 unlike(slurp($file), qr/S3cret-horse-9/, 'the password is not stored in clear');
-ok(XBM::Passwd::verify($changed, 'admin', 'S3cret-horse-9'), 'the new password works');
-ok(!XBM::Passwd::verify($changed, 'admin', 'admin'), 'the default no longer does');
+ok(Xtrachain::Passwd::verify($changed, 'admin', 'S3cret-horse-9'), 'the new password works');
+ok(!Xtrachain::Passwd::verify($changed, 'admin', 'admin'), 'the default no longer does');
 
-is(scalar XBM::Passwd::load($file)->{user}, 'admin', 'load() reads the record back');
-ok(!defined XBM::Passwd::load(File::Spec->catfile($dir, 'missing.json')),
+is(scalar Xtrachain::Passwd::load($file)->{user}, 'admin', 'load() reads the record back');
+ok(!defined Xtrachain::Passwd::load(File::Spec->catfile($dir, 'missing.json')),
     'load() is undef when there is no file');
 
 # ------------------------------------------------ characters outside ASCII ---
@@ -70,35 +70,35 @@ ok(!defined XBM::Passwd::load(File::Spec->catfile($dir, 'missing.json')),
 # A password with characters outside ASCII has to round-trip whichever form it
 # arrives in: JSON::PP hands back characters, a browser sends UTF-8 bytes.
 my $unicode = "P\x{e4}ssw\x{f6}rd-long-\x{663}";
-my $wide    = XBM::Passwd::record('admin', $unicode);
-ok(XBM::Passwd::verify($wide, 'admin', $unicode),
+my $wide    = Xtrachain::Passwd::record('admin', $unicode);
+ok(Xtrachain::Passwd::verify($wide, 'admin', $unicode),
     'a UTF-8 password verifies as characters');
 my $bytes = $unicode;
 utf8::encode($bytes);
-ok(XBM::Passwd::verify($wide, 'admin', $bytes),
+ok(Xtrachain::Passwd::verify($wide, 'admin', $bytes),
     'and as the bytes a browser sends');
-ok(!XBM::Passwd::verify($wide, 'admin', 'psswrd'),
+ok(!Xtrachain::Passwd::verify($wide, 'admin', 'psswrd'),
     'while another password is refused');
 
 # ---------------------------------------------------------- password policy ---
 
-like(XBM::Passwd::problem('short'), qr/at least 10/, 'a short password is refused');
-like(XBM::Passwd::problem('admin123456'), qr/mix at least 3/,
+like(Xtrachain::Passwd::problem('short'), qr/at least 10/, 'a short password is refused');
+like(Xtrachain::Passwd::problem('admin123456'), qr/mix at least 3/,
     'a long but simple password is refused');
-like(XBM::Passwd::problem('lowercaseonly'), qr/mix at least 3/,
+like(Xtrachain::Passwd::problem('lowercaseonly'), qr/mix at least 3/,
     'one kind of character is not enough');
-ok(!defined XBM::Passwd::problem('Xtra-backup-2026'), 'a mixed password is accepted');
-like(XBM::Passwd::problem('admin'), qr/default password/, 'the default cannot be kept');
-like(XBM::Passwd::problem("two\nlines"), qr/line break/, 'a line break is refused');
-like(XBM::Passwd::problem(''), qr/empty/, 'an empty password is refused');
-like(XBM::Passwd::problem('x' x 2000), qr/1024/, 'an absurdly long password is refused');
-ok(!defined XBM::Passwd::problem($unicode), 'a non-ASCII password is allowed');
-ok(!defined XBM::Passwd::problem('long-enough-1'), 'a sensible password is accepted');
+ok(!defined Xtrachain::Passwd::problem('Xtra-backup-2026'), 'a mixed password is accepted');
+like(Xtrachain::Passwd::problem('admin'), qr/default password/, 'the default cannot be kept');
+like(Xtrachain::Passwd::problem("two\nlines"), qr/line break/, 'a line break is refused');
+like(Xtrachain::Passwd::problem(''), qr/empty/, 'an empty password is refused');
+like(Xtrachain::Passwd::problem('x' x 2000), qr/1024/, 'an absurdly long password is refused');
+ok(!defined Xtrachain::Passwd::problem($unicode), 'a non-ASCII password is allowed');
+ok(!defined Xtrachain::Passwd::problem('long-enough-1'), 'a sensible password is accepted');
 
 # -------------------------------------------------- the passwd CLI command ---
 
 my $conf = write_config($ws);
-my $cli  = File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xbm');
+my $cli  = File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xtrachain');
 my $in   = File::Spec->catfile($ws, 'password-in.txt');
 
 sub cli_passwd {
@@ -112,13 +112,13 @@ sub cli_passwd {
 }
 
 my ($rc, $out) = cli_passwd('cli-secret-1');
-is($rc, 0, 'xbm passwd exits 0') or diag $out;
+is($rc, 0, 'xtrachain passwd exits 0') or diag $out;
 like($out, qr/password updated for user admin/, 'and names the user');
 
-my $stored = XBM::Passwd::load(XBM::Passwd::path(
-    File::Spec->catdir($ws, 'backups', '.xbm')));
+my $stored = Xtrachain::Passwd::load(Xtrachain::Passwd::path(
+    File::Spec->catdir($ws, 'backups', '.xtrachain')));
 ok($stored, 'the command wrote the record the server reads');
-ok(XBM::Passwd::verify($stored, 'admin', 'cli-secret-1'), 'with the password it was given');
+ok(Xtrachain::Passwd::verify($stored, 'admin', 'cli-secret-1'), 'with the password it was given');
 ok(!$stored->{must_change}, 'and without the change flag');
 
 ($rc, $out) = cli_passwd('cli-secret-2', 'cli-secret-3');
@@ -142,14 +142,14 @@ like($help, qr/--user NAME/, 'and the option to set the login name');
 {
     my $state = File::Spec->catdir($ws, 'state-broken');
     File::Path::make_path($state) unless -d $state;
-    my $broken = XBM::Passwd::path($state);
+    my $broken = Xtrachain::Passwd::path($state);
     open my $fh, '>', $broken or die "cannot write $broken: $!\n";
     print {$fh} "not a record\n";
     close $fh;
 
     my $log    = StubLog->new;
-    my $config = XBM::Config->new({ backup_root => $ws, state_dir => $state }, $conf);
-    my $server = XBM::Server->new(config => $config, log => $log, assets => $ws);
+    my $config = Xtrachain::Config->new({ backup_root => $ws, state_dir => $state }, $conf);
+    my $server = Xtrachain::Server->new(config => $config, log => $log, assets => $ws);
 
     ok(!defined $server->credentials, 'a corrupt record yields no credentials');
     is(slurp($broken), "not a record\n", 'and is left exactly as it was');

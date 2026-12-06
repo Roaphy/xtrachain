@@ -5,9 +5,9 @@ use File::Spec ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBMTest qw(workspace new_backup slurp mock_calls read_json tick quiet);
-use XBM::Log ();
-use XBM::Run ();
+use XtrachainTest qw(workspace new_backup slurp mock_calls read_json tick quiet);
+use Xtrachain::Log ();
+use Xtrachain::Run ();
 
 my $ws = workspace();
 my $backup = new_backup($ws);
@@ -71,7 +71,7 @@ is($backup->find($inc->{name})->{name}, $inc->{name}, 'find() locates a backup b
 my @chunks = mock_calls();
 cmp_ok(scalar @chunks, '>=', 3, 'the mock xtrabackup was actually called');
 
-my $defaults_log = File::Spec->catfile($ENV{XBM_MOCK_STATE}, 'defaults.log');
+my $defaults_log = File::Spec->catfile($ENV{XTRACHAIN_MOCK_STATE}, 'defaults.log');
 my @used = -f $defaults_log ? split(/\n/, slurp($defaults_log)) : ();
 ok(scalar @used >= 3, 'every backup was handed a --defaults-file');
 my @outside = grep { index($_, $ENV{TMPDIR}) != 0 } @used;
@@ -81,7 +81,7 @@ my @left = grep { -e $_ } @used;
 is(scalar @left, 0, 'and every option file is deleted afterwards')
     or diag "left behind: @left";
 
-my @temp = glob(File::Spec->catfile($ENV{TMPDIR}, 'xbm-*'));
+my @temp = glob(File::Spec->catfile($ENV{TMPDIR}, 'xtrachain-*'));
 is(scalar @temp, 0, 'no temporary defaults file is left in the temp directory');
 
 my @password_in_argv = grep { /password=/ } @chunks;
@@ -98,7 +98,7 @@ is($meta->{type}, 'inc', 'and records its type');
 # xtrabackup writes a "Copying" note and then a "Done: Copying" echo for every
 # file it copies. The job log keeps the first line and drops the echo, so a
 # long chain does not double its log; nothing else is filtered, stderr stays.
-my $script = File::Spec->catfile($ENV{TMPDIR}, 'xbm-noisy-command');
+my $script = File::Spec->catfile($ENV{TMPDIR}, 'xtrachain-noisy-command');
 open my $sfh, '>', $script or die "cannot write $script: $!\n";
 print {$sfh} join("\n",
     '#!/bin/sh',
@@ -111,12 +111,12 @@ print {$sfh} join("\n",
 close $sfh;
 chmod 0755, $script;
 
-my $run_log = File::Spec->catfile($ENV{TMPDIR}, 'xbm-run.log');
-my $run_out = File::Spec->catfile($ENV{TMPDIR}, 'xbm-run.out');
+my $run_log = File::Spec->catfile($ENV{TMPDIR}, 'xtrachain-run.log');
+my $run_out = File::Spec->catfile($ENV{TMPDIR}, 'xtrachain-run.out');
 my $rc = quiet(sub {
     open my $save, '>&', \*STDOUT or die "cannot dup STDOUT: $!\n";
     open STDOUT, '>', $run_out or die "cannot write $run_out: $!\n";
-    my $code = XBM::Run->new(log => XBM::Log->new(file => $run_log))->run($script);
+    my $code = Xtrachain::Run->new(log => Xtrachain::Log->new(file => $run_log))->run($script);
     open STDOUT, '>&', $save or die "cannot restore STDOUT: $!\n";
     return $code;
 });
