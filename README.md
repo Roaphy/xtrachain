@@ -98,13 +98,58 @@ xtrachain --version        # xtrachain 0.2.4
 xtrachain --help
 ```
 
-### 3. MySQL backup user
+### 3. Backup user (MySQL or MariaDB)
+
+xtrabackup connects as this user: it locks tables, reads every schema and reads
+and writes the binary log, and a restore replays what it staged. The grants are
+almost the same on both servers; the administrative privilege is what differs.
+
+MySQL 8.0 / 8.4:
 
 ```sql
-CREATE USER 'backup'@'localhost' IDENTIFIED BY 'change-me';
-GRANT RELOAD, LOCK TABLES, PROCESS, REPLICATION CLIENT ON *.* TO 'backup'@'localhost';
+CREATE USER 'bck_user'@'localhost' IDENTIFIED BY 'P@ssw0rd@123';
+
+-- start clean when the account already exists
+REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'bck_user'@'localhost';
+
+-- read every schema, and take the backup lock
+GRANT SELECT, RELOAD, LOCK TABLES, SHOW DATABASES, REPLICATION CLIENT, PROCESS,
+      SHOW VIEW, TRIGGER, EVENT, EXECUTE ON *.* TO 'bck_user'@'localhost';
+
+-- what a restore of a staged chain touches
+GRANT INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER, REFERENCES
+      ON *.* TO 'bck_user'@'localhost';
+
+-- xtrabackup runs LOCK INSTANCE FOR BACKUP and reads the binlog coordinates
+GRANT BACKUP_ADMIN, BINLOG_ADMIN, SYSTEM_VARIABLES_ADMIN
+      ON *.* TO 'bck_user'@'localhost';
+
 FLUSH PRIVILEGES;
 ```
+
+MariaDB 10.x / 11.x:
+
+```sql
+CREATE USER 'bck_user'@'localhost' IDENTIFIED BY 'P@ssw0rd@123';
+
+REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'bck_user'@'localhost';
+
+GRANT SELECT, RELOAD, LOCK TABLES, SHOW DATABASES, REPLICATION CLIENT, PROCESS,
+      SHOW VIEW, TRIGGER, EVENT, EXECUTE ON *.* TO 'bck_user'@'localhost';
+
+GRANT INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER, REFERENCES
+      ON *.* TO 'bck_user'@'localhost';
+
+-- MariaDB has no BACKUP_ADMIN / SYSTEM_VARIABLES_ADMIN; SUPER covers them
+GRANT SUPER ON *.* TO 'bck_user'@'localhost';
+
+FLUSH PRIVILEGES;
+```
+
+The last grant in each block is the one that differs: MySQL 8.0–8.4 still accept
+`SUPER` but deprecate it in favour of the narrower dynamic privileges, while
+MariaDB has no `BACKUP_ADMIN`. Put the user you created in the config as
+`"user": "bck_user"`.
 
 ### 4. Configure
 
@@ -116,7 +161,7 @@ Edit `/etc/xtrachain/xtrachain.json`:
   "backup_root": "/var/backups/mysql",
   "datadir": "/var/lib/mysql",
   "defaults_file": "/etc/mysql/my.cnf",
-  "user": "backup",
+  "user": "bck_user",
   "log_file": "/var/log/xbm/xbm.log",
   "parallel": 2,
   "compress": "none",
@@ -514,9 +559,9 @@ record on this host; the next request uses it, no restart needed.
 `restore_roots`. `datadir is not empty`: pass `--force` or pick an empty
 directory.
 
-**Backups fail with access denied** — the MySQL user needs `RELOAD`,
-`LOCK TABLES`, `PROCESS` and `REPLICATION CLIENT`, and a password must be set in
-*Config* or in `MYSQL_PWD`. If the log still says `(using password: NO)`, the
+**Backups fail with access denied** — the backup user is missing a grant from
+step 3; `SHOW GRANTS FOR 'bck_user'@'localhost'` shows what it has. A password
+also has to be set in *Config* or in `MYSQL_PWD`. If the log still says `(using password: NO)`, the
 stored password cannot be decrypted because its key is unreadable by the service
 account:
 
