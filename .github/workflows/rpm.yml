@@ -1,7 +1,9 @@
 name: rpm
 
 # Builds the noarch RPM on every commit, so a release is one download away and
-# a broken spec or missing file cannot land unnoticed.
+# a broken spec or missing file cannot land unnoticed. The package is pure
+# perl, so the same spec builds for EL8 and EL9; each release is built inside
+# its own container and tagged with that release's dist.
 on:
   push:
   pull_request:
@@ -9,9 +11,13 @@ on:
 
 jobs:
   rpm:
-    name: build rpm
+    name: build rpm el${{ matrix.el }}
     runs-on: ubuntu-latest
-    container: rockylinux:9
+    strategy:
+      fail-fast: false
+      matrix:
+        el: ['8', '9']
+    container: rockylinux:${{ matrix.el }}
     steps:
       - name: Install the build tools
         run: |
@@ -97,6 +103,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: xtrachain-rpm
+          name: xtrachain-rpm-el${{ matrix.el }}
           path: rpmbuild/RPMS/noarch/xtrachain-*.rpm
           if-no-files-found: error

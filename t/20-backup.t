@@ -131,6 +131,16 @@ ok(!$created, 'a backup root that cannot be created is refused') or diag $@;
 like($@, qr/install -d -o xtrachain -g mysql/,
     'with the command that creates it for the service account');
 
+# A datadir this account cannot enter has to say which two commands fix it,
+# instead of letting xtrabackup fail with a bare "Permission denied".
+my $advice = $backup->datadir_access_advice('/mysql/data');
+like($advice, qr/usermod -aG mysql xtrachain/,
+    'the datadir advice adds the account to the datadir group');
+like($advice, qr{chmod 750 '/mysql/data'},
+    'and gives the directory the group permission it needs');
+like($advice, qr/systemctl restart xtrachain/,
+    'and says the service has to be restarted for the new group');
+
 my $run_log = File::Spec->catfile($ENV{TMPDIR}, 'xbm-run.log');
 my $run_out = File::Spec->catfile($ENV{TMPDIR}, 'xbm-run.out');
 my $rc = quiet(sub {

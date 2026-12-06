@@ -154,6 +154,8 @@ is($state->{config}{backup_root}, File::Spec->catdir($ws, 'backups'), 'and the b
 is(scalar @{ $state->{backups} }, 1, 'it lists the one backup');
 is($state->{backups}[0]{name}, $name, 'with its name');
 is($state->{backups}[0]{status}, 'ok', 'and its status');
+is($state->{backups}[0]{compress}, 'none', 'the row says the backup is not compressed');
+is($state->{backups}[0]{encrypt}, 'none', 'and not encrypted');
 unlike($body, qr/\Q$token\E/, 'the state never hands back the login token');
 ok(exists $state->{schedule}{next_inc_at}, 'and the schedule countdown');
 ok(!$state->{password_set}, 'no password is stored');
@@ -161,6 +163,9 @@ ok(!$state->{password_set}, 'no password is stored');
 ($status, $body) = request('GET', '/');
 is($status, 200, 'GET / serves the UI');
 like($body, qr/xtrachain/, 'and the page mentions the tool');
+like($body, qr/'Name', 'Type', 'Stored'/, 'the backups table has a column for how a backup was written');
+like($body, qr/className = 'tag zip'/, 'and a tag for a compressed row');
+like($body, qr/className = 'tag enc'/, 'and one for an encrypted row');
 
 ($status) = request('GET', '/nope');
 is($status, 404, 'an unknown path is a 404');
@@ -190,6 +195,27 @@ is($status, 422, 'an invalid config change is rejected without saving');
 
 ($status) = request('POST', '/api/config', '{}', 1);
 is($status, 200, 'an empty config change is accepted');
+
+# The UI's compression and encryption settings travel through the same
+# endpoint, and a value xtrabackup does not know is refused there too.
+my $chain_key = File::Spec->catfile($ws, 'chain.key');
+($status) = request('POST', '/api/config',
+    JSON::PP->new->encode({ encrypt => 'AES256', compress => 'zstd',
+        encrypt_key_file => $chain_key }), 1);
+is($status, 200, 'encryption and compression are saved from the UI');
+
+my (undef, $saved_body) = request('GET', '/api/state');
+my $saved = JSON::PP->new->utf8->decode($saved_body)->{config};
+is($saved->{encrypt}, 'AES256', 'the state reports the encryption algorithm');
+is($saved->{compress}, 'zstd', 'and the compressor');
+is($saved->{encrypt_key_file}, $chain_key, 'and the key file path');
+
+($status) = request('POST', '/api/config', JSON::PP->new->encode({ encrypt => 'AES9' }), 1);
+is($status, 422, 'an unknown encryption algorithm is refused');
+
+($status) = request('POST', '/api/config',
+    JSON::PP->new->encode({ encrypt => 'none', compress => 'none' }), 1);
+is($status, 200, 'encryption is turned off again');
 
 # ------------------------------------------------ job log download -------
 

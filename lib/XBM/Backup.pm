@@ -263,6 +263,7 @@ sub _backup_name {
 sub take_full {
     my ($self) = @_;
     $self->apply_password_env;
+    $self->check_datadir_access;
     my $cfg   = $self->config;
     my $name  = $self->_backup_name('full');
     my $stamp = substr $name, 0, 15;
@@ -300,6 +301,7 @@ sub take_full {
 sub take_incremental {
     my ($self) = @_;
     $self->apply_password_env;
+    $self->check_datadir_access;
     my $cfg = $self->config;
 
     if (my $why = $self->chain_state->full_required) {
@@ -373,7 +375,15 @@ sub record {
         backup_type => $cp->{backup_type},
         basedir  => $basedir,
         prepared => 0,
+        # What this backup was written with. A restore decrypts and unpacks it
+        # with these, not with whatever the config says by then: an operator may
+        # turn encryption or compression on or off between a full and its
+        # increments, and an old chain still has to open.
+        compress => $self->config->compress,
+        encrypt  => $self->config->encrypt,
     };
+    $meta->{encrypt_key_file} = $self->config->encrypt_key_file
+        if $self->config->encrypt ne 'none';
     $self->write_meta($dir, $meta);
     $self->log->info(sprintf '%s finished in %ds, %s, to_lsn %s',
         $name, $meta->{seconds}, human_size($meta->{bytes}), $meta->{to_lsn} // '?');
@@ -398,14 +408,11 @@ sub _prepare_dirs {
     $self->apply_password_env;
     my $cfg = $self->config;
 
-    if ($cfg->compress) {
-        for my $entry (@$chain) {
-            my $rc = $self->run->run(
-                $cfg->xtrabackup_bin, $self->defaults_args, '--decompress', '--remove-original',
-                '--target-dir=' . $entry->{dir},
-            );
-            return 1 if $rc != 0;
-        }
+    # Decrypt first, then decompress: xtrabackup compresses a file and encrypts
+    # the result, so the compressed name is what the encrypted file holds.
+    for my $entry (@$chain) {
+        return 1 if $self->decrypt_entry($entry) != 0;
+        return 1 if $self->decompress_entry($entry) != 0;
     }
 
     my @prepare = ($cfg->xtrabackup_bin, $self->defaults_args, '--prepare');
@@ -520,6 +527,21 @@ sub status {
     return 0;
 }
 
+# A full backup holds ibdata1, but --compress and --encrypt rename it:
+# ibdata1.zst, ibdata1.qp.xbcrypt and so on. Look for any of those names (and
+# for the redo log, which a real backup always carries) instead of only the
+# plain one, so a complete compressed or encrypted full is not called broken.
+sub has_system_tablespace {
+    my ($self, $dir) = @_;
+    return 0 unless -d $dir;
+    return 1 if -e File::Spec->catfile($dir, 'xtrabackup_logfile');
+
+    opendir my $dh, $dir or return 0;
+    my @hit = grep { /\Aibdata1(?:\.|\z)/ } readdir $dh;
+    closedir $dh;
+    return scalar @hit;
+}
+
 sub verify {
     my ($self, $name) = @_;
     if (!defined $name || $name eq '') {
@@ -557,8 +579,7 @@ sub verify {
         } elsif (defined $meta->{status} && $meta->{status} ne 'ok') {
             push @problems, "$item->{name}: recorded status is '$meta->{status}'";
         }
-        if (!-f File::Spec->catfile($item->{dir}, 'ibdata1')
-            && !-d File::Spec->catdir($item->{dir}, 'xtrabackup_logfile') && $item->{type} eq 'full') {
+        if ($item->{type} eq 'full' && !$self->has_system_tablespace($item->{dir})) {
             push @problems, "$item->{name}: ibdata1 is missing (incomplete full backup)";
         }
     }
@@ -1319,10 +1340,110 @@ sub tuning_args {
     my @args = $cfg->extra_args;
     push @args, '--parallel=' . $cfg->parallel if $cfg->parallel;
     if (length $cfg->compress && $cfg->compress ne 'none') {
-        push @args, '--compress';
+        push @args, '--compress=' . $cfg->compress;
         push @args, '--compress-threads=' . $cfg->parallel if $cfg->parallel;
     }
+    if ($cfg->encrypt ne 'none') {
+        # encrypt_key() creates the key file on first use and refuses one of the
+        # wrong length, so a bad key stops the backup before xtrabackup starts.
+        $cfg->encrypt_key;
+        push @args, '--encrypt=' . $cfg->encrypt;
+        push @args, '--encrypt-key-file=' . $cfg->encrypt_key_file;
+    }
     return @args;
+}
+
+# What an entry was written with. An entry from before this version has no
+# fields, and those backups are unencrypted, so only compress falls back to the
+# config (that is how 0.2.3 unpacked them).
+sub entry_encrypt {
+    my ($self, $entry) = @_;
+    my $alg = ($entry->{meta} || {})->{encrypt};
+    return (defined $alg && length $alg) ? $alg : 'none';
+}
+
+sub entry_encrypt_key_file {
+    my ($self, $entry) = @_;
+    my $file = ($entry->{meta} || {})->{encrypt_key_file};
+    return $file if defined $file && length $file;
+    return $self->config->encrypt_key_file;
+}
+
+sub entry_compress {
+    my ($self, $entry) = @_;
+    my $value = ($entry->{meta} || {})->{compress};
+    return $value if defined $value && length $value;
+    return $self->config->compress;
+}
+
+# Undo the backup-level encryption of one directory, with the key it was made
+# with. --remove-original leaves the plain files behind, which is what the
+# prepare step expects.
+sub decrypt_entry {
+    my ($self, $entry) = @_;
+    my $alg = $self->entry_encrypt($entry);
+    return 0 if $alg eq 'none';
+
+    my $key_file = $self->entry_encrypt_key_file($entry);
+    unless (-f $key_file && -r $key_file) {
+        die "$entry->{name} is encrypted ($alg), but its key file $key_file "
+            . "is not readable by this account\n";
+    }
+
+    $self->log->info("decrypting $entry->{name} ($alg)");
+    return $self->run->run(
+        $self->config->xtrabackup_bin, $self->defaults_args,
+        '--decrypt=' . $alg,
+        '--encrypt-key-file=' . $key_file,
+        '--remove-original',
+        '--target-dir=' . $entry->{dir},
+    );
+}
+
+sub decompress_entry {
+    my ($self, $entry) = @_;
+    my $compress = $self->entry_compress($entry);
+    return 0 unless defined $compress && length $compress && $compress ne 'none';
+
+    $self->log->info("decompressing $entry->{name} ($compress)");
+    return $self->run->run(
+        $self->config->xtrabackup_bin, $self->defaults_args,
+        '--decompress', '--remove-original',
+        '--target-dir=' . $entry->{dir},
+    );
+}
+
+# xtrabackup reads the datadir as this account. The service account gets in
+# through the mysql group, and a staging host usually has one of the two halves
+# missing: a datadir only its owner can enter, or an account added to the group
+# but never restarted. Both are named here instead of surfacing as a raw
+# "Permission denied" from xtrabackup halfway through a backup.
+sub datadir_access_advice {
+    my ($self, $datadir) = @_;
+    $datadir = $self->config->datadir unless defined $datadir && length $datadir;
+    $datadir = '/var/lib/mysql' unless defined $datadir && length $datadir;
+    return "the datadir $datadir is not readable by this account, so a backup cannot run;\n"
+        . "the service account must be in the datadir's group, and the group must be able\n"
+        . "to enter the directory:\n"
+        . "  usermod -aG mysql xtrachain\n"
+        . "  chown -R mysql:mysql '$datadir'\n"
+        . "  chmod 750 '$datadir'\n"
+        . "  systemctl restart xtrachain     # a new group is only seen by a new process\n";
+}
+
+sub check_datadir_access {
+    my $self = shift;
+    return 1 if $self->run->dry_run;
+
+    my $datadir = $self->config->datadir;
+    return 1 unless defined $datadir && length $datadir;
+
+    die "the configured datadir $datadir does not exist; point datadir at the "
+        . "MySQL data directory\n"
+        unless -d $datadir;
+
+    return 1 if -r $datadir && -x $datadir;
+    die $self->datadir_access_advice($datadir);
 }
 
 1;

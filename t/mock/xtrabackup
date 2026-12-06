@@ -13,7 +13,12 @@
 #     previous to_lsn;
 #   * --prepare applies an --incremental-dir (its to_lsn and its data file win)
 #     and marks the base "full-prepared" only when --apply-log-only is absent;
-#   * --copy-back refuses an unprepared target and copies the files.
+#   * --copy-back refuses an unprepared target and copies the files;
+#   * --compress renames every data file with its compressor's extension, and
+#     --encrypt then wraps that file as <name>.xbcrypt with the key in its first
+#     line, exactly the order the real binary writes them in. --decrypt checks
+#     the key and the algorithm, so a wrong key fails the way it would in
+#     production, and --decompress refuses to run while an .xbcrypt is left.
 #
 # Environment:
 #   XBM_MOCK_STATE      directory for the LSN counter and calls.log (required)
@@ -42,14 +47,24 @@ datadir=""
 incdir=""
 mode=""
 apply_only=0
+compress="none"
+encrypt=""
+keyfile=""
+remove_original=0
 
 for arg in "$@"; do
     case "$arg" in
         --backup)                mode=backup ;;
         --prepare)               mode=prepare ;;
         --decompress)            mode=decompress ;;
+        --decrypt=*)             mode=decrypt; encrypt="${arg#--decrypt=}" ;;
         --copy-back)             mode=copyback ;;
         --apply-log-only)        apply_only=1 ;;
+        --remove-original)       remove_original=1 ;;
+        --compress)              compress=quicklz ;;
+        --compress=*)            compress="${arg#--compress=}" ;;
+        --encrypt=*)             encrypt="${arg#--encrypt=}" ;;
+        --encrypt-key-file=*)    keyfile="${arg#--encrypt-key-file=}" ;;
         --defaults-file=*)       printf '%s\n' "${arg#--defaults-file=}" >> "$state/defaults.log" ;;
         --target-dir=*)          target="${arg#--target-dir=}" ;;
         --incremental-dir=*)     incdir="${arg#--incremental-dir=}" ;;
@@ -58,7 +73,7 @@ for arg in "$@"; do
     esac
 done
 
-printf '%s\n' "mode=$mode target=$target basedir=$basedir incdir=$incdir datadir=$datadir" \
+printf '%s\n' "mode=$mode target=$target basedir=$basedir incdir=$incdir datadir=$datadir compress=$compress encrypt=$encrypt" \
     >> "$state/calls.log"
 
 next_lsn() {
@@ -71,6 +86,23 @@ next_lsn() {
 value_of() {
     # value_of FILE KEY -> prints the value or nothing
     sed -n "s/^$2 *= *//p" "$1" 2>/dev/null | head -n 1
+}
+
+# The key on its own, without the trailing newline a shell would keep.
+read_key() {
+    [ -n "$keyfile" ] || fail_now "no --encrypt-key-file given"
+    [ -f "$keyfile" ] || fail_now "no key file $keyfile"
+    cat "$keyfile"
+}
+
+suffix_for() {
+    case "$1" in
+        zstd)    printf 'zst' ;;
+        quicklz) printf 'qp' ;;
+        lz4)     printf 'lz4' ;;
+        none)    printf '' ;;
+        *)       fail_now "unknown compressor $1" ;;
+    esac
 }
 
 if [ "$mode" = "backup" ]; then
@@ -97,6 +129,7 @@ if [ "$mode" = "backup" ]; then
     fi
     to=$(next_lsn)
 
+    # Checkpoints and info stay in clear, as the real binary leaves them.
     {
         printf 'backup_type = %s\n' "$([ -n "$basedir" ] && echo incremental || echo full)"
         printf 'from_lsn = %s\n' "$from"
@@ -108,12 +141,45 @@ if [ "$mode" = "backup" ]; then
         printf 'mock innodb system tablespace\n' > "$target/ibdata1"
     fi
 
+    # Compression first, then encryption over the compressed file.
+    if [ "$compress" != "none" ]; then
+        ext=$(suffix_for "$compress")
+        for f in "$target"/mock-data.txt "$target"/ibdata1; do
+            [ -f "$f" ] || continue
+            mv "$f" "$f.$ext" || fail_now "cannot compress $f"
+        done
+    fi
+
+    if [ -n "$encrypt" ]; then
+        key=$(read_key)
+        for f in "$target"/mock-data.txt* "$target"/ibdata1*; do
+            [ -f "$f" ] || continue
+            {
+                printf 'xbcrypt:%s:%s\n' "$encrypt" "$key"
+                cat "$f"
+            } > "$f.xbcrypt" || fail_now "cannot encrypt $f"
+            rm -f "$f"
+        done
+    fi
+
     printf 'completed OK!\n'
     exit 0
 fi
 
 if [ "$mode" = "prepare" ]; then
     [ -d "$target" ] || fail_now "no target directory $target"
+
+    # Preparing an encrypted or still-compressed backup is not possible, and the
+    # real binary fails too; saying so proves the decrypt/decompress order.
+    if ls "$target"/*.xbcrypt >/dev/null 2>&1; then
+        fail_now "encrypted files are still in $target; decrypt first"
+    fi
+    case "${compress}" in
+        none) ;;
+        *) [ -n "$(ls "$target"/*.zst "$target"/*.qp "$target"/*.lz4 2>/dev/null)" ] \
+               && fail_now "compressed files are still in $target; decompress first" || : ;;
+    esac
+
     cp_file="$target/xtrabackup_checkpoints"
     [ -f "$cp_file" ] || fail_now "no checkpoints in $target"
 
@@ -144,7 +210,41 @@ if [ "$mode" = "prepare" ]; then
     exit 0
 fi
 
+if [ "$mode" = "decrypt" ]; then
+    [ -d "$target" ] || fail_now "no target directory $target"
+    key=$(read_key)
+    found=0
+    for f in "$target"/*.xbcrypt; do
+        [ -f "$f" ] || continue
+        found=1
+        header=$(head -n 1 "$f")
+        got_alg=${header#xbcrypt:}
+        got_alg=${got_alg%%:*}
+        got_key=${header#xbcrypt:*:}
+        [ "$got_alg" = "$encrypt" ] \
+            || fail_now "$f was encrypted with ${got_alg:-nothing}, not $encrypt"
+        [ "$got_key" = "$key" ] \
+            || fail_now "the key in $keyfile is not the one $f was encrypted with"
+        tail -n +2 "$f" > "${f%.xbcrypt}" || fail_now "cannot write ${f%.xbcrypt}"
+        [ "$remove_original" = "1" ] && rm -f "$f"
+    done
+    [ "$found" = "1" ] || fail_now "no encrypted files in $target"
+    printf 'completed OK!\n'
+    exit 0
+fi
+
 if [ "$mode" = "decompress" ]; then
+    [ -d "$target" ] || fail_now "no target directory $target"
+    if ls "$target"/*.xbcrypt >/dev/null 2>&1; then
+        fail_now "decompress was asked to run before decrypt"
+    fi
+    found=0
+    for f in "$target"/*.zst "$target"/*.qp "$target"/*.lz4; do
+        [ -f "$f" ] || continue
+        found=1
+        mv "$f" "${f%.*}" || fail_now "cannot decompress $f"
+    done
+    [ "$found" = "1" ] || fail_now "no compressed files in $target"
     printf 'completed OK!\n'
     exit 0
 fi

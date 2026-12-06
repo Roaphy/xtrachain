@@ -8,7 +8,7 @@ use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
 use XBM::Config;
 use XBM::Crypto;
-use XBMTest qw(workspace write_config write_json read_json slurp);
+use XBMTest qw(workspace write_config write_json read_json slurp new_config);
 
 my $ws = workspace();
 
@@ -43,6 +43,34 @@ if ($listener) {
 
 my $explicit = XBM::Config->load(write_config($ws, socket => '/run/mysqld/mysqld.sock'));
 is($explicit->socket, '/run/mysqld/mysqld.sock', 'a configured socket wins');
+
+# ------------------------------------------------- compress and encrypt -----
+
+# Both settings are handed to xtrabackup, so only the values it documents are
+# accepted: a typo has to fail the save, not a backup later on.
+is(new_config($ws)->compress, 'none', 'compression is off by default');
+is(new_config($ws)->encrypt, 'none', 'so is encryption');
+is(new_config($ws, compress => 'zstd')->compress, 'zstd', 'zstd is accepted');
+is(new_config($ws, compress => 'lz4')->compress, 'lz4', 'lz4 is accepted');
+is(new_config($ws, compress => '')->compress, 'none', 'an empty value means none');
+is(new_config($ws, compress => 'quicklz')->compress, 'zstd',
+    'the quicklz that XtraBackup 8.0 removed becomes zstd');
+ok(!eval { new_config($ws, compress => 'gzip'); 1 }, 'an unknown compressor is refused');
+like($@, qr/compress must be one of none, zstd or lz4/,
+    'and the error lists the allowed values');
+
+is(new_config($ws, encrypt => 'AES256')->encrypt, 'AES256', 'AES256 is accepted');
+is(new_config($ws, encrypt => 'aes128')->encrypt, 'AES128', 'the algorithm is accepted in any case');
+is(new_config($ws, encrypt => '')  ->encrypt, 'none', 'an empty algorithm means none');
+ok(!eval { new_config($ws, encrypt => 'AES'); 1 }, 'an unknown algorithm is refused');
+like($@, qr/encrypt must be one of none, AES128, AES192 or AES256/,
+    'and the error lists the allowed algorithms');
+
+is(new_config($ws, encrypt => 'AES256')->encrypt_key_file,
+    File::Spec->catfile($ws, 'xtrachain-backup.key'),
+    'the backup key sits beside the config by default');
+is(new_config($ws, encrypt => 'AES256', encrypt_key_file => '/etc/xtrachain/chain.key')->encrypt_key_file,
+    '/etc/xtrachain/chain.key', 'a configured key file wins');
 
 # A host whose my.cnf already names the socket: xtrabackup is told to read that
 # file, so the same value is used instead of xtrabackup's own fixed default.

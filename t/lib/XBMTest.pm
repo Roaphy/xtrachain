@@ -75,6 +75,7 @@ sub write_config {
         log_file       => File::Spec->catfile($dir, 'xbm.log'),
         parallel       => 1,
         compress       => 'none',
+        encrypt        => 'none',
         extra_args     => [],
         schedule       => { enabled => 1, inc_every_minutes => 15, full_every_days => 1 },
         retention      => { full_backups => 3 },

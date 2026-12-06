@@ -8,6 +8,8 @@
   "log_file": "/var/log/xbm/xbm.log",
   "parallel": 2,
   "compress": "none",
+  "encrypt": "none",
+  "encrypt_key_file": "",
   "extra_args": ["--no-version-check"],
   "schedule": {
     "enabled": true,

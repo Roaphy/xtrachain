@@ -1,5 +1,5 @@
 Name:           xtrachain
-Version:        1.1.3
+Version:        0.2.4
 Release:        1%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
@@ -7,6 +7,8 @@ License:        MIT
 URL:            https://github.com/Roaphy/xtrachain
 Source0:        %{name}-%{version}.tar.gz
 
+# Builds on EL8 and EL9 alike: noarch, core perl only, and every Requires below
+# is a package both releases carry.
 BuildArch:      noarch
 BuildRequires:  tar
 BuildRequires:  gzip
@@ -22,6 +24,10 @@ Requires:       perl(JSON::PP)
 Requires:       perl(Digest::SHA)
 Requires:       perl(MIME::Base64)
 Requires:       openssl
+# xtrabackup's --compress/--decompress uses these two tools; without them a
+# compressed chain cannot be unpacked, and the error names neither.
+Requires:       zstd
+Requires:       lz4
 # the dedicated account and the one-command sudo rule
 Requires:       shadow-utils
 Requires:       sudo
@@ -188,7 +194,21 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
-* Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.3-1
+* Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.4-1
+- Backups can be encrypted with xtrabackup's own encryption: none, AES128,
+  AES192 or AES256, using a key file that is created on first use.
+- Every backup records its algorithm and key file, and a restore decrypts with
+  those before decompressing, so an encrypted, compressed chain opens again.
+- Compression is passed as the chosen algorithm, zstd or lz4 as XtraBackup 8.0
+  has them, and a config that still says quicklz is read as zstd.
+- Validate no longer calls a compressed or encrypted full backup incomplete
+  because ibdata1 has a different name.
+- A backup now checks that the service account can read the datadir, and names
+  usermod -aG mysql xtrachain and chmod 750 when it cannot.
+- Every backup row has a Stored column: plain, or the compressor and cipher it
+  was written with, read from that backup's own metadata.
+- The package builds for RHEL 8 as well as RHEL 9, and CI builds both.
+* Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.3-1
 - A restore no longer needs a sudoers rule that names one datadir: the packaged
   helper moves the datadir aside and gives the restored files to the configured
   owner, checking both, so another datadir or owner needs no edit.
@@ -198,7 +218,7 @@ systemctl daemon-reload >/dev/null 2>&1 || :
   directory to the service account instead of failing with "Permission denied".
 - The README install is a shorter numbered list, installs perl, and shows the
   offline dnf localinstall step.
-* Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.2-1
+* Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.2-1
 - Restore moves the live datadir aside with the packaged helper instead of
   failing at "Permission denied"; validate checks that it can.
 - Every backup row has a small download icon for that backup's own job log.
@@ -208,25 +228,25 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 - Notices for backup, validate and restore; sign-in page with a session
   cookie; password rule; stored UI password; ui.hosts; service account and
   the xtrachain command.
-* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-11
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.1-11
 - An upgrade now adds the restore's datadir rule to an existing
   /etc/sudoers.d/xtrachain instead of leaving it in an unread .rpmnew file,
   which is why the previous package could still fail a restore after installing.
-* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-10
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.1-10
 - A restore no longer dies at "Permission denied" moving the live datadir
   aside: the package ships /usr/libexec/xtrachain-datadir and allows exactly
   that move in /etc/sudoers.d/xtrachain.
 - Validation now says whether the datadir can be replaced, so a chain that
   passes validation is one that can also be restored.
 - Restores announce their result over the page, like backups.
-* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-9
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.1-9
 - A new UI password must be at least 10 characters and mix three of lower
   case, upper case, digits and symbols; admin123 is no longer accepted.
 - A password change hands back a session, so the UI opens straight away
   instead of asking anyone to sign in again.
 - Backup and validation results appear as notices over the page: green when a
   job finished, red when it failed, cleared on their own.
-* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-8
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.1-8
 - The UI signs in on its own page instead of the browser's credential dialog.
   A form post sets an HttpOnly session cookie for 12 hours, so changing the
   password no longer leaves the browser asking for credentials it does not
@@ -234,7 +254,7 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 - A page opened without a session redirects to /login, and the API answers 401
   without WWW-Authenticate, so no dialog appears over the UI.
 
-* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-7
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.1-7
 - The UI password is hashed as UTF-8 bytes, so a password with characters
   outside ASCII can be set and then used. Before, a Latin-1 character made a
   record nothing could match, and a character above U+00FF failed with a Perl
@@ -242,7 +262,7 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 - A password that cannot be saved is reported in the page, and the detail goes
   to the service log instead of printing a Perl message with its file and line.
 
-* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-6
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.1-6
 - Fix the ownership of the UI password file after `xtrachain passwd` runs as
   root: a misplaced ternary made the chown act on the wrong thing, so the
   service could not read the record.
@@ -250,12 +270,12 @@ systemctl daemon-reload >/dev/null 2>&1 || :
   default admin/admin; it logs the problem and refuses the login until the file
   is fixed or reset with `xtrachain passwd`.
 
-* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-5
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.1-5
 - `xtrachain passwd` and the other commands find the packaged config in
   /etc/xtrachain/xtrachain.json without -c, so setting the UI password from a
   shell works the way the README says.
 
-* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-4
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.1-4
 - The web UI login is a stored password instead of a generated token: a fresh
   install starts as admin/admin and every request but the change form is
   refused until that is replaced, so the first sign-in sets one. The password
@@ -263,18 +283,18 @@ systemctl daemon-reload >/dev/null 2>&1 || :
   (mode 0600), never in the config and never in clear, and `xtrachain passwd`
   sets or resets it from a shell.
 
-* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-3
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.1-3
 - The UI is reachable again when ui.bind is 0.0.0.0: the Host header is now
   accepted for an IP address of the machine, and ui.hosts lists the DNS names
   the UI is served under.
 
-* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-2
-- Rebuild of 1.1.1: an upgrade now also fixes the ownership of the job state
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.1-2
+- Rebuild of 0.2.1: an upgrade now also fixes the ownership of the job state
   directory and of the encrypted-password key, so the service account can read
   its password and write its logs after the switch away from mysql.
 - `xtrachain --version` names the command that was run.
 
-* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-1
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.1-1
 - The service runs as its own xtrachain account (member of mysql) instead of
   mysql, and ships /etc/sudoers.d/xtrachain so the ownership change and the
   restart after a restore work without a password prompt; a failed command now
@@ -283,7 +303,7 @@ systemctl daemon-reload >/dev/null 2>&1 || :
   `xtrachain --help` work.
 - The Job log panel can download the whole log of the job it shows.
 
-* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.0-1
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.0-1
 - The UI asks for a login, validates Host/Origin, keeps restores inside
   restore_roots and writes config, keys and job logs with private modes.
 - Backups are listed ten a page, the table is no longer rebuilt on every poll,
@@ -291,6 +311,6 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 - Ships as an RPM: code under /opt/xtrachain, /usr/bin/xbm as a wrapper, a
   hardened systemd unit and /etc/xtrachain/xtrachain.json as a config file.
 
-* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.0.0-1
+* Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 0.1.0-1
 - First package: CLI, web UI, scheduler, encrypted password storage, restore
   with bounded targets and chain reset, optional MySQL restart after restore.

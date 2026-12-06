@@ -43,13 +43,36 @@ sub new {
 
     $data->{xtrabackup_bin} = 'xtrabackup'
         unless defined $data->{xtrabackup_bin} && length $data->{xtrabackup_bin};
-    for my $key (qw(datadir defaults_file user log_file compress)) {
+    for my $key (qw(datadir defaults_file user log_file compress encrypt encrypt_key_file)) {
         $data->{$key} = '' unless defined $data->{$key};
     }
 
     if (defined $data->{parallel} && $data->{parallel} !~ /\A\d+\z/) {
         die "parallel must be a whole number\n";
     }
+
+    # The two settings below end up on xtrabackup's command line, so an allowed
+    # value is checked here: a typo has to stop the save, not a backup hours
+    # later when nobody is looking. An empty value means the feature is off.
+    my %COMPRESS = map { $_ => 1 } qw(none zstd lz4);
+    my $compress = lc $data->{compress};
+    $compress = 'none' unless length $compress;
+    # XtraBackup 8.0 removed quicklz (--compress=quicklz is an error there), and
+    # the old README offered it. A config that still carries it moves to zstd
+    # instead of refusing to start; no 8.0 backup can be quicklz, so nothing on
+    # disk is affected.
+    $compress = 'zstd' if $compress eq 'quicklz';
+    die "compress must be one of none, zstd or lz4\n"
+        unless $COMPRESS{$compress};
+    $data->{compress} = $compress;
+
+    my %ENCRYPT = map { $_ => 1 } qw(none AES128 AES192 AES256);
+    my $encrypt = lc $data->{encrypt};
+    $encrypt = 'none' unless length $encrypt;
+    $encrypt = uc $encrypt unless $encrypt eq 'none';
+    die "encrypt must be one of none, AES128, AES192 or AES256\n"
+        unless $ENCRYPT{$encrypt};
+    $data->{encrypt} = $encrypt;
 
     my $extra = $data->{extra_args};
     if (defined $extra) {
@@ -177,6 +200,7 @@ sub restore_roots {
 sub log_file           { $_[0]{log_file} }
 sub parallel           { $_[0]{parallel} }
 sub compress           { $_[0]{compress} }
+sub encrypt            { $_[0]{encrypt} }
 sub extra_args         { @{ $_[0]{extra_args} } }
 sub retention          { $_[0]{retention} || {} }
 
@@ -286,7 +310,97 @@ sub state_dir {
         : File::Spec->catdir($self->backup_root, '.xbm');
 }
 
-# Where the encryption key lives: beside the config by default, mode 0600.
+# Where the backup encryption key lives: beside the config by default, mode
+# 0600. A full backup and every increment of it are read with this one file.
+sub encrypt_key_file {
+    my $self = shift;
+    my $file = $self->{encrypt_key_file};
+    return $file if defined $file && length $file;
+    return File::Spec->catfile(File::Basename::dirname($self->path),
+        'xtrachain-backup.key');
+}
+
+# The key has to be exactly as long as the algorithm's block, and a trailing
+# newline makes it the wrong size, so the file is written without one and read
+# back the same way. A missing file is created once, there and then: an operator
+# who turned encryption on must not lose the key to a forgotten setup step.
+sub encrypt_key {
+    my $self = shift;
+    return $self->{_encrypt_key} if exists $self->{_encrypt_key};
+
+    my $algorithm = $self->encrypt;
+    die "encryption is off, so there is no backup key\n"
+        unless defined $algorithm && $algorithm ne 'none';
+
+    my $want = $self->encrypt_key_length;
+    my $file = $self->encrypt_key_file;
+    $self->_write_encrypt_key($file, $want) unless -e $file;
+
+    die "the backup encryption key file $file does not exist; create it with\n"
+        . "  openssl rand -hex $want > '$file'   # then chmod 600 '$file'\n"
+        unless -f $file;
+
+    open my $fh, '<', $file
+        or die "cannot read the backup encryption key file $file: $!\n";
+    binmode $fh;
+    my $key = do { local $/; <$fh> };
+    close $fh;
+    $key = '' unless defined $key;
+    $key =~ s/[\r\n]+\z//;
+
+    if (length $key != $want) {
+        die sprintf "the backup encryption key file %s holds %d characters, "
+            . "but %s needs exactly %d;\nuse another file (encrypt_key_file) "
+            . "or restore this one -- changing it makes the encrypted backups "
+            . "unreadable\n",
+            $file, length $key, $algorithm, $want;
+    }
+
+    return $self->{_encrypt_key} = $key;
+}
+
+sub encrypt_key_length {
+    my $self = shift;
+    my $algorithm = $self->encrypt;
+    my %length = (AES128 => 16, AES192 => 24, AES256 => 32);
+    return $length{$algorithm}
+        if defined $algorithm && defined $length{$algorithm};
+    die "cannot use encrypt=" . (defined $algorithm && length $algorithm ? $algorithm : '?')
+        . ": no key length is known for it\n";
+}
+
+# A fresh key, printed in the file with no trailing newline.
+sub _write_encrypt_key {
+    my ($self, $file, $want) = @_;
+
+    open my $rand, '<', '/dev/urandom'
+        or die "cannot read /dev/urandom to create the backup key: $!\n";
+    binmode $rand;
+    my $raw = '';
+    my $got = read($rand, $raw, 128);
+    close $rand;
+    die "cannot read /dev/urandom to create the backup key\n"
+        unless defined $got && $got >= $want;
+
+    # The key becomes one line of printable text, one character per byte of
+    # entropy, so a key file can be copied by hand and cannot be mangled by a
+    # shell or an editor that dislikes raw bytes.
+    my $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    my $key = join '', map { substr $alphabet, ord($_) % length($alphabet), 1 }
+        split //, substr($raw, 0, $want);
+
+    my $dir = File::Basename::dirname($file);
+    File::Path::make_path($dir) unless -d $dir;
+    my $tmp = "$file.tmp";
+    open my $fh, '>', $tmp or die "cannot write $tmp: $!\n";
+    binmode $fh;
+    print {$fh} $key;
+    close $fh;
+    chmod 0600, $tmp;
+    rename $tmp, $file or die "cannot replace $file: $!\n";
+    return 1;
+}
+
 sub password_key_file {
     my $self = shift;
     my $file = $self->{password_key_file};

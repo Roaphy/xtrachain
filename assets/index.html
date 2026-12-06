@@ -61,6 +61,8 @@
   tr:last-child td { border-bottom: 0; }
   .tag { font-size: 11.5px; padding: 2px 7px; border-radius: 5px; background: #21262d; color: var(--muted); }
   .tag.full { color: #79c0ff; } .tag.inc { color: #d2a8ff; }
+  .tag.zip { color: #7ee787; } .tag.enc { color: var(--warn); }
+  .tag + .tag { margin-left: 4px; }
   .pager { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
   .pager .muted { margin-right: auto; font-size: 12.5px; }
   .tag.ok { color: var(--accent); } .tag.failed { color: var(--bad); }
@@ -257,11 +259,23 @@
         <div class="field"><label for="c-compress">Compression</label>
           <select id="c-compress">
             <option value="none">none</option>
-            <option value="quicklz">quicklz</option>
             <option value="zstd">zstd</option>
+            <option value="lz4">lz4</option>
           </select></div>
         <div class="field"><label for="c-stage_root">Staging dir</label>
           <input type="text" id="c-stage_root" placeholder="(default: backup_root/.stage)"></div>
+      </div>
+      <div class="row">
+        <div class="field"><label for="c-encrypt">Backup encryption</label>
+          <select id="c-encrypt">
+            <option value="none">none</option>
+            <option value="AES128">AES128</option>
+            <option value="AES192">AES192</option>
+            <option value="AES256">AES256</option>
+          </select></div>
+        <div class="field"><label for="c-encrypt_key_file">Encryption key file</label>
+          <input type="text" id="c-encrypt_key_file"
+                 placeholder="(default: xtrachain-backup.key beside the config)"></div>
       </div>
       <div class="field"><label for="c-extra_args">Extra xtrabackup args (comma separated)</label>
         <input type="text" id="c-extra_args" placeholder="--no-version-check"></div>
@@ -482,7 +496,7 @@ function renderBackups() {
   const table = document.createElement('table');
   const head = document.createElement('thead');
   const hr = document.createElement('tr');
-  for (const label of ['Name', 'Type', 'Time', 'Size', 'To LSN', 'Status', 'Prepared', 'Log', '']) {
+  for (const label of ['Name', 'Type', 'Stored', 'Time', 'Size', 'To LSN', 'Status', 'Prepared', 'Log', '']) {
     const th = document.createElement('th');
     th.textContent = label;
     hr.appendChild(th);
@@ -501,7 +515,8 @@ function renderBackups() {
   // poll throws away the button under the reader's cursor, so a click can be
   // lost: render only when the rows or the page actually changed.
   const key = backupPage + '|' + rows
-    .map((b) => [b.name, b.type, b.status, b.size, b.time, b.to_lsn, b.prepared, b.log].join(':'))
+    .map((b) => [b.name, b.type, b.status, b.size, b.time, b.to_lsn, b.prepared, b.log,
+      b.compress, b.encrypt].join(':'))
     .join('|');
   if (key === backupKey) return;
   backupKey = key;
@@ -521,6 +536,34 @@ function renderBackups() {
     tag.textContent = b.type;
     type.appendChild(tag);
     tr.appendChild(type);
+
+    // What the backup was written with: plain, or a compressor and/or cipher.
+    // The values come from the backup's own manager.json, not the current
+    // config, so an old row keeps saying how it really is on disk.
+    const stored = document.createElement('td');
+    stored.style.whiteSpace = 'nowrap';
+    const zip = b.compress && b.compress !== 'none' ? b.compress : '';
+    const enc = b.encrypt && b.encrypt !== 'none' ? b.encrypt : '';
+    if (!zip && !enc) {
+      stored.className = 'muted';
+      stored.textContent = 'plain';
+    } else {
+      if (zip) {
+        const z = document.createElement('span');
+        z.className = 'tag zip';
+        z.textContent = zip;
+        z.title = 'compressed with ' + zip;
+        stored.appendChild(z);
+      }
+      if (enc) {
+        const e = document.createElement('span');
+        e.className = 'tag enc';
+        e.textContent = enc;
+        e.title = 'encrypted with ' + enc;
+        stored.appendChild(e);
+      }
+    }
+    tr.appendChild(stored);
 
     const when = document.createElement('td');
     when.className = 'mono';
@@ -636,6 +679,8 @@ function fillForm() {
   $('c-user').value = c.user || '';
   $('c-parallel').value = c.parallel || '';
   $('c-compress').value = c.compress || 'none';
+  $('c-encrypt').value = c.encrypt || 'none';
+  $('c-encrypt_key_file').value = c.encrypt_key_file || '';
   $('c-stage_root').value = c.stage_root || '';
   $('c-extra_args').value = (c.extra_args || []).join(', ');
   $('c-full_backups').value = c.retention.full_backups ?? '';
@@ -881,6 +926,8 @@ $('btn-save').onclick = async () => {
     socket: $('c-socket').value.trim(),
     user: $('c-user').value.trim(),
     compress: $('c-compress').value,
+    encrypt: $('c-encrypt').value,
+    encrypt_key_file: $('c-encrypt_key_file').value.trim(),
     stage_root: $('c-stage_root').value.trim(),
     datadir_owner: $('c-datadir_owner').value.trim(),
     mysql_restart_command: $('c-mysql_restart_command').value.trim(),

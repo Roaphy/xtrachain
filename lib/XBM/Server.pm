@@ -32,7 +32,7 @@ sub new {
         config             => $config,
         log                => $args{log},
         assets             => $args{assets},
-        version            => $args{version} || '1.1.3',
+        version            => $args{version} || '0.2.4',
         bind               => $args{bind},
         port               => $args{port},
         schedule_enabled   => defined $args{schedule} ? ($args{schedule} ? 1 : 0) : 1,
@@ -998,7 +998,8 @@ sub api_config {
     delete $raw{password_env};   # obsolete: the password itself is stored encrypted
 
     for my $key (qw(backup_root datadir defaults_file socket user log_file
-                    xtrabackup_bin compress stage_root state_dir datadir_owner)) {
+                    xtrabackup_bin compress encrypt encrypt_key_file stage_root
+                    state_dir datadir_owner)) {
         next unless exists $json->{$key};
         $raw{$key} = $json->{$key};
     }
@@ -1104,6 +1105,13 @@ sub state {
             to_lsn     => $entry->{checkpoints}{to_lsn},
             from_lsn   => $entry->{checkpoints}{from_lsn},
             prepared   => $meta->{prepared} ? 1 : 0,
+            # How this backup was written, so the row can say plain, compressed
+            # or encrypted without opening the job log. A backup from before
+            # these settings existed has neither field and is plain.
+            compress   => (defined $meta->{compress} && length $meta->{compress})
+                ? $meta->{compress} : 'none',
+            encrypt    => (defined $meta->{encrypt} && length $meta->{encrypt})
+                ? $meta->{encrypt} : 'none',
             log        => ($log_path && -f $log_path) ? 1 : 0,
             started    => $meta->{started},
             seconds    => $meta->{seconds},
@@ -1138,6 +1146,9 @@ sub state {
             xtrabackup_bin => $config->xtrabackup_bin,
             parallel       => $config->parallel,
             compress       => $config->compress,
+            # the path only: the key itself never leaves the server
+            encrypt        => $config->encrypt,
+            encrypt_key_file => $config->encrypt_key_file,
             extra_args     => [ $config->extra_args ],
             retention      => {
                 full_backups => $config->retention->{full_backups},

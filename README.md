@@ -17,6 +17,7 @@ What it does:
 - full and incremental backups, with the chain checked by LSN before it is used;
 - **Validate**: prepares a copy of a chain and proves it is restorable;
 - **Restore** by backup name or by time (the nearest backup wins);
+- optional compression (`zstd`, `lz4`) and AES encryption of a chain;
 - retention (keep N chains, delete older than N days);
 - scheduler: an incremental every 15 minutes, a full every 7 days;
 - encrypted MySQL password in the config;
@@ -26,7 +27,7 @@ What it does:
 
 ## Requirements
 
-- RHEL, Rocky Linux, AlmaLinux or Oracle Linux 9
+- RHEL, Rocky Linux, AlmaLinux or Oracle Linux 8 or 9
 - Percona XtraBackup 8.0 or 8.4
 - MySQL or Percona Server 8.0/8.4 on the same host
 - Perl 5.26 or newer (`dnf install -y perl`)
@@ -56,15 +57,19 @@ Online:
 
 ```bash
 cd /tmp
-curl -fLO https://github.com/Roaphy/xtrachain/releases/download/v1.1.3/xtrachain-rpm.zip
+curl -fLO https://github.com/Roaphy/xtrachain/releases/download/0.2.4/xtrachain-rpm.zip
 python3 -m zipfile -e xtrachain-rpm.zip .
-dnf -y install ./xtrachain-1.1.3-1.el9.noarch.rpm
+dnf -y install ./xtrachain-0.2.4-1.el9.noarch.rpm     # el8 on RHEL 8
 ```
+
+The package is noarch perl, so the release carries one build per major release:
+`xtrachain-0.2.4-1.el9.noarch.rpm` and `xtrachain-0.2.4-1.el8.noarch.rpm`. Take
+the `el8` one on RHEL, Rocky, Alma or Oracle Linux 8.
 
 Offline, with the RPM already copied to the host:
 
 ```bash
-dnf -y localinstall ./xtrachain-1.1.3-1.el9.noarch.rpm
+dnf -y localinstall ./xtrachain-0.2.4-1.el9.noarch.rpm     # el8 on RHEL 8
 ```
 
 `dnf install ./file.rpm`, `dnf upgrade ./file.rpm` and `dnf localinstall ./file.rpm`
@@ -87,7 +92,7 @@ It creates the system account `xtrachain` (member of the `mysql` group) and does
 not start the service.
 
 ```bash
-xtrachain --version        # xtrachain 1.1.3
+xtrachain --version        # xtrachain 0.2.4
 xtrachain --help
 ```
 
@@ -113,6 +118,8 @@ Edit `/etc/xtrachain/xtrachain.json`:
   "log_file": "/var/log/xbm/xbm.log",
   "parallel": 2,
   "compress": "none",
+  "encrypt": "none",
+  "encrypt_key_file": "",
   "extra_args": ["--no-version-check"],
   "schedule": { "enabled": true, "inc_every_minutes": 15, "full_every_days": 7 },
   "retention": { "full_backups": 3, "max_age_days": 14 },
@@ -141,6 +148,27 @@ service account; the package only prepares its own default:
 
 ```bash
 install -d -o xtrachain -g mysql -m 0750 /data/backups/mysql
+```
+
+#### The datadir has to be readable by the service account
+
+Backups are read as `xtrachain`, not as `mysql`. The package puts the account in
+the `mysql` group; the datadir has to let that group in as well. On a host whose
+datadir is, say, `/mysql/data`:
+
+```bash
+sudo usermod -aG mysql xtrachain     # the package already does this
+sudo chown -R mysql:mysql /mysql/data
+sudo chmod 750 /mysql/data           # owner rwx, group r-x, others none
+sudo systemctl restart xtrachain     # a new group is only seen by a new process
+```
+
+`700` on the datadir locks everyone but `mysql` out, so a backup stops with a
+message naming these commands. Check it from the service account:
+
+```bash
+sudo -u xtrachain test -r /mysql/data/mysql.ibd \
+  && echo "the service account can read the datadir"
 ```
 
 Keep the file readable by the service account only:
@@ -254,7 +282,10 @@ is restorable.
 ## The service account and sudo
 
 The service runs as `xtrachain`, not `root` and not `mysql`. It is a member of
-the `mysql` group, which is enough to read the datadir.
+the `mysql` group, which is enough to read the datadir when the directory is
+`750` and owned by `mysql:mysql` (step 4). A host where the datadir is still
+`700` stops a backup with the `usermod` and `chmod 750` commands in the job
+log, so nothing has to be guessed from a bare "Permission denied".
 
 A restore replaces the datadir under a running server, so two steps need root:
 moving the old datadir aside (the directory above it belongs to root), and
@@ -317,7 +348,9 @@ restarted and prints the command to run.
 | `socket` | `my.cnf`, else `<datadir>/mysql.sock` | MySQL socket; `mysql -Nse 'select @@socket'` |
 | `log_file` | `/var/log/xbm/xbm.log` | service log |
 | `parallel` | `2` | xtrabackup threads |
-| `compress` | `none` | `none`, `quicklz`, `zstd`, `lz4` |
+| `compress` | `none` | `none`, `zstd`, `lz4` |
+| `encrypt` | `none` | `none`, `AES128`, `AES192`, `AES256` |
+| `encrypt_key_file` | `xtrachain-backup.key` beside the config | the raw key file, one line, mode `600` |
 | `extra_args` | `[]` | extra xtrabackup arguments |
 | `stage_root` | `backup_root/.stage` | staging copies for validate/restore |
 | `state_dir` | `backup_root/.xbm` | schedule, job history, job logs, UI token |
@@ -337,6 +370,35 @@ restarted and prints the command to run.
 | `ui.user` | `admin` | login name a fresh install starts with |
 | `ui.auth_token` | — | fixed login password; overrides the stored record |
 
+### Backup encryption
+
+`encrypt` turns on xtrabackup's own backup encryption, for the full backup and
+every increment. It works together with compression:
+
+```json
+"compress": "zstd",
+"encrypt": "AES256",
+"encrypt_key_file": "/etc/xtrachain/xtrachain-backup.key"
+```
+
+The key file is created on the first encrypted backup: exactly as many
+characters as the algorithm needs (`16`, `24` or `32`) and no trailing newline,
+because a line ending makes the key the wrong size and xtrabackup refuses it.
+Point `encrypt_key_file` at a file you already manage to use your own key.
+
+A backup records the algorithm and the key file it was written with, so an old
+chain still opens after the setting changes, and a restore decrypts before it
+decompresses. **Keep a copy of the key elsewhere**: without it the encrypted
+backups cannot be read, and `validate` says so before anything is restored.
+
+```bash
+sudo cat /etc/xtrachain/xtrachain-backup.key     # store this somewhere else
+```
+
+The package requires `zstd` and `lz4`, the two compressors XtraBackup 8.0 has,
+so a restore can always unpack a chain. XtraBackup 8.0 removed `quicklz`, so a
+config that still says `compress: quicklz` is read as `zstd` instead of failing.
+
 ---
 
 ## Update
@@ -345,7 +407,7 @@ restarted and prints the command to run.
 cd /tmp
 curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-rpm.zip
 python3 -m zipfile -e xtrachain-rpm.zip .
-sudo dnf -y upgrade ./xtrachain-1.1.3-1.el9.noarch.rpm
+sudo dnf -y upgrade ./xtrachain-0.2.4-1.el9.noarch.rpm     # el8 on RHEL 8
 sudo systemctl restart xtrachain
 ```
 
@@ -354,11 +416,11 @@ package, so they survive the upgrade. `dnf` keeps your `/etc/xtrachain/xtrachain
 and writes a `.rpmnew` beside it only if the shipped default changed. Restart
 the service between jobs, not during one: a restart stops the running job.
 
-Upgrading from 1.1.0 moves the service account from `mysql` to `xtrachain`; the
+Upgrading from 0.2.0 moves the service account from `mysql` to `xtrachain`; the
 package fixes the ownership of `/var/backups/mysql`, `/var/log/xbm` and
 `/etc/xtrachain` for you.
 
-1.1.1-4 replaces the generated login token in `.xbm/ui-token` with a stored
+0.2.1-4 replaces the generated login token in `.xbm/ui-token` with a stored
 password. The old token stops working: the first sign-in after the upgrade is
 **admin / admin**, and it has to be changed right there — or set first with
 `sudo xtrachain passwd`.
@@ -387,6 +449,11 @@ xtrabackup writes two note lines for every file it copies. The log keeps the
 does not double the size of the job log.
 
 Backups are listed ten per page, newest first.
+
+The **Stored** column says how each backup was written: `plain`, or the
+compressor and the cipher it used (`zstd`, `lz4`, `AES128`, `AES192`,
+`AES256`). It is read from that backup's own metadata, so a row keeps showing
+what is really on disk after the config changes.
 
 ### Restore point in time
 
@@ -455,6 +522,7 @@ sudo XBM_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 | `/var/backups/mysql/.xbm` | `xtrachain:mysql` | `700` |
 | `/var/backups/mysql/.xbm/ui-passwd.json` | `xtrachain:mysql` | `600` |
 | `/var/log/xbm/xbm.log` | `xtrachain:mysql` | `640` |
+| `/etc/xtrachain/xtrachain-backup.key` | `xtrachain:xtrachain` | `600` |
 | restored datadir | `mysql:mysql` | `750` |
 
 The staging copy needs room for one full chain. On SELinux hosts label the
@@ -518,8 +586,13 @@ sudo dnf install -y rpm-build git tar gzip
 git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
 packaging/build-rpm.sh
-sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-1.1.3-1.*.rpm
+sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-0.2.4-1.*.rpm
 ```
+
+On an EL9 host, `RPMBUILD_DIST=.el8 packaging/build-rpm.sh` tags a build for
+RHEL 8; the payload is noarch perl, so the files are the same. CI builds each
+release inside its own EL8 and EL9 container, which is where the released
+packages come from.
 
 The spec is the source of truth for the version. CI builds the same package on
 every push and attaches it to each tagged release.
