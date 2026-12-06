@@ -26,17 +26,36 @@ sub quote_arg {
 
 sub display { join ' ', map { quote_arg($_) } @_ }
 
+# xtrabackup writes two note lines for every file it copies: "Copying ..." and
+# the matching "Done: Copying ...". A 64-backup validate is 15k of those, half
+# of them the echo, so the pump below keeps the first line of each pair and
+# drops the echo: every file still appears in the job log, once.
+my $COPY_ECHO = qr/\[Xtrabackup\] Done: Copying /;
+
 sub run {
     my ($self, @argv) = @_;
     $self->log->info('$ ' . display(@argv));
     return 0 if $self->dry_run;
 
-    system(@argv);
-    my $status = $?;
-    if ($status == -1) {
-        $self->log->error("could not execute $argv[0]: $!");
+    # Both streams come back through one pipe, so they keep their order and
+    # every line goes through the filter. Left as system(), xtrabackup's notes
+    # (most of its output goes to stderr) would bypass it and land twice again.
+    my $pid = open my $fh, '-|';
+    if (!defined $pid) {
+        $self->log->error("could not run $argv[0]: $!");
         return 255;
     }
+    if (!$pid) {
+        open STDERR, '>&', \*STDOUT or exit 255;
+        no warnings 'exec';    # exec only comes back when it failed
+        exec { $argv[0] } @argv;
+        print STDERR "could not execute $argv[0]: $!\n";
+        exit 255;
+    }
+
+    $self->_pass_through($fh);
+    close $fh;
+    my $status = $?;
 
     my $exit   = $status >> 8;
     my $signal = $status & 127;
@@ -45,6 +64,18 @@ sub run {
         return 128 + $signal;
     }
     return $exit;
+}
+
+# Copy a child's output to our stdout -- the job log while a job runs -- one
+# line per file, skipping the duplicate progress echo.
+sub _pass_through {
+    my ($self, $fh) = @_;
+    local $| = 1;    # the UI tails this log while the job runs
+    while (my $line = <$fh>) {
+        next if $line =~ $COPY_ECHO;
+        print $line;
+    }
+    return 1;
 }
 
 # Captures stdout AND stderr. xtrabackup writes --version (and most of its

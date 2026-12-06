@@ -5,7 +5,9 @@ use File::Spec ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBMTest qw(workspace new_backup slurp mock_calls read_json tick);
+use XBMTest qw(workspace new_backup slurp mock_calls read_json tick quiet);
+use XBM::Log ();
+use XBM::Run ();
 
 my $ws = workspace();
 my $backup = new_backup($ws);
@@ -90,5 +92,40 @@ is(scalar @password_in_argv, 0, 'no password ever appears on a command line');
 my $meta = read_json(File::Spec->catfile($inc2->{dir}, 'manager.json'));
 is($meta->{name}, $inc2->{name}, 'manager.json describes its own backup');
 is($meta->{type}, 'inc', 'and records its type');
+
+# ---------------------------------------------- one line per copied file ----
+
+# xtrabackup writes a "Copying" note and then a "Done: Copying" echo for every
+# file it copies. The job log keeps the first line and drops the echo, so a
+# long chain does not double its log; nothing else is filtered, stderr stays.
+my $script = File::Spec->catfile($ENV{TMPDIR}, 'xbm-noisy-command');
+open my $sfh, '>', $script or die "cannot write $script: $!\n";
+print {$sfh} join("\n",
+    '#!/bin/sh',
+    "echo '[Xtrabackup] Copying a.ibd to ./a.ibd'",
+    "echo '[Xtrabackup] Done: Copying a.ibd to ./a.ibd'",
+    "echo 'a note on stderr' >&2",
+    "echo 'completed OK!'",
+    'exit 3',
+    ''), "\n";
+close $sfh;
+chmod 0755, $script;
+
+my $run_log = File::Spec->catfile($ENV{TMPDIR}, 'xbm-run.log');
+my $run_out = File::Spec->catfile($ENV{TMPDIR}, 'xbm-run.out');
+my $rc = quiet(sub {
+    open my $save, '>&', \*STDOUT or die "cannot dup STDOUT: $!\n";
+    open STDOUT, '>', $run_out or die "cannot write $run_out: $!\n";
+    my $code = XBM::Run->new(log => XBM::Log->new(file => $run_log))->run($script);
+    open STDOUT, '>&', $save or die "cannot restore STDOUT: $!\n";
+    return $code;
+});
+
+my $printed = -f $run_out ? slurp($run_out) : '';
+is($rc, 3, 'run() returns the exit code of the command');
+like($printed, qr{\QCopying a.ibd to ./a.ibd\E}, 'the copy line reaches the job log');
+unlike($printed, qr/Done: Copying/, 'its Done: echo does not, so each file is logged once');
+like($printed, qr/a note on stderr/, 'stderr is in the job log as well');
+like($printed, qr/completed OK!/, 'and so is the last line the command printed');
 
 done_testing();

@@ -1092,6 +1092,9 @@ sub state {
     my @backups;
     for my $entry (@$entries) {
         my $meta = $entry->{meta} || {};
+        # A backup made by a job is named after it, so its log is <name>.log and
+        # the row can offer that one log and nothing else.
+        my $log_path = $self->jobs->log_path($entry->{name});
         push @backups, {
             name       => $entry->{name},
             type       => $entry->{type},
@@ -1101,6 +1104,7 @@ sub state {
             to_lsn     => $entry->{checkpoints}{to_lsn},
             from_lsn   => $entry->{checkpoints}{from_lsn},
             prepared   => $meta->{prepared} ? 1 : 0,
+            log        => ($log_path && -f $log_path) ? 1 : 0,
             started    => $meta->{started},
             seconds    => $meta->{seconds},
             basedir    => $meta->{basedir},

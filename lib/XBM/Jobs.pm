@@ -127,6 +127,9 @@ sub start {
         chmod 0600, $log_path;
         open STDERR, '>&', \*STDOUT or exit 1;
         $| = 1;
+        # A backup names its directory after this id, so one backup has exactly
+        # one job log and the UI can pair the row with it.
+        $ENV{XBM_JOB_ID} = $id;
         my $rc  = eval { $code->() };
         my $err = $@;
         if ($err) {

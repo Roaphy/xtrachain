@@ -307,6 +307,9 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let state = null, selected = null, formFilled = false, watchedJob = null;
+// The job the panel shows. Null means "follow the running job, then the last
+// one"; a click on a backup row or a job started here pins it to that job.
+let logJob = null, logShownId = null;
 
 function toast(message, bad, detail) {
   const box = $('toasts');
@@ -473,7 +476,7 @@ function renderBackups() {
   const table = document.createElement('table');
   const head = document.createElement('thead');
   const hr = document.createElement('tr');
-  for (const label of ['Name', 'Type', 'Time', 'Size', 'To LSN', 'Status', 'Prepared', '']) {
+  for (const label of ['Name', 'Type', 'Time', 'Size', 'To LSN', 'Status', 'Prepared', 'Log', '']) {
     const th = document.createElement('th');
     th.textContent = label;
     hr.appendChild(th);
@@ -492,7 +495,7 @@ function renderBackups() {
   // poll throws away the button under the reader's cursor, so a click can be
   // lost: render only when the rows or the page actually changed.
   const key = backupPage + '|' + rows
-    .map((b) => [b.name, b.type, b.status, b.size, b.time, b.to_lsn, b.prepared].join(':'))
+    .map((b) => [b.name, b.type, b.status, b.size, b.time, b.to_lsn, b.prepared, b.log].join(':'))
     .join('|');
   if (key === backupKey) return;
   backupKey = key;
@@ -540,6 +543,25 @@ function renderBackups() {
     prep.className = 'muted';
     prep.textContent = b.prepared ? 'yes' : 'no';
     tr.appendChild(prep);
+
+    // This backup's own log, and only its own: no list of other jobs.
+    const logCell = document.createElement('td');
+    if (b.log) {
+      const show = document.createElement('button');
+      show.className = 'small ghost';
+      show.textContent = 'Log';
+      show.title = 'Show the job log of ' + b.name;
+      show.onclick = () => {
+        selectLog(b.name);
+        $('log').closest('section').scrollIntoView({ block: 'center' });
+      };
+      logCell.appendChild(show);
+    } else {
+      logCell.className = 'muted';
+      logCell.textContent = '\u2014';
+      logCell.title = 'no job log was kept for this backup';
+    }
+    tr.appendChild(logCell);
 
     const actions = document.createElement('td');
     actions.style.whiteSpace = 'nowrap';
@@ -627,9 +649,17 @@ function fillForm() {
   formFilled = true;
 }
 
+// Pin the panel to one job. The previous job's text is dropped at once, so a
+// second click can never leave the two runs' output in one box.
+function selectLog(id) {
+  logJob = id || null;
+  logShownId = null;
+  refreshLog();
+}
+
 async function refreshLog() {
-  const id = state.job ? state.job.id
-    : (state.history.length ? state.history[state.history.length - 1].id : null);
+  const id = logJob || (state.job ? state.job.id
+    : (state.history.length ? state.history[state.history.length - 1].id : null));
   $('log-name').textContent = id ? id : '';
   const dl = $('log-download');
   if (id) {
@@ -639,10 +669,15 @@ async function refreshLog() {
     dl.hidden = true;
   }
   if (!id) return;
+  const pre = $('log');
+  if (logShownId !== id) {
+    logShownId = id;
+    pre.textContent = '';
+  }
   try {
     const res = await fetch('/api/log?id=' + encodeURIComponent(id));
     const text = await res.text();
-    const pre = $('log');
+    if (logShownId !== id) return;   // the reader picked another job meanwhile
     const pinned = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
     if (pre.textContent !== text) {
       pre.textContent = text || '(no output yet)';
@@ -667,6 +702,7 @@ async function run(action, backup) {
     if (action === 'validate') {
       const job = await api('/api/validate', { backup });
       watchedJob = job.id || null;
+      selectLog(watchedJob);
       toast('Validation started' + (backup ? ' for ' + backup : ''), false,
             'You will be told here how it went.');
       refresh();
@@ -676,6 +712,7 @@ async function run(action, backup) {
       const kind = action === 'inc' ? 'Incremental' : 'Full';
       const job = await api('/api/backup', { type: action });
       watchedJob = job.id || null;
+      selectLog(watchedJob);
       toast(kind + ' backup started', false, 'You will be told here how it went.');
       refresh();
     }
@@ -802,6 +839,7 @@ $('restore-go').onclick = async () => {
   try {
     const job = await api('/api/restore', payload);
     watchedJob = job.id || null;
+    selectLog(watchedJob);
     toast(restoreAt ? 'Restore started for ' + new Date(restoreAt * 1000).toLocaleString()
                     : 'Restore started into ' + datadir, false,
           'You will be told here how it went.');

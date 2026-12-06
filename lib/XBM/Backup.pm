@@ -233,12 +233,23 @@ sub chain_for {
 
 # ---------------------------------------------------------------- commands --
 
+# The directory the next backup takes. A job carries its id in the environment
+# (XBM::Jobs sets it), so a backup started from the UI or the scheduler is named
+# after the job that made it: the row in the table and its log then share one
+# name. Without a job the clock names it.
+sub _backup_name {
+    my ($self, $kind) = @_;
+    my $job = $ENV{XBM_JOB_ID} || '';
+    return $job if $job =~ /\A[0-9]{8}-[0-9]{6}-\Q$kind\E\z/;
+    return strftime('%Y%m%d-%H%M%S', localtime) . "-$kind";
+}
+
 sub take_full {
     my ($self) = @_;
     $self->apply_password_env;
     my $cfg   = $self->config;
-    my $stamp = strftime('%Y%m%d-%H%M%S', localtime);
-    my $name  = "$stamp-full";
+    my $name  = $self->_backup_name('full');
+    my $stamp = substr $name, 0, 15;
     my $dir   = File::Spec->catdir($self->root, $name);
 
     die "backup directory already exists: $dir\n" if -e $dir;
@@ -285,8 +296,8 @@ sub take_incremental {
         die "$tip->{name} is already prepared and cannot take more increments\n";
     }
 
-    my $stamp = strftime('%Y%m%d-%H%M%S', localtime);
-    my $name  = "$stamp-inc";
+    my $name  = $self->_backup_name('inc');
+    my $stamp = substr $name, 0, 15;
     my $dir   = File::Spec->catdir($self->root, $name);
     die "backup directory already exists: $dir\n" if -e $dir;
 

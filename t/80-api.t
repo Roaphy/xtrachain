@@ -218,6 +218,21 @@ like($dbody, qr/xtrabackup/, 'and the body is the job output');
 ($dstatus) = request('GET', '/api/log/download?id=no-such-job');
 is($dstatus, 404, 'an unknown job id has no log to download');
 
+# One job, one log: the backup is named after the job that made it, so a row in
+# the table and the log in the panel carry the same name.
+my $started = eval { JSON::PP->new->utf8->decode($body) } || {};
+my (undef, $list_body) = request('GET', '/api/state');
+my $listed = eval { JSON::PP->new->utf8->decode($list_body) } || {};
+my ($made) = grep { $_->{name} eq ($started->{id} // '') } @{ $listed->{backups} || [] };
+ok($made, 'the backup is named after the job that made it');
+ok($made && $made->{log}, 'and the state marks its log as present');
+
+my ($own_status, $own_body) = request('GET', '/api/log?id=' . ($started->{id} // ''));
+is($own_status, 200, 'that job log is served by its id');
+is($own_body, $dbody, 'and it is that job\'s log, not another one');
+($own_status) = request('GET', '/api/log/download?id=' . ($started->{id} // ''));
+is($own_status, 200, 'and it downloads as its own file');
+
 # ------------------------------------------- restore target is bounded ----
 
 ($status, $body) = request('POST', '/api/restore',
