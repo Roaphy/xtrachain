@@ -65,8 +65,9 @@ python3 -m zipfile -e xtrachain-rpm.zip .
 dnf -y install ./xtrachain-0.3.0-1.el9.noarch.rpm     # the el8 file on EL8
 ```
 
-The zip holds one RPM, named for the release it was built for: `el9` on RHEL 9,
-`el8` on RHEL 8. The payload is noarch perl, so the files inside are the same.
+The zip holds both builds: install `xtrachain-0.3.0-1.el8.noarch.rpm` on RHEL 8
+and `xtrachain-0.3.0-1.el9.noarch.rpm` on RHEL 9. The payload is noarch perl, so
+the files inside are the same.
 
 Offline, with the RPM already copied to the host:
 
