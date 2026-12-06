@@ -108,22 +108,10 @@ MySQL 8.0 / 8.4:
 
 ```sql
 CREATE USER 'bck_user'@'localhost' IDENTIFIED BY 'CHANGE_ME_strong_password';
-
--- start clean when the account already exists
 REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'bck_user'@'localhost';
-
--- read every schema, and take the backup lock
-GRANT SELECT, RELOAD, LOCK TABLES, SHOW DATABASES, REPLICATION CLIENT, PROCESS,
-      SHOW VIEW, TRIGGER, EVENT, EXECUTE ON *.* TO 'bck_user'@'localhost';
-
--- what a restore of a staged chain touches
-GRANT INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER, REFERENCES
-      ON *.* TO 'bck_user'@'localhost';
-
--- xtrabackup runs LOCK INSTANCE FOR BACKUP and reads the binlog coordinates
-GRANT BACKUP_ADMIN, BINLOG_ADMIN, SYSTEM_VARIABLES_ADMIN
-      ON *.* TO 'bck_user'@'localhost';
-
+GRANT SELECT, RELOAD, LOCK TABLES, SHOW DATABASES, REPLICATION CLIENT, PROCESS, SHOW VIEW, TRIGGER, EVENT, EXECUTE ON *.* TO 'bck_user'@'localhost';
+GRANT INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER, REFERENCES ON *.* TO 'bck_user'@'localhost';
+GRANT BACKUP_ADMIN, BINLOG_ADMIN, SYSTEM_VARIABLES_ADMIN ON *.* TO 'bck_user'@'localhost';
 FLUSH PRIVILEGES;
 ```
 
@@ -131,25 +119,16 @@ MariaDB 10.x / 11.x:
 
 ```sql
 CREATE USER 'bck_user'@'localhost' IDENTIFIED BY 'CHANGE_ME_strong_password';
-
 REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'bck_user'@'localhost';
-
-GRANT SELECT, RELOAD, LOCK TABLES, SHOW DATABASES, REPLICATION CLIENT, PROCESS,
-      SHOW VIEW, TRIGGER, EVENT, EXECUTE ON *.* TO 'bck_user'@'localhost';
-
-GRANT INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER, REFERENCES
-      ON *.* TO 'bck_user'@'localhost';
-
--- MariaDB has no BACKUP_ADMIN / SYSTEM_VARIABLES_ADMIN; SUPER covers them
+GRANT SELECT, RELOAD, LOCK TABLES, SHOW DATABASES, REPLICATION CLIENT, PROCESS, SHOW VIEW, TRIGGER, EVENT, EXECUTE ON *.* TO 'bck_user'@'localhost';
+GRANT INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER, REFERENCES ON *.* TO 'bck_user'@'localhost';
 GRANT SUPER ON *.* TO 'bck_user'@'localhost';
-
 FLUSH PRIVILEGES;
 ```
 
-The last grant in each block is the one that differs: MySQL 8.0–8.4 still accept
-`SUPER` but deprecate it in favour of the narrower dynamic privileges, while
-MariaDB has no `BACKUP_ADMIN`. Replace `CHANGE_ME_strong_password` with your own
-password, and put the same user in the config as `"user": "bck_user"`.
+The last grant is the only difference: MySQL 8 grants the narrower dynamic
+privileges, MariaDB has no `BACKUP_ADMIN` and still uses `SUPER`. Replace the
+password, then put the same user in the config as `"user": "bck_user"`.
 
 ### 4. Configure
 
