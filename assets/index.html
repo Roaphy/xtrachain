@@ -31,7 +31,7 @@
   .notice .pill { flex: 0 0 auto; margin-top: 1px; }
   .notice ul { margin: 6px 0 0; padding-left: 18px; }
   .notice li { margin: 2px 0; }
-  .act { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  .act { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   button { font: inherit; font-size: 14px; padding: 7px 14px; border-radius: 7px; cursor: pointer;
            background: #21262d; color: var(--text); border: 1px solid var(--line); }
   button:hover:not(:disabled) { border-color: #3d4a5c; }
@@ -42,7 +42,10 @@
   button.small { padding: 3px 9px; font-size: 12.5px; }
   button.danger { color: #ffd7d5; border-color: #5c1a17; background: #3d1512; }
   /* a link that looks like a button: the job log download */
-  a.btn { font-size: 12.5px; padding: 3px 9px; border-radius: 7px; text-decoration: none;
+  /* a link that looks like a button: its label is centred in the box, and the
+     box is centred against the taller buttons beside it */
+  a.btn { display: inline-flex; align-items: center; justify-content: center;
+          font-size: 12.5px; padding: 3px 9px; border-radius: 7px; text-decoration: none;
           background: #21262d; color: var(--text); border: 1px solid var(--line); }
   a.btn:hover { border-color: #3d4a5c; }
   a.btn[hidden] { display: none; }
@@ -496,7 +499,7 @@ function renderBackups() {
   const table = document.createElement('table');
   const head = document.createElement('thead');
   const hr = document.createElement('tr');
-  for (const label of ['Name', 'Type', 'Stored', 'Time', 'Size', 'To LSN', 'Status', 'Prepared', 'Log', '']) {
+  for (const label of ['Name', 'Type', 'Stored', 'Time', 'Size', 'To LSN', 'Status', 'Log', '']) {
     const th = document.createElement('th');
     th.textContent = label;
     hr.appendChild(th);
@@ -515,7 +518,7 @@ function renderBackups() {
   // poll throws away the button under the reader's cursor, so a click can be
   // lost: render only when the rows or the page actually changed.
   const key = backupPage + '|' + rows
-    .map((b) => [b.name, b.type, b.status, b.size, b.time, b.to_lsn, b.prepared, b.log,
+    .map((b) => [b.name, b.type, b.status, b.size, b.time, b.to_lsn, b.log,
       b.compress, b.encrypt].join(':'))
     .join('|');
   if (key === backupKey) return;
@@ -587,11 +590,6 @@ function renderBackups() {
     st.textContent = b.status;
     status.appendChild(st);
     tr.appendChild(status);
-
-    const prep = document.createElement('td');
-    prep.className = 'muted';
-    prep.textContent = b.prepared ? 'yes' : 'no';
-    tr.appendChild(prep);
 
     // This backup's own log, and only its own: the icon is a download link, so
     // one click saves that backup's log and nothing else.
