@@ -1,6 +1,6 @@
 Name:           xtrachain
-Version:        1.1.1
-Release:        13%{?dist}
+Version:        1.1.2
+Release:        1%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
 License:        MIT
@@ -167,15 +167,16 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
-* Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-13
-- The Log column is a small download icon: one click saves that backup's own
-  job log instead of opening it in the panel.
-* Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-12
-- Every backup row has a Log button that shows that backup's own job log, and
-  the Job log panel shows one job at a time instead of whichever job was
-  newest, so Download gives that job's log alone.
-- A backup is named after the job that made it, and a job log keeps one line
-  per copied file instead of xtrabackup's two.
+* Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.2-1
+- Restore moves the live datadir aside with the packaged helper instead of
+  failing at "Permission denied"; validate checks that it can.
+- Every backup row has a small download icon for that backup's own job log.
+- The job log panel shows one job at a time; Download saves only that job.
+- Job logs keep one line per copied file: xtrabackup's duplicate
+  "Done: Copying" note is dropped.
+- Notices for backup, validate and restore; sign-in page with a session
+  cookie; password rule; stored UI password; ui.hosts; service account and
+  the xtrachain command.
 * Sat Dec 05 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-11
 - An upgrade now adds the restore's datadir rule to an existing
   /etc/sudoers.d/xtrachain instead of leaving it in an unread .rpmnew file,
