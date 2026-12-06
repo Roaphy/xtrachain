@@ -235,6 +235,22 @@ With `ui.bind` set to `0.0.0.0` you can open `http://<server-ip>:8765` on the
 LAN. The Host header is checked: loopback, the `ui.bind` address and any name in
 `ui.hosts` are accepted, and a bare IP is accepted on a `0.0.0.0` bind.
 
+8765 is a default, not a constant: `ui.port` in `/etc/xtrachain/xtrachain.json`
+moves the UI to any free port (or `xtrachain gui -p N` for one run), and `ui.bind`
+says which address it listens on. The address is only half of it — a firewall
+still has to let the port through. On a host with firewalld enabled, open that
+one port and nothing else:
+
+```bash
+firewall-cmd --add-port=8765/tcp --permanent   # your ui.port, if you changed it
+firewall-cmd --reload
+firewall-cmd --list-ports                      # 8765/tcp
+```
+
+Set the password before the port is reachable, and restart the service after
+editing `ui.port` or `ui.bind` (`systemctl restart xtrachain`). Without
+firewalld, nothing else is needed: the port is open as soon as it is bound.
+
 The UI has its own sign-in page, `/login`, so the browser's credential dialog
 never appears:
 
@@ -473,7 +489,7 @@ sudo XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 | `datadir_owner` | — | owner given to a restored datadir, e.g. `mysql:mysql` |
 | `mysql_restart_command` | `[]` | argv run after a restore; `[]` never restarts |
 | `ui.bind` | `127.0.0.1` | UI address; `0.0.0.0` listens everywhere |
-| `ui.port` | `8765` | UI port |
+| `ui.port` | `8765` | UI port; any free port, or `xtrachain gui -p N` |
 | `ui.hosts` | `[]` | DNS names the UI is served under |
 | `ui.auth` | `true` | require a login |
 | `ui.user` | `admin` | login name |
