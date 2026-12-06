@@ -107,7 +107,7 @@ almost the same on both servers; the administrative privilege is what differs.
 MySQL 8.0 / 8.4:
 
 ```sql
-CREATE USER 'bck_user'@'localhost' IDENTIFIED BY 'P@ssw0rd@123';
+CREATE USER 'bck_user'@'localhost' IDENTIFIED BY 'CHANGE_ME_strong_password';
 
 -- start clean when the account already exists
 REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'bck_user'@'localhost';
@@ -130,7 +130,7 @@ FLUSH PRIVILEGES;
 MariaDB 10.x / 11.x:
 
 ```sql
-CREATE USER 'bck_user'@'localhost' IDENTIFIED BY 'P@ssw0rd@123';
+CREATE USER 'bck_user'@'localhost' IDENTIFIED BY 'CHANGE_ME_strong_password';
 
 REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'bck_user'@'localhost';
 
@@ -148,8 +148,8 @@ FLUSH PRIVILEGES;
 
 The last grant in each block is the one that differs: MySQL 8.0–8.4 still accept
 `SUPER` but deprecate it in favour of the narrower dynamic privileges, while
-MariaDB has no `BACKUP_ADMIN`. Put the user you created in the config as
-`"user": "bck_user"`.
+MariaDB has no `BACKUP_ADMIN`. Replace `CHANGE_ME_strong_password` with your own
+password, and put the same user in the config as `"user": "bck_user"`.
 
 ### 4. Configure
 
@@ -161,6 +161,7 @@ Edit `/etc/xtrachain/xtrachain.json`:
   "backup_root": "/var/backups/mysql",
   "datadir": "/var/lib/mysql",
   "defaults_file": "/etc/mysql/my.cnf",
+  "socket": "",
   "user": "bck_user",
   "log_file": "/var/log/xbm/xbm.log",
   "parallel": 2,
