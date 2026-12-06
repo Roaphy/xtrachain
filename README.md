@@ -62,7 +62,7 @@ and install the RPM inside:
 cd /tmp
 curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-rpm.zip
 python3 -m zipfile -e xtrachain-rpm.zip .
-dnf -y install ./xtrachain-0.2.4-1.el9.noarch.rpm     # the el8 file on EL8
+dnf -y install ./xtrachain-0.3.0-1.el9.noarch.rpm     # the el8 file on EL8
 ```
 
 The zip holds one RPM, named for the release it was built for: `el9` on RHEL 9,
@@ -71,7 +71,7 @@ The zip holds one RPM, named for the release it was built for: `el9` on RHEL 9,
 Offline, with the RPM already copied to the host:
 
 ```bash
-dnf -y install ./xtrachain-0.2.4-1.el9.noarch.rpm     # or: dnf -y upgrade ./…
+dnf -y install ./xtrachain-0.3.0-1.el9.noarch.rpm     # or: dnf -y upgrade ./…
 ```
 
 `dnf install ./file.rpm` and `dnf upgrade ./file.rpm` resolve the dependencies;
@@ -94,7 +94,7 @@ It creates the system account `xtrachain` (member of the `mysql` group) and does
 not start the service.
 
 ```bash
-xtrachain --version        # xtrachain 0.2.4
+xtrachain --version        # xtrachain 0.3.0
 xtrachain --help
 ```
 
@@ -528,7 +528,7 @@ sudo restorecon -Rv /var/backups/mysql
 cd /tmp
 curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-rpm.zip
 python3 -m zipfile -e xtrachain-rpm.zip .
-sudo dnf -y upgrade ./xtrachain-0.2.4-1.el9.noarch.rpm     # the el8 file on EL8
+sudo dnf -y upgrade ./xtrachain-0.3.0-1.el9.noarch.rpm     # the el8 file on EL8
 sudo systemctl restart xtrachain
 ```
 
@@ -599,7 +599,7 @@ sudo dnf install -y rpm-build git tar gzip
 git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
 packaging/build-rpm.sh
-sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-0.2.4-1.*.rpm
+sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-0.3.0-1.*.rpm
 ```
 
 On an EL9 host, `RPMBUILD_DIST=.el8 packaging/build-rpm.sh` tags a build for

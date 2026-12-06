@@ -1,5 +1,5 @@
 Name:           xtrachain
-Version:        0.2.4
+Version:        0.3.0
 Release:        1%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
@@ -189,7 +189,7 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
-* Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.4-1
+* Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 0.3.0-1
 - The command, the modules and the state directory are xtrachain only: the old
   xbm names are gone from the program, the package and everything it reads.
 - The listener reports itself as xtrachain in ss -p and ps, not perl, so a
