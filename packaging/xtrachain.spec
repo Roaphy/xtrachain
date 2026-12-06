@@ -1,6 +1,6 @@
 Name:           xtrachain
 Version:        1.1.1
-Release:        12%{?dist}
+Release:        13%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
 License:        MIT
@@ -167,6 +167,9 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
+* Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-13
+- The Log column is a small download icon: one click saves that backup's own
+  job log instead of opening it in the panel.
 * Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.1-12
 - Every backup row has a Log button that shows that backup's own job log, and
   the Job log panel shows one job at a time instead of whichever job was

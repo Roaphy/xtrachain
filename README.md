@@ -347,13 +347,13 @@ password. The old token stops working: the first sign-in after the upgrade is
 5. **Restore** on a row → target datadir → **Restore**.
 
 **Job log** shows one job at a time: the one you started (full, incremental,
-validate, restore) or the one you picked with a row's **Log** button. Picking
-another job replaces the panel instead of adding to it, and **Download log**
-saves exactly the job on screen as `<job-id>.log`.
+validate, restore). Starting another job replaces the panel instead of adding
+to it, and **Download log** saves exactly the job on screen as `<job-id>.log`.
 
-Every row in the backups table has a **Log** column: a backup is named after
-the job that made it, so its button opens that backup's own log, and a dash
-means no log was kept for it.
+Every row in the backups table has a download icon in its **Log** column: one
+click saves that backup's own log as `<backup-name>.log`. A backup is named
+after the job that made it, so the icon and the name match, and a dash means no
+log was kept for that backup.
 
 xtrabackup writes two note lines for every file it copies. The log keeps the
 `Copying` line and drops the duplicate `Done: Copying` echo, so a long chain

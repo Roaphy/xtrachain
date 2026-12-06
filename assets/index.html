@@ -46,6 +46,10 @@
           background: #21262d; color: var(--text); border: 1px solid var(--line); }
   a.btn:hover { border-color: #3d4a5c; }
   a.btn[hidden] { display: none; }
+  /* the per-row log: a small icon, one click, one file */
+  a.btn.icon { display: inline-flex; align-items: center; justify-content: center;
+               width: 26px; height: 24px; padding: 0; }
+  a.btn.icon svg { width: 14px; height: 14px; fill: currentColor; }
   main { padding: 20px; display: grid; gap: 16px; max-width: 1180px; margin: 0 auto; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
   .card h2 { margin: 0 0 12px; font-size: 14px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
@@ -544,18 +548,18 @@ function renderBackups() {
     prep.textContent = b.prepared ? 'yes' : 'no';
     tr.appendChild(prep);
 
-    // This backup's own log, and only its own: no list of other jobs.
+    // This backup's own log, and only its own: the icon is a download link, so
+    // one click saves that backup's log and nothing else.
     const logCell = document.createElement('td');
     if (b.log) {
-      const show = document.createElement('button');
-      show.className = 'small ghost';
-      show.textContent = 'Log';
-      show.title = 'Show the job log of ' + b.name;
-      show.onclick = () => {
-        selectLog(b.name);
-        $('log').closest('section').scrollIntoView({ block: 'center' });
-      };
-      logCell.appendChild(show);
+      const get = document.createElement('a');
+      get.className = 'btn icon';
+      get.href = '/api/log/download?id=' + encodeURIComponent(b.name);
+      get.setAttribute('download', b.name + '.log');
+      get.title = 'Download the log of ' + b.name;
+      get.setAttribute('aria-label', get.title);
+      get.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.25 1.75a.75.75 0 0 1 1.5 0v6.19l1.72-1.72a.75.75 0 1 1 1.06 1.06l-3 3a.75.75 0 0 1-1.06 0l-3-3a.75.75 0 1 1 1.06-1.06l1.72 1.72V1.75zM2 12.5a.75.75 0 0 1 .75-.75h10.5a.75.75 0 0 1 0 1.5H2.75A.75.75 0 0 1 2 12.5z"/></svg>';
+      logCell.appendChild(get);
     } else {
       logCell.className = 'muted';
       logCell.textContent = '\u2014';
