@@ -141,8 +141,21 @@ SUDO=/etc/sudoers.d/xtrachain
 if [ -f "$SUDO" ]; then
     TMP=$(mktemp /tmp/xtrachain-sudoers.XXXXXX 2>/dev/null) || TMP=
     if [ -n "$TMP" ]; then
-        grep -v 'xtrachain-datadir' "$SUDO" \
-            | grep -v '^xtrachain ALL=(root) NOPASSWD: /usr/bin/chown -R ' > "$TMP" || :
+        {
+            echo '# xtrachain may move the live datadir aside before a restore, give the restored'
+            echo '# files back to their owner, and restart the database afterwards. Nothing else'
+            echo '# runs as root. The helper checks every path and owner it is given, so a datadir'
+            echo '# that is not /var/lib/mysql, or another owner, needs no edit on this file.'
+            grep -v 'xtrachain-datadir' "$SUDO" \
+                | grep -v '^xtrachain ALL=(root) NOPASSWD: /usr/bin/chown -R ' \
+                | grep -v '^# xtrachain may move the live datadir aside before a restore' \
+                | grep -v '^# files back to their owner' \
+                | grep -v '^# runs as root' \
+                | grep -v '^# that is not /var/lib/mysql' \
+                | grep -v '^# xtrachain may restart the database after a restore' \
+                | grep -v '^# datadir back to mysql' \
+                | grep -v '^# /var/lib/mysql, change the path on the chown line'
+        } > "$TMP" 2>/dev/null || :
         echo 'xtrachain ALL=(root) NOPASSWD: /usr/libexec/xtrachain-datadir *' >> "$TMP"
         if visudo -cf "$TMP" >/dev/null 2>&1; then
             install -m 0440 -o root -g root "$TMP" "$SUDO"
