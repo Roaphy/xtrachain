@@ -152,7 +152,7 @@ sub _log_login {
 # coming back with no message of its own (and cannot say which half was wrong),
 # which turned every password change into a prompt loop. A successful post sets
 # an HttpOnly session cookie; basic auth stays available for scripts.
-my $SESSION_COOKIE = 'xbm_session';
+my $SESSION_COOKIE = 'xtrachain_session';
 my $SESSION_TTL    = 12 * 60 * 60;
 
 sub session_cookie_name { $SESSION_COOKIE }
@@ -399,7 +399,7 @@ sub handle {
         my $err = $@ || 'unknown error';
         chomp $err;
         $self->log->error("request failed: $err");
-        eval { $self->respond($client, 500, 'text/plain; charset=utf-8', "xbm: $err\n") };
+        eval { $self->respond($client, 500, 'text/plain; charset=utf-8', "xtrachain: $err\n") };
     }
     eval { close $client };
     return 1;
@@ -516,8 +516,8 @@ sub _handle {
 
     # Every state-changing call needs the custom header: a page on another
     # origin cannot send it without a preflight we never approve.
-    unless (($headers{'x-requested-with'} || '') eq 'xbm') {
-        return $self->respond($client, 403, 'text/plain', "missing X-Requested-With: xbm\n");
+    unless (($headers{'x-requested-with'} || '') eq 'xtrachain') {
+        return $self->respond($client, 403, 'text/plain', "missing X-Requested-With: xtrachain\n");
     }
 
     unless ($self->_origin_ok($headers{origin})) {
@@ -614,8 +614,8 @@ sub serve_login_page {
 sub api_login {
     my ($self, $client, $body, $headers) = @_;
 
-    unless (($headers->{'x-requested-with'} || '') eq 'xbm') {
-        return $self->respond($client, 403, 'text/plain', "missing X-Requested-With: xbm\n");
+    unless (($headers->{'x-requested-with'} || '') eq 'xtrachain') {
+        return $self->respond($client, 403, 'text/plain', "missing X-Requested-With: xtrachain\n");
     }
     unless ($self->_origin_ok($headers->{origin})) {
         return $self->respond($client, 403, 'text/plain', "cross-origin request refused\n");
@@ -768,7 +768,7 @@ sub serve_log {
         my $text = defined $id ? $self->jobs->log_text($id) : undef;
         return $self->respond($client, 404, 'text/plain', "no job log yet\n")
             unless defined $text;
-        my $name = $id =~ /\A[A-Za-z0-9._-]+\z/ ? "$id.log" : 'xbm-job.log';
+        my $name = $id =~ /\A[A-Za-z0-9._-]+\z/ ? "$id.log" : 'xtrachain-job.log';
         return $self->respond($client, 200, 'text/plain; charset=utf-8', $text,
             "Content-Disposition: attachment; filename=\"$name\"\r\n");
     }

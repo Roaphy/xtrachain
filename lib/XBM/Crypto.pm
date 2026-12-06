@@ -50,7 +50,7 @@ sub random_bytes {
         close $rnd;
     }
     if (!defined $bytes || length($bytes) < $count) {
-        $bytes = Digest::SHA::sha256(join ':', time, $$, rand(), scalar(localtime), 'xbm-key');
+        $bytes = Digest::SHA::sha256(join ':', time, $$, rand(), scalar(localtime), 'xtrachain-key');
     }
     return $bytes;
 }

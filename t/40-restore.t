@@ -56,7 +56,7 @@ is($forcing->restore(backup => $inc->{name}, datadir => $target), 0,
     'with force the same restore goes through');
 
 # A restore copies a whole datadir: it may only land under restore_roots.
-my $outside = File::Spec->catdir(File::Spec->rootdir(), 'xbm-not-allowed-' . $$);
+my $outside = File::Spec->catdir(File::Spec->rootdir(), 'xtrachain-not-allowed-' . $$);
 my $bounded = !eval {
     new_backup($ws, force => 1)->restore(backup => $inc->{name}, datadir => $outside);
     1;

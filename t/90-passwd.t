@@ -98,7 +98,7 @@ ok(!defined XBM::Passwd::problem('long-enough-1'), 'a sensible password is accep
 # -------------------------------------------------- the passwd CLI command ---
 
 my $conf = write_config($ws);
-my $cli  = File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xbm');
+my $cli  = File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xtrachain');
 my $in   = File::Spec->catfile($ws, 'password-in.txt');
 
 sub cli_passwd {
@@ -112,11 +112,11 @@ sub cli_passwd {
 }
 
 my ($rc, $out) = cli_passwd('cli-secret-1');
-is($rc, 0, 'xbm passwd exits 0') or diag $out;
+is($rc, 0, 'xtrachain passwd exits 0') or diag $out;
 like($out, qr/password updated for user admin/, 'and names the user');
 
 my $stored = XBM::Passwd::load(XBM::Passwd::path(
-    File::Spec->catdir($ws, 'backups', '.xbm')));
+    File::Spec->catdir($ws, 'backups', '.xtrachain')));
 ok($stored, 'the command wrote the record the server reads');
 ok(XBM::Passwd::verify($stored, 'admin', 'cli-secret-1'), 'with the password it was given');
 ok(!$stored->{must_change}, 'and without the change flag');

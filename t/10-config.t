@@ -2,6 +2,7 @@ use strict;
 use warnings;
 use FindBin ();
 use File::Spec ();
+use File::Path ();
 use Socket qw(SOCK_STREAM);
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
@@ -177,6 +178,33 @@ SKIP: {
 
     $reloaded->clear_password;
     ok(!$reloaded->password_set, 'Clear forgets the stored password');
+}
+
+# --------------------------------------------- the names from the first releases --
+
+# Earlier releases installed `xbm` and read XBM_CONFIG, and kept the state in
+# .xbm. A host that still exports it, or still has that directory, must neither
+# break nor quietly start over with an empty schedule and a fresh password.
+{
+    local $ENV{XTRACHAIN_CONFIG} = '';
+    local $ENV{XBM_CONFIG} = $path;
+    my $legacy = XBM::Config->load(undef);
+    is(File::Spec->canonpath($legacy->path), File::Spec->canonpath($path),
+        'XBM_CONFIG still finds the config file');
+}
+
+{
+    my $old_root = File::Spec->catdir($ws, 'legacy-state');
+    File::Path::make_path(File::Spec->catdir($old_root, '.xbm'));
+    my $old = XBM::Config->new({ backup_root => $old_root });
+    is(File::Spec->catdir($old->state_dir), File::Spec->catdir($old_root, '.xbm'),
+        'an existing .xbm state directory is still used');
+
+    my $new_root = File::Spec->catdir($ws, 'fresh-state');
+    File::Path::make_path($new_root);
+    my $fresh = XBM::Config->new({ backup_root => $new_root });
+    is(File::Spec->catdir($fresh->state_dir), File::Spec->catdir($new_root, '.xtrachain'),
+        'a new install keeps its state in .xtrachain');
 }
 
 done_testing();

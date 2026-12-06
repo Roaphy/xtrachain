@@ -31,7 +31,7 @@ sub tick {
 # TMPDIR is redirected too, so a test can prove the short-lived option file that
 # carries the MySQL password is really removed.
 sub workspace {
-    my $dir = File::Temp->newdir('xbm-test-XXXXXX', TMPDIR => 1);
+    my $dir = File::Temp->newdir('xtrachain-test-XXXXXX', TMPDIR => 1);
     push @WORKSPACES, $dir;    # keep the object alive for the whole file
     my $path = "$dir";
 
@@ -72,7 +72,7 @@ sub write_config {
         xtrabackup_bin => mock_path($dir),
         backup_root    => File::Spec->catdir($dir, 'backups'),
         datadir        => File::Spec->catdir($dir, 'datadir'),
-        log_file       => File::Spec->catfile($dir, 'xbm.log'),
+        log_file       => File::Spec->catfile($dir, 'xtrachain.log'),
         parallel       => 1,
         compress       => 'none',
         encrypt        => 'none',
@@ -159,7 +159,7 @@ sub write_json {
     return $path;
 }
 
-# The directories under backup_root, newest last, ignoring .stage and .xbm.
+# The directories under backup_root, newest last, ignoring .stage and .xtrachain.
 sub stage_dirs {
     my $paths = shift;
     opendir my $dh, $paths or return ();

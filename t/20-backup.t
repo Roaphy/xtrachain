@@ -81,7 +81,7 @@ my @left = grep { -e $_ } @used;
 is(scalar @left, 0, 'and every option file is deleted afterwards')
     or diag "left behind: @left";
 
-my @temp = glob(File::Spec->catfile($ENV{TMPDIR}, 'xbm-*'));
+my @temp = glob(File::Spec->catfile($ENV{TMPDIR}, 'xtrachain-*'));
 is(scalar @temp, 0, 'no temporary defaults file is left in the temp directory');
 
 my @password_in_argv = grep { /password=/ } @chunks;
@@ -98,7 +98,7 @@ is($meta->{type}, 'inc', 'and records its type');
 # xtrabackup writes a "Copying" note and then a "Done: Copying" echo for every
 # file it copies. The job log keeps the first line and drops the echo, so a
 # long chain does not double its log; nothing else is filtered, stderr stays.
-my $script = File::Spec->catfile($ENV{TMPDIR}, 'xbm-noisy-command');
+my $script = File::Spec->catfile($ENV{TMPDIR}, 'xtrachain-noisy-command');
 open my $sfh, '>', $script or die "cannot write $script: $!\n";
 print {$sfh} join("\n",
     '#!/bin/sh',
@@ -141,8 +141,8 @@ like($advice, qr{chmod 750 '/mysql/data'},
 like($advice, qr/systemctl restart xtrachain/,
     'and says the service has to be restarted for the new group');
 
-my $run_log = File::Spec->catfile($ENV{TMPDIR}, 'xbm-run.log');
-my $run_out = File::Spec->catfile($ENV{TMPDIR}, 'xbm-run.out');
+my $run_log = File::Spec->catfile($ENV{TMPDIR}, 'xtrachain-run.log');
+my $run_out = File::Spec->catfile($ENV{TMPDIR}, 'xtrachain-run.out');
 my $rc = quiet(sub {
     open my $save, '>&', \*STDOUT or die "cannot dup STDOUT: $!\n";
     open STDOUT, '>', $run_out or die "cannot write $run_out: $!\n";

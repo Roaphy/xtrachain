@@ -10,7 +10,7 @@ xtrachain full                             # a full backup
 xtrachain restore --at '2026-12-04 20:30' -d /var/lib/mysql-restore
 ```
 
-`xtrachain` and `xbm` are the same command; the package installs both.
+`xtrachain` is the command the package installs.
 
 What you get:
 
@@ -83,12 +83,12 @@ The package installs:
 | Path | What |
 | --- | --- |
 | `/opt/xtrachain` | the program, its modules and the UI |
-| `/usr/bin/xtrachain`, `/usr/bin/xbm` | the commands |
+| `/usr/bin/xtrachain` | the command |
 | `/etc/xtrachain/xtrachain.json` | the config (`%config(noreplace)`) |
 | `/etc/sudoers.d/xtrachain` | the restart and the datadir helper, nothing else |
 | `/usr/libexec/xtrachain-datadir` | moves the datadir aside, sets its owner |
 | `/usr/lib/systemd/system/xtrachain.service` | the service |
-| `/var/backups/mysql`, `/var/log/xbm` | backups and log, owned by `xtrachain` |
+| `/var/backups/mysql`, `/var/log/xtrachain` | backups and log, owned by `xtrachain` |
 
 It creates the system account `xtrachain` (member of the `mysql` group) and does
 not start the service.
@@ -142,7 +142,7 @@ Edit `/etc/xtrachain/xtrachain.json`:
   "defaults_file": "/etc/mysql/my.cnf",
   "socket": "",
   "user": "bck_user",
-  "log_file": "/var/log/xbm/xbm.log",
+  "log_file": "/var/log/xtrachain/xtrachain.log",
   "parallel": 2,
   "compress": "none",
   "encrypt": "none",
@@ -220,7 +220,7 @@ systemctl status xtrachain
 journalctl -u xtrachain -n 20 --no-pager
 ```
 
-The service runs as `xtrachain` with `XBM_CONFIG=/etc/xtrachain/xtrachain.json`.
+The service runs as `xtrachain` with `XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json`.
 
 ### 6. Log in
 
@@ -263,7 +263,7 @@ sudo xtrachain passwd --user admin   # also the way back in after a forgotten on
 ```
 
 No restart is needed: the next request uses the new record. The password is in
-neither the config nor clear text anywhere — `/var/backups/mysql/.xbm/ui-passwd.json`
+neither the config nor clear text anywhere — `/var/backups/mysql/.xtrachain/ui-passwd.json`
 (mode `0600`) holds the user, a random salt and a PBKDF2-SHA256 hash, and an
 upgrade never resets it.
 
@@ -332,7 +332,7 @@ to run.
 
 To use another account, set `User=` in
 `/usr/lib/systemd/system/xtrachain.service`, give it the same sudoers line and
-the ownership of `/var/backups/mysql`, `/var/log/xbm` and `/etc/xtrachain`.
+the ownership of `/var/backups/mysql`, `/var/log/xtrachain` and `/etc/xtrachain`.
 
 ---
 
@@ -440,7 +440,7 @@ Run the CLI as the service account, so the files it writes keep the right owner:
 
 ```bash
 sudo -u xtrachain xtrachain -c /etc/xtrachain/xtrachain.json list
-sudo XBM_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
+sudo XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 ```
 
 ---
@@ -462,7 +462,7 @@ sudo XBM_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 | `encrypt_key_file` | `xtrachain-backup.key` beside the config | raw key, one line, mode `600` |
 | `extra_args` | `[]` | extra xtrabackup arguments |
 | `stage_root` | `backup_root/.stage` | staging copies for validate and restore |
-| `state_dir` | `backup_root/.xbm` | schedule, job history, logs, UI password |
+| `state_dir` | `backup_root/.xtrachain` | schedule, job history, logs, UI password |
 | `schedule.enabled` | `true` | run backups automatically |
 | `schedule.inc_every_minutes` | `15` | incremental interval |
 | `schedule.full_every_days` | `7` | full backup interval |
@@ -485,14 +485,14 @@ sudo XBM_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 
 | Path | Owner | Mode |
 | --- | --- | --- |
-| `/opt/xtrachain`, `/usr/bin/xtrachain`, `/usr/bin/xbm` | `root:root` | `755` |
+| `/opt/xtrachain`, `/usr/bin/xtrachain` | `root:root` | `755` |
 | `/etc/xtrachain/xtrachain.json` | `xtrachain:xtrachain` | `640` |
 | `/etc/xtrachain/xtrachain.key` | `xtrachain:xtrachain` | `600` |
 | `/etc/sudoers.d/xtrachain` | `root:root` | `440` |
 | `/var/backups/mysql` | `xtrachain:mysql` | `750` |
-| `/var/backups/mysql/.xbm` | `xtrachain:mysql` | `700` |
-| `/var/backups/mysql/.xbm/ui-passwd.json` | `xtrachain:mysql` | `600` |
-| `/var/log/xbm/xbm.log` | `xtrachain:mysql` | `640` |
+| `/var/backups/mysql/.xtrachain` | `xtrachain:mysql` | `700` |
+| `/var/backups/mysql/.xtrachain/ui-passwd.json` | `xtrachain:mysql` | `600` |
+| `/var/log/xtrachain/xtrachain.log` | `xtrachain:mysql` | `640` |
 | `/etc/xtrachain/xtrachain-backup.key` | `xtrachain:xtrachain` | `600` |
 | restored datadir | `mysql:mysql` | `750` |
 
@@ -523,10 +523,15 @@ shipped default changed. Restart between jobs, not during one: a restart stops
 the running job.
 
 Upgrading from 0.2.0 moves the service account from `mysql` to `xtrachain`, and
-the package fixes the ownership of `/var/backups/mysql`, `/var/log/xbm` and
+the package fixes the ownership of `/var/backups/mysql`, `/var/log/xtrachain` and
 `/etc/xtrachain` for you. 0.2.1 replaces the old generated token with a stored
 password: the first sign-in is **admin / admin** and must be changed right there,
 or set first with `sudo xtrachain passwd`.
+
+One name, `xtrachain`. The old `xbm` command is gone from the package, and an
+upgrade removes it. A host that still exports `XBM_CONFIG`, or still keeps its
+job history in `backup_root/.xbm`, keeps working: both are read when the new
+name is absent.
 
 ---
 
@@ -551,7 +556,7 @@ sudo chmod 0600 /etc/xtrachain.key
 sudo systemctl restart xtrachain
 ```
 
-**`cannot write log file /var/log/xbm/xbm.log: Permission denied`** — the
+**`cannot write log file /var/log/xtrachain/xtrachain.log: Permission denied`** — the
 service is running an old copy of the program, usually one installed by hand in
 `/usr/local/bin` before the package, whose jobs run as `mysql` and cannot write
 the log the package gives to `xtrachain`:
@@ -559,14 +564,14 @@ the log the package gives to `xtrachain`:
 ```bash
 ps -o user,args -p "$(systemctl show -p MainPID --value xtrachain)"
 sudo systemctl stop xtrachain
-sudo mv /usr/local/bin/xbm /root/xbm.stale 2>/dev/null
+sudo mv /usr/local/bin/xtrachain /root/xtrachain.stale 2>/dev/null
 sudo rm -rf /usr/local/lib/XBM
-sudo chown -R xtrachain:mysql /var/backups/mysql /var/log/xbm
+sudo chown -R xtrachain:mysql /var/backups/mysql /var/log/xtrachain
 sudo systemctl start xtrachain
 ```
 
 The last command must show user `xtrachain` and
-`/usr/bin/perl -I/opt/xtrachain/lib /opt/xtrachain/bin/xbm gui`.
+`/usr/bin/perl -I/opt/xtrachain/lib /opt/xtrachain/bin/xtrachain gui`.
 
 ---
 
@@ -594,7 +599,7 @@ for f in t/*.t; do perl -Ilib -It/lib "$f" || break; done   # same, one file at 
 ### Install without the package
 
 Only for a host without rpm or dnf. Keep `bin/`, `lib/` and `assets/` together
-and start the program through a wrapper — a copy of `bin/xbm` in
+and start the program through a wrapper — a copy of `bin/xtrachain` in
 `/usr/local/bin` does not work, because it looks for the library next to itself:
 
 ```bash
@@ -602,9 +607,8 @@ git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
 sudo install -d /opt/xtrachain
 sudo cp -r bin lib assets /opt/xtrachain/
-printf '#!/bin/sh\nexec /usr/bin/perl -I/opt/xtrachain/lib /opt/xtrachain/bin/xbm "$@"\n' \
+printf '#!/bin/sh\nexec /usr/bin/perl -I/opt/xtrachain/lib /opt/xtrachain/bin/xtrachain "$@"\n' \
   | sudo tee /usr/local/bin/xtrachain >/dev/null
-sudo ln -sf /usr/local/bin/xtrachain /usr/local/bin/xbm
 sudo chmod 755 /usr/local/bin/xtrachain
 ```
 

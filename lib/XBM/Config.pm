@@ -13,11 +13,14 @@ my @DEFAULT_PATHS = ('xtrabackup.json', '/etc/xtrachain/xtrachain.json');
 sub load {
     my ($class, $path) = @_;
     if (!defined $path || $path eq '') {
-        $path = $ENV{XBM_CONFIG};
+        $path = $ENV{XTRACHAIN_CONFIG};
+        # XBM_CONFIG is the name earlier releases documented. A unit file or a
+        # shell that still exports it keeps working.
+        $path = $ENV{XBM_CONFIG} if !defined $path || $path eq '';
     }
     if (!defined $path || $path eq '') {
         # The package puts the config in /etc, so a shell that passes neither -c
-        # nor XBM_CONFIG still finds it; a file in the working directory wins,
+        # nor XTRACHAIN_CONFIG still finds it; a file in the working directory wins,
         # which is what an unpacked copy of the program expects.
         my ($found) = grep { -f $_ } @DEFAULT_PATHS;
         $path = defined $found ? $found : $DEFAULT_PATHS[0];
@@ -306,8 +309,16 @@ sub stage_root {
 sub state_dir {
     my $self = shift;
     my $dir = $self->{state_dir};
-    return (defined $dir && length $dir) ? $dir
-        : File::Spec->catdir($self->backup_root, '.xbm');
+    return $dir if defined $dir && length $dir;
+
+    my $root = $self->backup_root;
+    my $new  = File::Spec->catdir($root, '.xtrachain');
+    return $new if -d $new;
+    # A host upgraded from the release that kept its schedule, job history and
+    # UI password in .xbm must not quietly start over with a fresh, empty one.
+    my $old = File::Spec->catdir($root, '.xbm');
+    return $old if -d $old;
+    return $new;
 }
 
 # Where the backup encryption key lives: beside the config by default, mode

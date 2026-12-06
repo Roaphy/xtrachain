@@ -18,11 +18,13 @@ require_ok($_) for qw(
     XBM::Server
 );
 
-my $cli = File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xbm');
-ok(-f $cli, 'bin/xbm is present');
+my $cli = File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xtrachain');
+ok(-f $cli, 'bin/xtrachain is present');
+ok(!-e File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xbm'),
+    'the old xbm command is gone');
 
 my $version = `"$^X" "$cli" --version 2>&1`;
-is($? >> 8, 0, 'xbm --version exits 0');
-like($version, qr/\Axbm \d+\.\d+/, 'xbm --version prints its version');
+is($? >> 8, 0, 'xtrachain --version exits 0');
+like($version, qr/\Axtrachain \d+\.\d+/, 'xtrachain --version prints its version');
 
 done_testing();
