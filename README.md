@@ -544,10 +544,11 @@ the package fixes the ownership of `/var/backups/mysql`, `/var/log/xtrachain` an
 password: the first sign-in is **admin / admin** and must be changed right there,
 or set first with `sudo xtrachain passwd`.
 
-One name, `xtrachain`. The old `xbm` command is gone from the package, and an
-upgrade removes it. A host that still exports `XBM_CONFIG`, or still keeps its
-job history in `backup_root/.xbm`, keeps working: both are read when the new
-name is absent.
+One name, `xtrachain`. The old `xbm` command, its modules and its state
+directory are gone from the package, and an upgrade removes them. Nothing is
+read under the old name any more: a host that keeps its schedule, job history
+and UI password in `backup_root/.xbm` has to move that directory to
+`backup_root/.xtrachain`, then restart the service.
 
 ---
 

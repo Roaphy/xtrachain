@@ -190,8 +190,8 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 
 %changelog
 * Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.4-1
-- The command is xtrachain only: the old xbm name and its symlink are gone, and
-  XBM_CONFIG and an existing .xbm state directory are still honoured.
+- The command, the modules and the state directory are xtrachain only: the old
+  xbm names are gone from the program, the package and everything it reads.
 - The listener reports itself as xtrachain in ss -p and ps, not perl, so a
   process check finds it by the command name.
 - The Perl modules are Xtrachain:: from lib/Xtrachain, so no XBM:: name is left

@@ -14,9 +14,6 @@ sub load {
     my ($class, $path) = @_;
     if (!defined $path || $path eq '') {
         $path = $ENV{XTRACHAIN_CONFIG};
-        # XBM_CONFIG is the name earlier releases documented. A unit file or a
-        # shell that still exports it keeps working.
-        $path = $ENV{XBM_CONFIG} if !defined $path || $path eq '';
     }
     if (!defined $path || $path eq '') {
         # The package puts the config in /etc, so a shell that passes neither -c
@@ -312,13 +309,7 @@ sub state_dir {
     return $dir if defined $dir && length $dir;
 
     my $root = $self->backup_root;
-    my $new  = File::Spec->catdir($root, '.xtrachain');
-    return $new if -d $new;
-    # A host upgraded from the release that kept its schedule, job history and
-    # UI password in .xbm must not quietly start over with a fresh, empty one.
-    my $old = File::Spec->catdir($root, '.xbm');
-    return $old if -d $old;
-    return $new;
+    return File::Spec->catdir($root, '.xtrachain');
 }
 
 # Where the backup encryption key lives: beside the config by default, mode

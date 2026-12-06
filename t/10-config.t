@@ -180,31 +180,28 @@ SKIP: {
     ok(!$reloaded->password_set, 'Clear forgets the stored password');
 }
 
-# --------------------------------------------- the names from the first releases --
+# ------------------------------------------------ one name, nothing translated --
 
-# Earlier releases installed `xbm` and read XBM_CONFIG, and kept the state in
-# .xbm. A host that still exports it, or still has that directory, must neither
-# break nor quietly start over with an empty schedule and a fresh password.
-{
-    local $ENV{XTRACHAIN_CONFIG} = '';
-    local $ENV{XBM_CONFIG} = $path;
-    my $legacy = Xtrachain::Config->load(undef);
-    is(File::Spec->canonpath($legacy->path), File::Spec->canonpath($path),
-        'XBM_CONFIG still finds the config file');
-}
-
+# Nothing is read under the old name any more: a leftover .xbm directory is a
+# directory like any other, and the environment only has XTRACHAIN_CONFIG.
 {
     my $old_root = File::Spec->catdir($ws, 'legacy-state');
     File::Path::make_path(File::Spec->catdir($old_root, '.xbm'));
     my $old = Xtrachain::Config->new({ backup_root => $old_root });
-    is(File::Spec->catdir($old->state_dir), File::Spec->catdir($old_root, '.xbm'),
-        'an existing .xbm state directory is still used');
+    is(File::Spec->catdir($old->state_dir), File::Spec->catdir($old_root, '.xtrachain'),
+        'a leftover .xbm directory is not used for state');
 
     my $new_root = File::Spec->catdir($ws, 'fresh-state');
     File::Path::make_path($new_root);
     my $fresh = Xtrachain::Config->new({ backup_root => $new_root });
     is(File::Spec->catdir($fresh->state_dir), File::Spec->catdir($new_root, '.xtrachain'),
         'a new install keeps its state in .xtrachain');
+}
+
+{
+    my $source = slurp(File::Spec->catfile($FindBin::Bin, File::Spec->updir(),
+        'lib', 'Xtrachain', 'Config.pm'));
+    unlike($source, qr/XBM/, 'the config module reads no old name');
 }
 
 done_testing();
