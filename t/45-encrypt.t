@@ -5,8 +5,8 @@ use File::Spec ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBMTest qw(workspace new_backup new_config tick slurp mock_calls write_config);
-use XBM::Config ();
+use XtrachainTest qw(workspace new_backup new_config tick slurp mock_calls write_config);
+use Xtrachain::Config ();
 
 # A backup must open again with the key and the algorithm it was written with.
 # The mock xtrabackup really hides the data files behind the key (wrong key =
@@ -136,7 +136,7 @@ open my $stub_fh, '>', $stub or die "cannot write $stub: $!\n";
 print {$stub_fh} 'k' x 32;
 close $stub_fh;
 
-my $mismatch = XBMTest::new_config($ws_wrong,
+my $mismatch = XtrachainTest::new_config($ws_wrong,
     encrypt => 'AES128', encrypt_key_file => $stub);
 ok(!eval { $mismatch->encrypt_key; 1 }, 'AES128 refuses a 32-character key');
 like($@, qr/needs exactly 16/, 'and says the length it needs');
@@ -145,7 +145,7 @@ my $trailing = File::Spec->catfile($ws_wrong, 'newline.key');
 open my $nl_fh, '>', $trailing or die "cannot write $trailing: $!\n";
 print {$nl_fh} 'k' x 32 . "\n";
 close $nl_fh;
-my $tolerated = XBMTest::new_config($ws_wrong,
+my $tolerated = XtrachainTest::new_config($ws_wrong,
     encrypt => 'AES256', encrypt_key_file => $trailing);
 is(length $tolerated->encrypt_key, 32, 'a trailing newline in the key file is ignored');
 

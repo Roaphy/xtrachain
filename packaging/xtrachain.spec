@@ -14,7 +14,7 @@ BuildRequires:  tar
 BuildRequires:  gzip
 
 # The tool installs under /opt and is run through /usr/bin/xtrachain, so rpm's perl
-# generator would demand perl(XBM::Config) and friends, which nothing provides.
+# generator would demand perl(Xtrachain::Config) and friends, which nothing provides.
 # Every dependency is therefore stated here instead.
 AutoReq:        no
 Requires:       perl-interpreter
@@ -194,6 +194,8 @@ systemctl daemon-reload >/dev/null 2>&1 || :
   XBM_CONFIG and an existing .xbm state directory are still honoured.
 - The listener reports itself as xtrachain in ss -p and ps, not perl, so a
   process check finds it by the command name.
+- The Perl modules are Xtrachain:: from lib/Xtrachain, so no XBM:: name is left
+  anywhere the program, the tests or the package refers to.
 - Backups can be encrypted with xtrabackup's own encryption: none, AES128,
   AES192 or AES256, using a key file that is created on first use.
 - Every backup records its algorithm and key file, and a restore decrypts with

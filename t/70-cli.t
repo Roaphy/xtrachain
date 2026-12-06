@@ -5,7 +5,7 @@ use File::Spec ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBMTest qw(workspace write_config slurp);
+use XtrachainTest qw(workspace write_config slurp);
 
 # The CLI is what the service and the cron jobs actually run, so drive it the
 # same way: a real config file, the mock xtrabackup, real exit codes.

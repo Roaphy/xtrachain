@@ -5,9 +5,9 @@ use File::Spec ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBMTest qw(workspace new_backup slurp mock_calls read_json tick quiet);
-use XBM::Log ();
-use XBM::Run ();
+use XtrachainTest qw(workspace new_backup slurp mock_calls read_json tick quiet);
+use Xtrachain::Log ();
+use Xtrachain::Run ();
 
 my $ws = workspace();
 my $backup = new_backup($ws);
@@ -71,7 +71,7 @@ is($backup->find($inc->{name})->{name}, $inc->{name}, 'find() locates a backup b
 my @chunks = mock_calls();
 cmp_ok(scalar @chunks, '>=', 3, 'the mock xtrabackup was actually called');
 
-my $defaults_log = File::Spec->catfile($ENV{XBM_MOCK_STATE}, 'defaults.log');
+my $defaults_log = File::Spec->catfile($ENV{XTRACHAIN_MOCK_STATE}, 'defaults.log');
 my @used = -f $defaults_log ? split(/\n/, slurp($defaults_log)) : ();
 ok(scalar @used >= 3, 'every backup was handed a --defaults-file');
 my @outside = grep { index($_, $ENV{TMPDIR}) != 0 } @used;
@@ -121,10 +121,10 @@ open my $blocked_fh, '>', $blocked or die "cannot write $blocked: $!\n";
 print {$blocked_fh} "a file, not a directory\n";
 close $blocked_fh;
 
-my $stuck = XBM::Backup->new(
-    config => XBMTest::new_config($ws, backup_root => File::Spec->catfile($blocked, 'backups')),
-    log    => XBM::Log->new(file => File::Spec->catfile($ws, 'blocked.log')),
-    run    => XBM::Run->new(log => XBM::Log->new(file => File::Spec->catfile($ws, 'blocked.log'))),
+my $stuck = Xtrachain::Backup->new(
+    config => XtrachainTest::new_config($ws, backup_root => File::Spec->catfile($blocked, 'backups')),
+    log    => Xtrachain::Log->new(file => File::Spec->catfile($ws, 'blocked.log')),
+    run    => Xtrachain::Run->new(log => Xtrachain::Log->new(file => File::Spec->catfile($ws, 'blocked.log'))),
 );
 my $created = eval { $stuck->root; 1 };
 ok(!$created, 'a backup root that cannot be created is refused') or diag $@;
@@ -146,7 +146,7 @@ my $run_out = File::Spec->catfile($ENV{TMPDIR}, 'xtrachain-run.out');
 my $rc = quiet(sub {
     open my $save, '>&', \*STDOUT or die "cannot dup STDOUT: $!\n";
     open STDOUT, '>', $run_out or die "cannot write $run_out: $!\n";
-    my $code = XBM::Run->new(log => XBM::Log->new(file => $run_log))->run($script);
+    my $code = Xtrachain::Run->new(log => Xtrachain::Log->new(file => $run_log))->run($script);
     open STDOUT, '>&', $save or die "cannot restore STDOUT: $!\n";
     return $code;
 });

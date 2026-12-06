@@ -8,8 +8,8 @@ use MIME::Base64 ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBM::Passwd;
-use XBMTest qw(workspace write_config slurp);
+use Xtrachain::Passwd;
+use XtrachainTest qw(workspace write_config slurp);
 
 # The whole sign-in flow over a real socket: the form, the session cookie it
 # sets, the forced password change, and the session surviving that change.

@@ -2,7 +2,7 @@
 #
 # Mock xtrabackup for the test suite.
 #
-# It implements exactly the invocations XBM::Backup makes, and nothing else, so
+# It implements exactly the invocations Xtrachain::Backup makes, and nothing else, so
 # the backup/restore logic can be tested end to end on a machine with no MySQL
 # and no Percona packages. What it imitates on purpose:
 #
@@ -21,13 +21,13 @@
 #     production, and --decompress refuses to run while an .xbcrypt is left.
 #
 # Environment:
-#   XBM_MOCK_STATE      directory for the LSN counter and calls.log (required)
-#   XBM_MOCK_FAIL       non-empty: this backup fails after creating its directory
-#   XBM_MOCK_FAIL_KIND  full|inc: fail only that kind (default: either)
+#   XTRACHAIN_MOCK_STATE      directory for the LSN counter and calls.log (required)
+#   XTRACHAIN_MOCK_FAIL       non-empty: this backup fails after creating its directory
+#   XTRACHAIN_MOCK_FAIL_KIND  full|inc: fail only that kind (default: either)
 
 set -u
 
-state="${XBM_MOCK_STATE:?XBM_MOCK_STATE must be set}"
+state="${XTRACHAIN_MOCK_STATE:?XTRACHAIN_MOCK_STATE must be set}"
 
 fail_now() {
     printf 'mock xtrabackup: %s\n' "$*" >&2
@@ -111,7 +111,7 @@ if [ "$mode" = "backup" ]; then
     kind=full
     [ -n "$basedir" ] && kind=inc
 
-    if [ -n "${XBM_MOCK_FAIL:-}" ] && [ "${XBM_MOCK_FAIL_KIND:-$kind}" = "$kind" ]; then
+    if [ -n "${XTRACHAIN_MOCK_FAIL:-}" ] && [ "${XTRACHAIN_MOCK_FAIL_KIND:-$kind}" = "$kind" ]; then
         # A failing real run leaves a nearly empty directory behind, and that is
         # exactly what the manager has to cope with.
         mkdir -p "$target" || fail_now "cannot create $target"

@@ -581,7 +581,7 @@ the log the package gives to `xtrachain`:
 ps -o user,args -p "$(systemctl show -p MainPID --value xtrachain)"
 sudo systemctl stop xtrachain
 sudo mv /usr/local/bin/xtrachain /root/xtrachain.stale 2>/dev/null
-sudo rm -rf /usr/local/lib/XBM
+sudo rm -rf /usr/local/lib/Xtrachain /usr/local/lib/XBM   # modules from an old hand install
 sudo chown -R xtrachain:mysql /var/backups/mysql /var/log/xtrachain
 sudo systemctl start xtrachain
 ```

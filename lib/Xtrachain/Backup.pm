@@ -1,4 +1,4 @@
-package XBM::Backup;
+package Xtrachain::Backup;
 
 # Backup operations on top of Percona XtraBackup: full and incremental
 # backups, chain preparation, verification, listing, retention and restore.
@@ -70,8 +70,8 @@ sub root {
 # the CLI) that the chain is gone and a full one has to come first.
 sub chain_state {
     my $self = shift;
-    require XBM::Schedule;
-    return XBM::Schedule->new(
+    require Xtrachain::Schedule;
+    return Xtrachain::Schedule->new(
         file => File::Spec->catfile($self->config->state_dir, 'schedule.json'));
 }
 
@@ -250,12 +250,12 @@ sub chain_for {
 # ---------------------------------------------------------------- commands --
 
 # The directory the next backup takes. A job carries its id in the environment
-# (XBM::Jobs sets it), so a backup started from the UI or the scheduler is named
+# (Xtrachain::Jobs sets it), so a backup started from the UI or the scheduler is named
 # after the job that made it: the row in the table and its log then share one
 # name. Without a job the clock names it.
 sub _backup_name {
     my ($self, $kind) = @_;
-    my $job = $ENV{XBM_JOB_ID} || '';
+    my $job = $ENV{XTRACHAIN_JOB_ID} || '';
     return $job if $job =~ /\A[0-9]{8}-[0-9]{6}-\Q$kind\E\z/;
     return strftime('%Y%m%d-%H%M%S', localtime) . "-$kind";
 }
@@ -933,7 +933,7 @@ sub restore {
             my @argv = $self->datadir_chown_command($datadir, $owner);
             if (@argv) {
                 $self->log->info('the restored files belong to this account; handing them to '
-                    . "$owner with " . XBM::Run::display(@argv));
+                    . "$owner with " . Xtrachain::Run::display(@argv));
                 $chown = $self->run->run(@argv);
             }
         }
@@ -980,16 +980,16 @@ sub restore {
         $self->log->warn('MySQL was not restarted: no mysql_restart_command configured');
         $self->log->warn('set one in Config (e.g. /usr/bin/systemctl, restart, mysqld) and start it by hand now');
     } else {
-        $self->log->info('restarting MySQL: ' . XBM::Run::display(@restart));
+        $self->log->info('restarting MySQL: ' . Xtrachain::Run::display(@restart));
         my $restart_rc = $self->run->run(@restart);
         if ($restart_rc != 0) {
             $self->log->error("the data was restored, but MySQL could not be restarted (exit $restart_rc)");
             $self->log->error('the account running xtrachain is not allowed to run: '
-                . XBM::Run::display(@restart));
+                . Xtrachain::Run::display(@restart));
             $self->log->error('grant it with a sudoers rule, e.g. /etc/sudoers.d/xtrachain:');
-            $self->log->error('  xtrachain ALL=(root) NOPASSWD: ' . XBM::Run::display(@restart));
+            $self->log->error('  xtrachain ALL=(root) NOPASSWD: ' . Xtrachain::Run::display(@restart));
             $self->log->error('then start MySQL by hand: '
-                . XBM::Run::display(grep { !/\A-n\z/ } @restart));
+                . Xtrachain::Run::display(grep { !/\A-n\z/ } @restart));
             return 1;
         }
         $self->log->info('MySQL restarted');
@@ -1165,7 +1165,7 @@ sub describe_delta {
 # the test suite points the variable at a double.
 sub datadir_helper {
     my $self = shift;
-    my $path = $ENV{XBM_DATADIR_HELPER};
+    my $path = $ENV{XTRACHAIN_DATADIR_HELPER};
     return $path if defined $path && length $path;
     return '/usr/libexec/xtrachain-datadir';
 }
@@ -1173,7 +1173,7 @@ sub datadir_helper {
 # sudo is prefix, and empty under test, so nothing here needs root in a test.
 sub _sudo_prefix {
     my $self = shift;
-    my $sudo = $ENV{XBM_SUDO};
+    my $sudo = $ENV{XTRACHAIN_SUDO};
     $sudo = '/usr/bin/sudo' unless defined $sudo;
     return () unless length $sudo;
     return grep { length } split /\s+/, $sudo;
@@ -1220,7 +1220,7 @@ sub check_datadir_swap {
     my $helper = $self->datadir_helper;
     unless (-x $helper) {
         $self->log->warn("restore check: $datadir cannot be moved aside later: $helper is missing");
-        $self->log->warn('reinstall the package, or set XBM_DATADIR_HELPER to a helper that can do it');
+        $self->log->warn('reinstall the package, or set XTRACHAIN_DATADIR_HELPER to a helper that can do it');
         return 0;
     }
 
@@ -1237,7 +1237,7 @@ sub check_datadir_swap {
     }
 
     $self->log->warn('restore check: this account may not run '
-        . XBM::Run::display($helper, 'move-aside', $datadir)
+        . Xtrachain::Run::display($helper, 'move-aside', $datadir)
         . ", so a restore would fail at the swap (exit $rc)");
     $self->log->warn('allow it in /etc/sudoers.d/xtrachain, e.g.');
     $self->log->warn('  xtrachain ALL=(root) NOPASSWD: ' . $helper . ' *');
@@ -1272,7 +1272,7 @@ sub _check_datadir_owner {
     }
 
     $self->log->warn('restore check: this account may not run '
-        . XBM::Run::display($helper, 'chown', $datadir, $owner)
+        . Xtrachain::Run::display($helper, 'chown', $datadir, $owner)
         . ", so the restored files would stay owned by this account (exit $rc)");
     $self->log->warn('allow it in /etc/sudoers.d/xtrachain, e.g.');
     $self->log->warn('  xtrachain ALL=(root) NOPASSWD: ' . $helper . ' *');
@@ -1301,14 +1301,14 @@ sub preserve_datadir {
         my @argv = $self->datadir_swap_command($datadir);
         if (@argv && !$self->run->dry_run) {
             $self->log->info('the datadir is not ours to move; running '
-                . XBM::Run::display(@argv));
+                . Xtrachain::Run::display(@argv));
             my ($lines, $rc) = $self->run->capture(@argv);
             if ($rc == 0 && $lines) {
                 my ($last) = reverse grep { defined && length } @$lines;
                 $moved = $last if defined $last && -d $last;
             }
             if (!$moved) {
-                $self->log->error(XBM::Run::display(@argv) . " exited $rc");
+                $self->log->error(Xtrachain::Run::display(@argv) . " exited $rc");
             }
         }
         unless ($moved) {

@@ -7,15 +7,15 @@ use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
 
 require_ok($_) for qw(
-    XBM::Config
-    XBM::Run
-    XBM::Backup
-    XBM::Log
-    XBM::Crypto
-    XBM::Jobs
-    XBM::Passwd
-    XBM::Schedule
-    XBM::Server
+    Xtrachain::Config
+    Xtrachain::Run
+    Xtrachain::Backup
+    Xtrachain::Log
+    Xtrachain::Crypto
+    Xtrachain::Jobs
+    Xtrachain::Passwd
+    Xtrachain::Schedule
+    Xtrachain::Server
 );
 
 my $cli = File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xtrachain');

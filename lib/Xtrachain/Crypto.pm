@@ -1,4 +1,4 @@
-package XBM::Crypto;
+package Xtrachain::Crypto;
 
 # Encryption at rest for the stored MySQL password.
 #
@@ -112,7 +112,7 @@ sub _crypt {
 
     require IPC::Open2;
     my $key = _read_key($keyfile);
-    my $var = 'XBM_SECRET_' . $$ . '_' . int(rand(1_000_000));
+    my $var = 'XTRACHAIN_SECRET_' . $$ . '_' . int(rand(1_000_000));
     local $ENV{$var} = $key;
 
     my ($child_out, $child_in);

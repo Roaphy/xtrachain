@@ -1,4 +1,4 @@
-package XBMTest;
+package XtrachainTest;
 
 # Shared helpers for the test suite: a throw-away workspace, a config that
 # points at the mock xtrabackup, and a quiet wrapper so the tool's own log lines
@@ -36,7 +36,7 @@ sub workspace {
     my $path = "$dir";
 
     make_path(map { File::Spec->catdir($path, $_) } qw(backups datadir tmp mock-state bin));
-    $ENV{XBM_MOCK_STATE} = File::Spec->catdir($path, 'mock-state');
+    $ENV{XTRACHAIN_MOCK_STATE} = File::Spec->catdir($path, 'mock-state');
     $ENV{TMPDIR}         = File::Spec->catdir($path, 'tmp');
     $ENV{TEMP}           = $ENV{TMPDIR};
     $ENV{TMP}            = $ENV{TMPDIR};
@@ -91,8 +91,8 @@ sub write_config {
 
 sub new_config {
     my ($class, %over) = @_;
-    require XBM::Config;
-    return XBM::Config->load(write_config($class, %over));
+    require Xtrachain::Config;
+    return Xtrachain::Config->load(write_config($class, %over));
 }
 
 sub new_backup {
@@ -102,15 +102,15 @@ sub new_backup {
         yes   => delete $over{yes},
     );
     return quiet(sub {
-        require XBM::Backup;
-        require XBM::Log;
-        require XBM::Run;
+        require Xtrachain::Backup;
+        require Xtrachain::Log;
+        require Xtrachain::Run;
         my $config = new_config($class, %over);
-        my $log = XBM::Log->new(file => $config->log_file, level => 'error');
-        return XBM::Backup->new(
+        my $log = Xtrachain::Log->new(file => $config->log_file, level => 'error');
+        return Xtrachain::Backup->new(
             config => $config,
             log    => $log,
-            run    => XBM::Run->new(log => $log),
+            run    => Xtrachain::Run->new(log => $log),
             %flags,
         );
     });
@@ -170,7 +170,7 @@ sub stage_dirs {
 
 # What the mock was asked to run, one line per invocation.
 sub mock_calls {
-    my $path = $ENV{XBM_MOCK_STATE} && File::Spec->catfile($ENV{XBM_MOCK_STATE}, 'calls.log');
+    my $path = $ENV{XTRACHAIN_MOCK_STATE} && File::Spec->catfile($ENV{XTRACHAIN_MOCK_STATE}, 'calls.log');
     return () unless defined $path && -f $path;
     return split /\n/, slurp($path);
 }

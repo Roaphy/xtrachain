@@ -7,16 +7,16 @@ use Socket qw(SOCK_STREAM);
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBM::Config;
-use XBM::Crypto;
-use XBMTest qw(workspace write_config write_json read_json slurp new_config);
+use Xtrachain::Config;
+use Xtrachain::Crypto;
+use XtrachainTest qw(workspace write_config write_json read_json slurp new_config);
 
 my $ws = workspace();
 
 # ------------------------------------------------------------- basics -------
 
 my $path   = write_config($ws);
-my $config = XBM::Config->load($path);
+my $config = Xtrachain::Config->load($path);
 
 is($config->backup_root, File::Spec->catdir($ws, 'backups'), 'backup_root is read');
 is($config->schedule->{inc_every_minutes}, 15, 'schedule default survives a load');
@@ -42,7 +42,7 @@ if ($listener) {
     ok(1, 'cannot create a unix socket on this host: skipping the socket probe');
 }
 
-my $explicit = XBM::Config->load(write_config($ws, socket => '/run/mysqld/mysqld.sock'));
+my $explicit = Xtrachain::Config->load(write_config($ws, socket => '/run/mysqld/mysqld.sock'));
 is($explicit->socket, '/run/mysqld/mysqld.sock', 'a configured socket wins');
 
 # ------------------------------------------------- compress and encrypt -----
@@ -81,7 +81,7 @@ print {$cnf_fh} "[client]\nsocket = /tmp/client.sock\n\n"
     . "[mysqld]\n# the one the server really uses\nsocket = \"/data/mysql-data/mysql/mysql.sock\"\n";
 close $cnf_fh;
 
-my $from_cnf = XBM::Config->load(write_config($ws, defaults_file => $cnf));
+my $from_cnf = Xtrachain::Config->load(write_config($ws, defaults_file => $cnf));
 is($from_cnf->socket, '/data/mysql-data/mysql/mysql.sock',
     'the socket line of my.cnf is used, [mysqld] before [client]');
 is($explicit->socket, '/run/mysqld/mysqld.sock', 'a configured socket still wins over my.cnf');
@@ -89,11 +89,11 @@ is($explicit->socket, '/run/mysqld/mysqld.sock', 'a configured socket still wins
 my @args = $explicit->connection_args;
 ok((grep { $_ eq '--socket=/run/mysqld/mysqld.sock' } @args), 'connection_args carries --socket');
 
-my $with_user = XBM::Config->load(write_config($ws, user => 'backup'));
+my $with_user = Xtrachain::Config->load(write_config($ws, user => 'backup'));
 ok((grep { $_ eq '--user=backup' } $with_user->connection_args),
     'connection_args carries --user');
 
-my $with_file = XBM::Config->load(write_config($ws, defaults_file => '/etc/mysql/my.cnf'));
+my $with_file = Xtrachain::Config->load(write_config($ws, defaults_file => '/etc/mysql/my.cnf'));
 ok((grep { $_ eq '--defaults-file=/etc/mysql/my.cnf' } $with_file->connection_args),
     'connection_args carries --defaults-file');
 
@@ -104,7 +104,7 @@ sub load_with {
     my %base = (backup_root => File::Spec->catdir($ws, 'backups'));
     my $file = File::Spec->catfile($ws, 'raw.json');
     write_json($file, { %base, %over });
-    return XBM::Config->load($file);
+    return Xtrachain::Config->load($file);
 }
 
 sub error_of {
@@ -114,7 +114,7 @@ sub error_of {
 
 ok(load_with(), 'a config with only backup_root is valid');
 
-ok(!eval { XBM::Config->load($ws . '/does-not-exist.json') }, 'a missing config file is fatal');
+ok(!eval { Xtrachain::Config->load($ws . '/does-not-exist.json') }, 'a missing config file is fatal');
 like($@, qr/config file not found/, 'and the error says so');
 
 like(error_of(backup_root => undef), qr/backup_root is required/,
@@ -134,17 +134,17 @@ like(error_of(mysql_restart_command => 'systemctl restart mysqld'),
     qr/mysql_restart_command must be a list of strings/,
     'the restart command must be an argv list, not a shell string');
 
-my $with_restart = XBM::Config->load(write_config($ws,
+my $with_restart = Xtrachain::Config->load(write_config($ws,
     mysql_restart_command => ['/usr/bin/systemctl', 'restart', 'mysqld'],
     datadir_owner        => 'mysql:mysql'));
 is_deeply([ $with_restart->mysql_restart_command ],
     ['/usr/bin/systemctl', 'restart', 'mysqld'], 'the restart command is read back as argv');
 is($with_restart->datadir_owner, 'mysql:mysql', 'the datadir owner is read');
 
-my $plain = XBM::Config->load(write_config($ws));
+my $plain = Xtrachain::Config->load(write_config($ws));
 is_deeply([ $plain->mysql_restart_command ], [], 'no restart command by default');
 
-my $bounded = XBM::Config->load(write_config($ws,
+my $bounded = Xtrachain::Config->load(write_config($ws,
     datadir => '/var/lib/mysql', restore_roots => ['/var/lib', '/var/backups']));
 is_deeply([ $bounded->restore_roots ], ['/var/lib', '/var/backups'],
     'restore_roots is read from the config');
@@ -159,9 +159,9 @@ like(error_of(ui => { auth => {} }), qr/ui\.auth must be true or false/,
 # ---------------------------------------------------------- password -------
 
 SKIP: {
-    skip 'openssl is not installed', 6 unless XBM::Crypto::available();
+    skip 'openssl is not installed', 6 unless Xtrachain::Crypto::available();
 
-    my $pw_config = XBM::Config->load(write_config($ws));
+    my $pw_config = Xtrachain::Config->load(write_config($ws));
     ok(!$pw_config->password_set, 'no password stored to start with');
 
     $pw_config->set_password('sup3r-"secret"-p@ss');
@@ -173,7 +173,7 @@ SKIP: {
     ok(!exists $saved->{password}, 'the plaintext password is never written');
     ok(length $saved->{password_enc}, 'the ciphertext is written instead');
 
-    my $reloaded = XBM::Config->load($path);
+    my $reloaded = Xtrachain::Config->load($path);
     is($reloaded->password, 'sup3r-"secret"-p@ss', 'a reloaded config still has the password');
 
     $reloaded->clear_password;
@@ -188,7 +188,7 @@ SKIP: {
 {
     local $ENV{XTRACHAIN_CONFIG} = '';
     local $ENV{XBM_CONFIG} = $path;
-    my $legacy = XBM::Config->load(undef);
+    my $legacy = Xtrachain::Config->load(undef);
     is(File::Spec->canonpath($legacy->path), File::Spec->canonpath($path),
         'XBM_CONFIG still finds the config file');
 }
@@ -196,13 +196,13 @@ SKIP: {
 {
     my $old_root = File::Spec->catdir($ws, 'legacy-state');
     File::Path::make_path(File::Spec->catdir($old_root, '.xbm'));
-    my $old = XBM::Config->new({ backup_root => $old_root });
+    my $old = Xtrachain::Config->new({ backup_root => $old_root });
     is(File::Spec->catdir($old->state_dir), File::Spec->catdir($old_root, '.xbm'),
         'an existing .xbm state directory is still used');
 
     my $new_root = File::Spec->catdir($ws, 'fresh-state');
     File::Path::make_path($new_root);
-    my $fresh = XBM::Config->new({ backup_root => $new_root });
+    my $fresh = Xtrachain::Config->new({ backup_root => $new_root });
     is(File::Spec->catdir($fresh->state_dir), File::Spec->catdir($new_root, '.xtrachain'),
         'a new install keeps its state in .xtrachain');
 }

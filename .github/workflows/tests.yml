@@ -26,7 +26,7 @@ jobs:
       - name: Compile every module and the CLI
         run: |
           set -e
-          for file in bin/xtrachain lib/XBM/*.pm; do
+          for file in bin/xtrachain lib/Xtrachain/*.pm; do
             perl -Ilib -c "$file"
           done
 
