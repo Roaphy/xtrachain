@@ -1,4 +1,4 @@
-package XBM::Schedule;
+package Xtrachain::Schedule;
 
 # Remembers when the last full and incremental backups ran, and decides what
 # the scheduler should start next. State survives restarts.

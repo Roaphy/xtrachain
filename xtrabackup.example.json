@@ -4,7 +4,7 @@
   "datadir": "/var/lib/mysql",
   "defaults_file": "/etc/mysql/my.cnf",
   "user": "backup",
-  "log_file": "/var/log/xbm/xbm.log",
+  "log_file": "/var/log/xtrachain/xtrachain.log",
   "parallel": 2,
   "compress": "none",
   "extra_args": ["--no-version-check"],

@@ -1,4 +1,4 @@
-package XBM::Backup;
+package Xtrachain::Backup;
 
 # Backup operations on top of Percona XtraBackup: full and incremental
 # backups, chain preparation, verification, listing, retention and restore.
@@ -262,7 +262,7 @@ sub take_incremental {
     my $cfg = $self->config;
 
     my $tip = $self->chain_tip
-        or die "no full backup found; run `xbm full` first\n";
+        or die "no full backup found; run `xtrachain full` first\n";
     if (($tip->{checkpoints}{backup_type} || '') =~ /prepared/) {
         die "$tip->{name} is already prepared and cannot take more increments\n";
     }
@@ -896,7 +896,7 @@ sub _write_defaults {
     my $cfg = $self->config;
 
     require File::Temp;
-    my ($fh, $path) = File::Temp::tempfile('xbm-XXXXXX', TMPDIR => 1, SUFFIX => '.cnf');
+    my ($fh, $path) = File::Temp::tempfile('xtrachain-XXXXXX', TMPDIR => 1, SUFFIX => '.cnf');
     print {$fh} "!include $include\n\n" if defined $include;
 
     print {$fh} "[mysqld]\n";

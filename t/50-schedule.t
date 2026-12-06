@@ -5,13 +5,13 @@ use File::Spec ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBM::Schedule;
-use XBMTest qw(workspace read_json);
+use Xtrachain::Schedule;
+use XtrachainTest qw(workspace read_json);
 
 my $ws   = workspace();
 my $file = File::Spec->catfile($ws, 'schedule.json');
 
-my $schedule = XBM::Schedule->new(file => $file);
+my $schedule = Xtrachain::Schedule->new(file => $file);
 my $every    = { enabled => 1, inc_every_minutes => 15, full_every_days => 1 };
 
 my $t0 = 1_700_000_000;
@@ -42,12 +42,12 @@ is($schedule->due($every, $t0 + 2000 + 301), 'inc', 'and it retries after five m
 
 # The state survives a restart, which is what the scheduler relies on.
 $schedule->mark('inc', $t0 + 5000);
-my $reloaded = XBM::Schedule->new(file => $file);
+my $reloaded = Xtrachain::Schedule->new(file => $file);
 is($reloaded->data->{last_inc}, $t0 + 5000, 'last_inc survives a reload');
 is($reloaded->data->{last_full}, $t0 + 86400, 'last_full too');
 is($reloaded->due($every, $t0 + 5000 + 901), 'inc', 'and the reloaded state still schedules');
 
-my $empty = XBM::Schedule->new(file => File::Spec->catfile($ws, 'never-written.json'));
+my $empty = Xtrachain::Schedule->new(file => File::Spec->catfile($ws, 'never-written.json'));
 is_deeply($empty->data, {}, 'a missing state file starts empty');
 
 done_testing();

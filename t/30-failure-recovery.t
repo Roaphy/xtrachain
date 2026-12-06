@@ -5,7 +5,7 @@ use File::Spec ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBMTest qw(workspace new_backup slurp tick);
+use XtrachainTest qw(workspace new_backup slurp tick);
 
 # A failed run leaves an almost empty directory behind. It must never become the
 # base of the next increment and never be offered as a restore point: that is
@@ -18,7 +18,7 @@ my ($full) = @{ $backup->entries };
 my $full_name = $full->{name};
 
 {
-    local $ENV{XBM_MOCK_FAIL} = '1';
+    local $ENV{XTRACHAIN_MOCK_FAIL} = '1';
     is($backup->take_incremental, 1, 'a failing incremental reports failure');
 }
 

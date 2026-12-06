@@ -15,7 +15,7 @@ logs/
 # backups, if backup_root points inside the checkout
 backups/
 .stage/
-.xbm/
+.xtrachain/
 
 # perl
 *.pm.bak

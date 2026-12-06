@@ -7,12 +7,12 @@ use JSON::PP ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBMTest qw(workspace write_config new_backup slurp);
+use XtrachainTest qw(workspace write_config new_backup slurp);
 
 # The UI talks to this API and nothing else, so start the real server and use it.
 my $ws   = workspace();
 my $conf = write_config($ws);
-my $cli  = File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xbm');
+my $cli  = File::Spec->catfile($FindBin::Bin, File::Spec->updir(), 'bin', 'xtrachain');
 
 # One backup, so the point-in-time endpoint has something to answer with.
 my $backup = new_backup($ws);
@@ -59,7 +59,7 @@ sub request {
     return (0, '') unless $sock;
 
     my $request = "$method $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nConnection: close\r\n";
-    $request .= "X-Requested-With: xbm\r\n" if $with_header;
+    $request .= "X-Requested-With: xtrachain\r\n" if $with_header;
     if (defined $body) {
         $request .= "Content-Type: application/json\r\n";
         $request .= 'Content-Length: ' . length($body) . "\r\n";

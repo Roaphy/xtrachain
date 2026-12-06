@@ -1,4 +1,4 @@
-package XBM::Log;
+package Xtrachain::Log;
 
 # Leveled logging to the console and to an optional log file.
 use strict;

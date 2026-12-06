@@ -5,7 +5,7 @@ use File::Spec ();
 use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
-use XBMTest qw(workspace new_backup slurp read_json write_json tick);
+use XtrachainTest qw(workspace new_backup slurp read_json write_json tick);
 
 my $ws = workspace();
 my $backup = new_backup($ws);
