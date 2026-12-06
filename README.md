@@ -29,33 +29,48 @@ What it does:
 - RHEL, Rocky Linux, AlmaLinux or Oracle Linux 9
 - Percona XtraBackup 8.0 or 8.4
 - MySQL or Percona Server 8.0/8.4 on the same host
-- Perl 5.26 or newer (the distribution's `perl-interpreter`)
+- Perl 5.26 or newer (`dnf install -y perl`)
 
 ---
 
 ## Install
 
-### 1. Percona XtraBackup
+Run these as root on the database host.
+
+### 1. Perl and Percona XtraBackup
 
 ```bash
-sudo dnf install -y https://repo.percona.com/yum/percona-release-latest.noarch.rpm
-sudo percona-release enable-only tools release
-sudo dnf install -y percona-xtrabackup-84
+dnf install -y perl
+dnf install -y https://repo.percona.com/yum/percona-release-latest.noarch.rpm
+percona-release enable-only tools release
+dnf install -y percona-xtrabackup-84
 xtrabackup --version
 ```
 
+The RPM requires `perl`, so `dnf` pulls it in, but a minimal image often needs it
+named here to be sure.
+
 ### 2. The xtrachain package
+
+Online:
 
 ```bash
 cd /tmp
-curl -fLO https://github.com/Roaphy/xtrachain/releases/download/v1.1.2/xtrachain-rpm.zip
+curl -fLO https://github.com/Roaphy/xtrachain/releases/download/v1.1.3/xtrachain-rpm.zip
 python3 -m zipfile -e xtrachain-rpm.zip .
-sudo dnf -y install ./xtrachain-1.1.2-1.el9.noarch.rpm
+dnf -y install ./xtrachain-1.1.3-1.el9.noarch.rpm
 ```
 
-`dnf -y install ./file.rpm` and `dnf -y upgrade ./file.rpm` both work; use
-`install` for the first time, `upgrade` after that. `rpm -ivh` also installs the
-file but does not resolve its dependencies.
+Offline, with the RPM already copied to the host:
+
+```bash
+dnf -y localinstall ./xtrachain-1.1.3-1.el9.noarch.rpm
+```
+
+`dnf install ./file.rpm`, `dnf upgrade ./file.rpm` and `dnf localinstall ./file.rpm`
+all work and resolve the dependencies; use `install` for the first time and
+`upgrade` after that. `rpm -ivh` also installs the file but not its
+dependencies.
 
 The package installs:
 
@@ -64,7 +79,7 @@ The package installs:
 | `/opt/xtrachain` | the program, its modules and the UI |
 | `/usr/bin/xtrachain`, `/usr/bin/xbm` | the commands |
 | `/etc/xtrachain/xtrachain.json` | the config (`%config(noreplace)`) |
-| `/etc/sudoers.d/xtrachain` | one rule: restart `mysqld` after a restore |
+| `/etc/sudoers.d/xtrachain` | the restart, and the helper that moves the datadir |
 | `/usr/lib/systemd/system/xtrachain.service` | the service |
 | `/var/backups/mysql`, `/var/log/xbm` | backups and log, owned by `xtrachain` |
 
@@ -72,7 +87,7 @@ It creates the system account `xtrachain` (member of the `mysql` group) and does
 not start the service.
 
 ```bash
-xtrachain --version        # xtrachain 1.1.2
+xtrachain --version        # xtrachain 1.1.3
 xtrachain --help
 ```
 
@@ -112,6 +127,21 @@ Edit `/etc/xtrachain/xtrachain.json`:
 Set `datadir` and `defaults_file` to the values on this host. Point
 `restore_roots` at the directories a restore may write to — the datadir's parent
 by default.
+
+`socket` is optional. When it is empty, the `socket` line of `defaults_file` is
+used, then `<datadir>/mysql.sock`, then `/var/run/mysqld/mysqld.sock`. Set it
+when MySQL listens somewhere else:
+
+```bash
+mysql -Nse 'select @@socket'
+```
+
+A `backup_root` outside `/var/backups/mysql` must exist and belong to the
+service account; the package only prepares its own default:
+
+```bash
+install -d -o xtrachain -g mysql -m 0750 /data/backups/mysql
+```
 
 Keep the file readable by the service account only:
 
@@ -226,33 +256,30 @@ is restorable.
 The service runs as `xtrachain`, not `root` and not `mysql`. It is a member of
 the `mysql` group, which is enough to read the datadir.
 
-A restore replaces the datadir under a running server, and the directory above
-the datadir belongs to `root`, so the steps are moving the old datadir aside,
-giving the restored files back to `mysql`, and restarting the service. The
-package grants exactly those three commands:
+A restore replaces the datadir under a running server, so two steps need root:
+moving the old datadir aside (the directory above it belongs to root), and
+giving the restored files back to their owner. Both go through one small helper
+that takes the path and the owner from the config, so no datadir is written into
+sudoers:
 
 ```bash
-sudo cat /etc/sudoers.d/xtrachain
+cat /etc/sudoers.d/xtrachain
 # xtrachain ALL=(root) NOPASSWD: /usr/bin/systemctl restart mysqld, ...
-# xtrachain ALL=(root) NOPASSWD: /usr/libexec/xtrachain-datadir move-aside /*
-# xtrachain ALL=(root) NOPASSWD: /usr/bin/chown -R mysql\:mysql /var/lib/mysql
-sudo visudo -cf /etc/sudoers.d/xtrachain     # syntax check
+# xtrachain ALL=(root) NOPASSWD: /usr/libexec/xtrachain-datadir *
+visudo -cf /etc/sudoers.d/xtrachain     # syntax check
 ```
 
-`xtrachain-datadir move-aside /var/lib/mysql-data/mysql` renames the datadir to
-`…pre-restore-<stamp>` and puts an empty directory back, which is what
-`--copy-back` needs. It refuses a path that is not a real directory (and it is
-the only command of its kind the service may run as root). Validation reports
-whether that swap is possible, so **Validate** passing means the chain can also
+`xtrachain-datadir move-aside <datadir>` renames the datadir to
+`<datadir>.pre-restore-<stamp>` and puts an empty directory back, which is what
+`--copy-back` needs. `xtrachain-datadir chown <datadir> <owner>` hands the
+restored files to `datadir_owner`. The helper refuses anything that is not a
+plain directory with a sensible parent and a plain `user:group`, so changing
+`datadir` or `datadir_owner` in the config never needs a sudoers edit.
+Validation checks both steps, so **Validate** passing means the chain can also
 be restored.
 
-If `datadir` is not `/var/lib/mysql`, change the path on the `chown` line to
-match, and the service name on the `systemctl` line if it is not `mysqld`:
-
-```
-xtrachain ALL=(root) NOPASSWD: /usr/bin/chown -R mysql\:mysql /var/lib/mysql-data/mysql
-xtrachain ALL=(root) NOPASSWD: /usr/bin/systemctl restart mysqld
-```
+If the database service is not called `mysqld`, change the name in
+`mysql_restart_command` and on the `systemctl` rule:
 
 The config runs it as
 `["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart", "mysqld"]`. If your
@@ -266,9 +293,9 @@ service is called `mysql`, change `mysqld` in both places:
 xtrachain ALL=(root) NOPASSWD: /usr/bin/systemctl restart mysql, /usr/bin/systemctl start mysql
 ```
 
-The ownership change uses the same `sudo -n`, with the datadir named in the
-rule. `datadir_owner` can be removed from the config to skip it, when the
-service account already owns the datadir.
+The ownership change uses the same `sudo -n` through the helper, with both the
+datadir and the owner from the config. Remove `datadir_owner` from the config to
+skip it, when the service account already owns the datadir.
 
 To use another account, set `User=` in
 `/usr/lib/systemd/system/xtrachain.service`, give it the same sudoers line and
@@ -287,7 +314,7 @@ restarted and prints the command to run.
 | `datadir` | `/var/lib/mysql` | the MySQL datadir |
 | `defaults_file` | — | `--defaults-file` for xtrabackup |
 | `user` | — | MySQL user for backups |
-| `socket` | `<datadir>/mysql.sock` when present | MySQL socket |
+| `socket` | `my.cnf`, else `<datadir>/mysql.sock` | MySQL socket; `mysql -Nse 'select @@socket'` |
 | `log_file` | `/var/log/xbm/xbm.log` | service log |
 | `parallel` | `2` | xtrabackup threads |
 | `compress` | `none` | `none`, `quicklz`, `zstd`, `lz4` |
@@ -318,7 +345,7 @@ restarted and prints the command to run.
 cd /tmp
 curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-rpm.zip
 python3 -m zipfile -e xtrachain-rpm.zip .
-sudo dnf -y upgrade ./xtrachain-1.1.2-1.el9.noarch.rpm
+sudo dnf -y upgrade ./xtrachain-1.1.3-1.el9.noarch.rpm
 sudo systemctl restart xtrachain
 ```
 
@@ -491,7 +518,7 @@ sudo dnf install -y rpm-build git tar gzip
 git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
 packaging/build-rpm.sh
-sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-1.1.2-1.*.rpm
+sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-1.1.3-1.*.rpm
 ```
 
 The spec is the source of truth for the version. CI builds the same package on

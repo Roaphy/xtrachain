@@ -111,6 +111,26 @@ print {$sfh} join("\n",
 close $sfh;
 chmod 0755, $script;
 
+# ------------------------------------------------------- the backup root ----
+
+# A backup_root outside the packaged default belongs to the operator to create.
+# When it cannot be created, say which command does it instead of dying with
+# "Permission denied" and no path.
+my $blocked = File::Spec->catfile($ws, 'blocked');
+open my $blocked_fh, '>', $blocked or die "cannot write $blocked: $!\n";
+print {$blocked_fh} "a file, not a directory\n";
+close $blocked_fh;
+
+my $stuck = XBM::Backup->new(
+    config => XBMTest::new_config($ws, backup_root => File::Spec->catfile($blocked, 'backups')),
+    log    => XBM::Log->new(file => File::Spec->catfile($ws, 'blocked.log')),
+    run    => XBM::Run->new(log => XBM::Log->new(file => File::Spec->catfile($ws, 'blocked.log'))),
+);
+my $created = eval { $stuck->root; 1 };
+ok(!$created, 'a backup root that cannot be created is refused') or diag $@;
+like($@, qr/install -d -o xtrachain -g mysql/,
+    'with the command that creates it for the service account');
+
 my $run_log = File::Spec->catfile($ENV{TMPDIR}, 'xbm-run.log');
 my $run_out = File::Spec->catfile($ENV{TMPDIR}, 'xbm-run.out');
 my $rc = quiet(sub {

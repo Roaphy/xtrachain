@@ -15,7 +15,7 @@ use XBM::Log;
 use XBM::Run;
 use XBM::Backup;
 
-my $VERSION = '1.1.2';
+my $VERSION = '1.1.3';
 
 # The package installs /usr/bin/xbm and /usr/bin/xtrachain, so every message
 # names the command that was actually run.

@@ -1,5 +1,5 @@
 Name:           xtrachain
-Version:        1.1.2
+Version:        1.1.3
 Release:        1%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
@@ -16,6 +16,8 @@ BuildRequires:  gzip
 # Every dependency is therefore stated here instead.
 AutoReq:        no
 Requires:       perl-interpreter
+# a minimal image can have perl-interpreter without the `perl` the wrapper calls
+Requires:       perl
 Requires:       perl(JSON::PP)
 Requires:       perl(Digest::SHA)
 Requires:       perl(MIME::Base64)
@@ -83,13 +85,12 @@ install -m 0755 packaging/xtrachain-datadir \
 # silently ignores a file it thinks is writable.
 install -d -m 0750 %{buildroot}%{_sysconfdir}/sudoers.d
 cat > %{buildroot}%{_sysconfdir}/sudoers.d/xtrachain <<'SUDO'
-# xtrachain may move the live datadir aside before a restore, restart the
-# database afterwards, and give the restored datadir back to mysql. Nothing
-# else runs as root. If your datadir is not /var/lib/mysql, change the path on
-# the chown line to match the config: the helper takes the path as an argument.
+# xtrachain may move the live datadir aside before a restore, give the restored
+# files back to their owner, and restart the database afterwards. Nothing else
+# runs as root. The helper checks every path and owner it is given, so a datadir
+# that is not /var/lib/mysql, or another owner, needs no edit on this file.
 xtrachain ALL=(root) NOPASSWD: /usr/bin/systemctl restart mysqld, /usr/bin/systemctl restart mysqld.service, /usr/bin/systemctl start mysqld, /usr/bin/systemctl start mysqld.service
-xtrachain ALL=(root) NOPASSWD: /usr/libexec/xtrachain-datadir move-aside /*
-xtrachain ALL=(root) NOPASSWD: /usr/bin/chown -R mysql\:mysql /var/lib/mysql
+xtrachain ALL=(root) NOPASSWD: /usr/libexec/xtrachain-datadir *
 SUDO
 chmod 0440 %{buildroot}%{_sysconfdir}/sudoers.d/xtrachain
 
@@ -132,15 +133,22 @@ chmod 0640 /etc/xtrachain/xtrachain.json 2>/dev/null || :
 chmod 0440 /etc/sudoers.d/xtrachain 2>/dev/null || :
 
 # The sudoers file is %config(noreplace), so an upgrade keeps the one already on
-# the host and a new rule would sit unread in .rpmnew. Add just the rule a
-# restore needs; every path the host has edited stays as it is.
+# the host and a new rule would sit unread in .rpmnew. Rewrite it from what the
+# host has: the helper does both privileged datadir steps now, so an old rule
+# that named one datadir for chown is dropped, and every other line the operator
+# added stays. The result is checked before it replaces the live file.
 SUDO=/etc/sudoers.d/xtrachain
-if [ -f "$SUDO" ] && ! grep -q 'xtrachain-datadir' "$SUDO" 2>/dev/null; then
-    echo 'xtrachain ALL=(root) NOPASSWD: /usr/libexec/xtrachain-datadir move-aside /*' >> "$SUDO"
-    if ! visudo -cf "$SUDO" >/dev/null 2>&1; then
-        sed -i '/xtrachain-datadir/d' "$SUDO"
+if [ -f "$SUDO" ]; then
+    TMP=$(mktemp /tmp/xtrachain-sudoers.XXXXXX 2>/dev/null) || TMP=
+    if [ -n "$TMP" ]; then
+        grep -v 'xtrachain-datadir' "$SUDO" \
+            | grep -v '^xtrachain ALL=(root) NOPASSWD: /usr/bin/chown -R ' > "$TMP" || :
+        echo 'xtrachain ALL=(root) NOPASSWD: /usr/libexec/xtrachain-datadir *' >> "$TMP"
+        if visudo -cf "$TMP" >/dev/null 2>&1; then
+            install -m 0440 -o root -g root "$TMP" "$SUDO"
+        fi
+        rm -f "$TMP"
     fi
-    chmod 0440 "$SUDO" 2>/dev/null || :
 fi
 rm -f "$SUDO.rpmnew" 2>/dev/null || :
 exit 0
@@ -167,6 +175,16 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
+* Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.3-1
+- A restore no longer needs a sudoers rule that names one datadir: the packaged
+  helper moves the datadir aside and gives the restored files to the configured
+  owner, checking both, so another datadir or owner needs no edit.
+- The MySQL socket is the configured one, else the socket line of my.cnf, else
+  the one in the datadir or a usual place; it can be set in the UI.
+- A backup root outside /var/backups/mysql now says which command gives the
+  directory to the service account instead of failing with "Permission denied".
+- The README install is a shorter numbered list, installs perl, and shows the
+  offline dnf localinstall step.
 * Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 1.1.2-1
 - Restore moves the live datadir aside with the packaged helper instead of
   failing at "Permission denied"; validate checks that it can.

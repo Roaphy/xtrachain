@@ -44,6 +44,19 @@ if ($listener) {
 my $explicit = XBM::Config->load(write_config($ws, socket => '/run/mysqld/mysqld.sock'));
 is($explicit->socket, '/run/mysqld/mysqld.sock', 'a configured socket wins');
 
+# A host whose my.cnf already names the socket: xtrabackup is told to read that
+# file, so the same value is used instead of xtrabackup's own fixed default.
+my $cnf = File::Spec->catfile($ws, 'my.cnf');
+open my $cnf_fh, '>', $cnf or die "cannot write $cnf: $!\n";
+print {$cnf_fh} "[client]\nsocket = /tmp/client.sock\n\n"
+    . "[mysqld]\n# the one the server really uses\nsocket = \"/data/mysql-data/mysql/mysql.sock\"\n";
+close $cnf_fh;
+
+my $from_cnf = XBM::Config->load(write_config($ws, defaults_file => $cnf));
+is($from_cnf->socket, '/data/mysql-data/mysql/mysql.sock',
+    'the socket line of my.cnf is used, [mysqld] before [client]');
+is($explicit->socket, '/run/mysqld/mysqld.sock', 'a configured socket still wins over my.cnf');
+
 my @args = $explicit->connection_args;
 ok((grep { $_ eq '--socket=/run/mysqld/mysqld.sock' } @args), 'connection_args carries --socket');
 

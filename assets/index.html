@@ -227,6 +227,8 @@
         <div class="field"><label for="c-defaults_file">defaults-file (optional)</label>
           <input type="text" id="c-defaults_file" placeholder="/etc/mysql/my.cnf"></div>
       </div>
+      <div class="field"><label for="c-socket">MySQL socket (optional)</label>
+        <input type="text" id="c-socket" placeholder="(default: the socket line of defaults-file, else &lt;datadir&gt;/mysql.sock)"></div>
       <div class="row">
         <div class="field"><label for="c-user">MySQL user</label>
           <input type="text" id="c-user" placeholder="backup"></div>
@@ -630,6 +632,7 @@ function fillForm() {
   $('c-datadir_owner').value = c.datadir_owner || '';
   $('c-xtrabackup_bin').value = c.xtrabackup_bin || 'xtrabackup';
   $('c-defaults_file').value = c.defaults_file || '';
+  $('c-socket').value = c.socket || '';
   $('c-user').value = c.user || '';
   $('c-parallel').value = c.parallel || '';
   $('c-compress').value = c.compress || 'none';
@@ -875,6 +878,7 @@ $('btn-save').onclick = async () => {
     datadir: $('c-datadir').value.trim(),
     xtrabackup_bin: $('c-xtrabackup_bin').value.trim() || 'xtrabackup',
     defaults_file: $('c-defaults_file').value.trim(),
+    socket: $('c-socket').value.trim(),
     user: $('c-user').value.trim(),
     compress: $('c-compress').value,
     stage_root: $('c-stage_root').value.trim(),

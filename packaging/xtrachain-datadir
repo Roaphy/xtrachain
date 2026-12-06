@@ -1,10 +1,15 @@
 #!/bin/sh
-# One privileged step of a restore: move the live datadir aside and put an empty
-# directory in its place, so xtrabackup --copy-back has somewhere to write. The
-# directory above the datadir belongs to root, which is why the service account
-# cannot do this itself, so /etc/sudoers.d/xtrachain allows this script and
-# nothing wider. Everything it is asked to do is checked here, so it cannot be
-# used to move /etc out of the way.
+# The two privileged steps of a restore, and nothing else:
+#
+#   move-aside DATADIR        rename the live datadir out of the way and put an
+#                             empty one in its place, for --copy-back
+#   chown DATADIR OWNER       give the restored files to OWNER, e.g. mysql:mysql
+#
+# The directory above the datadir belongs to root, and handing files to another
+# user needs root too, which is why /etc/sudoers.d/xtrachain allows this script
+# and nothing wider. Both the datadir and the owner come from the config, so no
+# path is baked into sudoers. Everything it is asked to do is checked here, so
+# it cannot be used to move /etc out of the way or to chown it.
 set -eu
 
 refuse() {
@@ -12,9 +17,22 @@ refuse() {
     exit 2
 }
 
-[ $# -eq 2 ] || refuse 'usage: xtrachain-datadir move-aside DATADIR'
-[ "$1" = 'move-aside' ] || refuse "unknown action: $1"
+[ $# -ge 2 ] || refuse 'usage: xtrachain-datadir move-aside DATADIR | chown DATADIR OWNER'
+action=$1
 dir=$2
+
+case $action in
+    move-aside)
+        [ $# -eq 2 ] || refuse 'usage: xtrachain-datadir move-aside DATADIR'
+        ;;
+    chown)
+        [ $# -eq 3 ] || refuse 'usage: xtrachain-datadir chown DATADIR OWNER'
+        owner=$3
+        ;;
+    *)
+        refuse "unknown action: $action"
+        ;;
+esac
 
 case $dir in
     /*) ;;
@@ -36,6 +54,17 @@ esac
 [ -d "$dir" ] || refuse "not a directory: $dir"
 if [ -L "$dir" ]; then
     refuse "refusing a symlink: $dir"
+fi
+
+# Only a datadir is a valid target, so the owner change cannot be pointed at
+# something else either.
+if [ "$action" = 'chown' ]; then
+    case $owner in
+        ''|*[!A-Za-z0-9_.:@+-]*) refuse "not a valid owner: $owner" ;;
+        -*|:*|*:|*::*) refuse "not a valid owner: $owner" ;;
+    esac
+    chown -R -- "$owner" "$dir"
+    exit 0
 fi
 
 parent=$(dirname -- "$dir")

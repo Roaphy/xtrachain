@@ -43,10 +43,26 @@ sub run    { $_[0]{run} }
 sub root {
     my $self = shift;
     my $root = $self->config->backup_root;
+
     unless (-d $root) {
-        make_path($root);
+        eval { make_path($root); 1 } or do {
+            my $why = $@ || 'mkdir failed';
+            $why =~ s/\s+\z//;
+            die "cannot create the backup root $root: $why\n"
+                . "backup_root may point anywhere, but this account has to be able to write there;\n"
+                . "create the directory once and give it to the service account:\n"
+                . "  install -d -o xtrachain -g mysql -m 0750 '$root'\n";
+        };
         eval { chmod 0700, $root };    # backups hold the database itself
     }
+
+    unless (-w $root && -x $root) {
+        my $account = (getpwuid $<)[0] || "uid $<";
+        die "the backup root $root is not writable by $account;\n"
+            . "an existing directory is never re-owned behind your back, so fix it once:\n"
+            . "  chown -R xtrachain:mysql '$root'\n";
+    }
+
     return $root;
 }
 
@@ -887,20 +903,25 @@ sub restore {
 
     my $owner = $self->config->datadir_owner;
     if (length $owner && !$self->run->dry_run) {
-        my @chown = ('chown', '-R', $owner, $datadir);
-        my $chown = $self->run->run(@chown);
+        my $chown = $self->run->run('chown', '-R', $owner, $datadir);
         # The files are the service account's now. Handing them to another user
-        # needs root, so use the same narrow permission the restart has; the
-        # sudoers rule names the datadir, so nothing else can be chowned.
+        # needs root, and the datadir is not always /var/lib/mysql, so the same
+        # packaged helper does this change too: it checks the path and the owner,
+        # and the sudoers rule names only the helper, never one fixed datadir.
         if ($chown != 0 && $> != 0) {
-            $self->log->info('the restored files belong to this account; retrying the ownership change with sudo');
-            $chown = $self->run->run('/usr/bin/sudo', '-n', @chown);
+            my @argv = $self->datadir_chown_command($datadir, $owner);
+            if (@argv) {
+                $self->log->info('the restored files belong to this account; handing them to '
+                    . "$owner with " . XBM::Run::display(@argv));
+                $chown = $self->run->run(@argv);
+            }
         }
         if ($chown != 0) {
             $self->log->error("could not give $datadir to $owner (chown exited $chown);"
                 . ' fix it before MySQL starts');
             $self->log->error('allow it with a sudoers rule, e.g. /etc/sudoers.d/xtrachain:');
-            $self->log->error('  xtrachain ALL=(root) NOPASSWD: ' . XBM::Run::display(@chown));
+            $self->log->error('  xtrachain ALL=(root) NOPASSWD: '
+                . $self->datadir_helper . ' *');
         }
     }
 
@@ -1146,6 +1167,17 @@ sub datadir_swap_command {
     return @sudo ? (@sudo, '-n', @argv) : @argv;
 }
 
+# The ownership change after a restore, through the same helper: the datadir and
+# the owner both come from the config, so neither is baked into sudoers.
+sub datadir_chown_command {
+    my ($self, $dir, $owner) = @_;
+    my $helper = $self->datadir_helper;
+    return () unless -x $helper;
+    my @argv = ($helper, 'chown', $dir, $owner);
+    my @sudo = $self->_sudo_prefix;
+    return @sudo ? (@sudo, '-n', @argv) : @argv;
+}
+
 # Whether a restore could actually replace $dir here: either this account owns
 # the directory above it, or it may run the helper that does the swap.
 sub check_datadir_swap {
@@ -1153,10 +1185,15 @@ sub check_datadir_swap {
     $datadir = $self->config->datadir unless defined $datadir && length $datadir;
     return 1 unless defined $datadir && length $datadir;
 
+    # Two privileged steps: the swap, and the ownership change afterwards. Both
+    # are checked, because a restore that fails at the second one has already
+    # replaced the datadir.
+    my $ok = $self->_check_datadir_owner($datadir);
+
     my $parent = File::Basename::dirname($datadir);
     if (-w $parent || $> == 0) {
         $self->log->info("restore check: $datadir can be replaced by this account");
-        return 1;
+        return $ok;
     }
 
     my $helper = $self->datadir_helper;
@@ -1169,20 +1206,55 @@ sub check_datadir_swap {
     my @sudo = $self->_sudo_prefix;
     if (!@sudo) {
         $self->log->info("restore check: $helper will move $datadir aside");
-        return 1;
+        return $ok;
     }
 
     my ($lines, $rc) = $self->run->capture(@sudo, '-n', '-l', $helper, 'move-aside', $datadir);
     if ($rc == 0) {
         $self->log->info("restore check: $helper is allowed to move $datadir aside");
-        return 1;
+        return $ok;
     }
 
     $self->log->warn('restore check: this account may not run '
         . XBM::Run::display($helper, 'move-aside', $datadir)
         . ", so a restore would fail at the swap (exit $rc)");
     $self->log->warn('allow it in /etc/sudoers.d/xtrachain, e.g.');
-    $self->log->warn('  xtrachain ALL=(root) NOPASSWD: ' . $helper . ' move-aside /*');
+    $self->log->warn('  xtrachain ALL=(root) NOPASSWD: ' . $helper . ' *');
+    return 0;
+}
+
+# The ownership change a restore ends with, when the config names an owner. The
+# datadir and the owner are arguments, so nothing here depends on the datadir
+# being /var/lib/mysql.
+sub _check_datadir_owner {
+    my ($self, $datadir) = @_;
+    my $owner = $self->config->datadir_owner;
+    return 1 unless defined $owner && length $owner;
+    return 1 if $> == 0;
+
+    my $helper = $self->datadir_helper;
+    unless (-x $helper) {
+        $self->log->warn("restore check: $datadir could not be given to $owner later: $helper is missing");
+        return 0;
+    }
+
+    my @sudo = $self->_sudo_prefix;
+    if (!@sudo) {
+        $self->log->info("restore check: $helper will give $datadir to $owner");
+        return 1;
+    }
+
+    my ($lines, $rc) = $self->run->capture(@sudo, '-n', '-l', $helper, 'chown', $datadir, $owner);
+    if ($rc == 0) {
+        $self->log->info("restore check: $helper is allowed to give $datadir to $owner");
+        return 1;
+    }
+
+    $self->log->warn('restore check: this account may not run '
+        . XBM::Run::display($helper, 'chown', $datadir, $owner)
+        . ", so the restored files would stay owned by this account (exit $rc)");
+    $self->log->warn('allow it in /etc/sudoers.d/xtrachain, e.g.');
+    $self->log->warn('  xtrachain ALL=(root) NOPASSWD: ' . $helper . ' *');
     return 0;
 }
 

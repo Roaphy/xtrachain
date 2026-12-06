@@ -181,15 +181,59 @@ sub extra_args         { @{ $_[0]{extra_args} } }
 sub retention          { $_[0]{retention} || {} }
 
 # The MySQL unix socket xtrabackup connects to. The configured value wins;
-# otherwise the socket MySQL keeps inside the datadir is used when it exists,
-# because xtrabackup's own default (/var/lib/mysql/mysql.sock) is often wrong.
+# otherwise the socket the host's my.cnf names is used, then the one inside the
+# datadir, then the usual places -- xtrabackup's own default
+# (/var/lib/mysql/mysql.sock) is wrong on a host whose datadir is elsewhere, and
+# the only thing it then prints is that the file is missing.
 sub socket {
     my $self = shift;
     my $socket = $self->{socket};
     return $socket if defined $socket && length $socket;
-    return '' unless length $self->datadir;
-    my $guess = File::Spec->catfile($self->datadir, 'mysql.sock');
-    return -S $guess ? $guess : '';
+
+    my $configured = $self->_socket_from_defaults;
+    return $configured if length $configured;
+
+    my @candidates;
+    push @candidates, File::Spec->catfile($self->datadir, 'mysql.sock')
+        if length $self->datadir;
+    push @candidates, qw(/var/run/mysqld/mysqld.sock /var/lib/mysql/mysql.sock /tmp/mysql.sock);
+    for my $guess (@candidates) {
+        return $guess if -S $guess;
+    }
+    return '';
+}
+
+# The socket named in the option file xtrabackup is already told to read, so a
+# my.cnf with socket=/data/mysql/mysql.sock is honoured without repeating it in
+# xtrachain's own config. [mysqld] wins over [client], matching how the server
+# itself reads the file.
+sub _socket_from_defaults {
+    my $self = shift;
+    my $file = $self->defaults_file;
+    return '' unless length $file && -f $file && -r _;
+
+    open my $fh, '<', $file or return '';
+    my ($section, %socket) = ('');
+    while (my $line = <$fh>) {
+        $line =~ s/[#;].*//;
+        next unless $line =~ /\S/;
+        if ($line =~ /\A\s*\[\s*([^\]]+?)\s*\]/) {
+            $section = lc $1;
+            next;
+        }
+        next unless $line =~ /\A\s*socket\s*=\s*(.+?)\s*\z/;
+        my $value = $1;
+        $value =~ s/\A["']//;
+        $value =~ s/["']\z//;
+        next unless length $value && $value =~ m{\A/};
+        $socket{$section} = $value unless exists $socket{$section};
+    }
+    close $fh;
+
+    for my $name (qw(mysqld client xtrabackup sclient)) {
+        return $socket{$name} if defined $socket{$name} && length $socket{$name};
+    }
+    return '';
 }
 
 sub keep_full {

@@ -214,6 +214,14 @@ if ($^O =~ /MSWin32|cygwin|msys/i) {
     my $arg_rc = system('sh', $helper, 'move-aside');
     isnt($arg_rc, 0, 'the helper wants an action and a datadir');
 
+    # The second privileged step: the restored files go back to their owner.
+    my $bad_owner = system('sh', $helper, 'chown', $ws, 'root; id');
+    is($bad_owner >> 8, 2, 'the helper refuses an owner that is not a plain user:group');
+    my $bad_target = system('sh', $helper, 'chown', '/etc', 'mysql:mysql');
+    is($bad_target >> 8, 2, 'the helper refuses to chown a system directory');
+    my $no_owner = system('sh', $helper, 'chown', $ws);
+    isnt($no_owner, 0, 'chown wants both a datadir and an owner');
+
     # A directory it is allowed to move, under a parent this account owns.
     my $home = File::Spec->catdir($ws, 'swap');
     mkdir $home or die "cannot create $home: $!\n";

@@ -3,6 +3,7 @@
   "backup_root": "/var/backups/mysql",
   "datadir": "/var/lib/mysql",
   "defaults_file": "/etc/mysql/my.cnf",
+  "socket": "",
   "user": "backup",
   "log_file": "/var/log/xbm/xbm.log",
   "parallel": 2,
