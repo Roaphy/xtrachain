@@ -264,6 +264,17 @@ sub _must_change {
     return ($record && $record->{must_change}) ? 1 : 0;
 }
 
+# A fresh install has neither a stored MySQL password nor MYSQL_PWD, and
+# xtrabackup cannot connect to the server without one. The UI asks for it before
+# it runs anything, and the API refuses a job instead of starting one that dies
+# with an xtrabackup error a second later.
+sub needs_mysql_password {
+    my $self = shift;
+    return 0 if $self->config->password_set;
+    return 0 if defined $ENV{MYSQL_PWD} && length $ENV{MYSQL_PWD};
+    return 1;
+}
+
 # Compare without leaking where the first difference is.
 sub _same {
     my ($a, $b) = @_;
@@ -531,6 +542,8 @@ sub _handle {
             unless ref $json eq 'HASH';
     }
 
+
+
     return $self->api_password($client, $json, \%headers) if $path eq '/password';
     return $self->api_nearest($client, $json)  if $path eq '/api/nearest';
     return $self->api_pitr($client, $json)     if $path eq '/api/pitr';
@@ -787,6 +800,16 @@ sub _no_job_error {
 
 sub _job {
     my ($self, $client, $kind, $label, $work, %flags) = @_;
+
+    # Nothing that runs xtrabackup may start before the password is stored: the
+    # job would fail with a connection error that says nothing about the cause.
+    # This sits here rather than in the router so a malformed request is still
+    # answered with its own 400 first.
+    if ($self->needs_mysql_password) {
+        return $self->respond_json($client, 409, { error =>
+            'set the MySQL password under Configuration first; no job can run without it' });
+    }
+
     my $config = $self->config;
     my $client_ref = $client;
 
@@ -1195,6 +1218,7 @@ sub state {
         config_path => $config->path,
         now         => $now,
         password_set      => $config->password_set ? 1 : 0,
+        needs_mysql_password => $self->needs_mysql_password ? 1 : 0,
         password_key_file => $config->password_key_file,
         password_source   => $config->password_set ? 'stored'
             : ($ENV{MYSQL_PWD} ? 'env' : 'none'),
@@ -1307,6 +1331,17 @@ sub tick {
 
     return 1 unless $self->{schedule_enabled};
     $jobs->poll;
+
+    if ($self->needs_mysql_password) {
+        # Say why once, rather than attempting a backup that cannot connect every
+        # time it comes due.
+        if (!$self->{warned_mysql_password}) {
+            $self->{warned_mysql_password} = 1;
+            $self->log->warn('the scheduler is paused until a MySQL password is stored:'
+                . ' enter it in the UI, or export MYSQL_PWD and restart');
+        }
+        return 1;
+    }
 
     my $settings = $self->config->schedule;
     my $due = $self->schedule->due($settings);

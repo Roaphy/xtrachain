@@ -205,6 +205,10 @@ systemctl daemon-reload >/dev/null 2>&1 || :
   into the old directory.
 - Retention defaults are 7 full chains and 30 days, 0 is refused for either, and
   the form says which rule counts chains and which counts days.
+- The MySQL password is required before the first job: with neither a stored
+  password nor MYSQL_PWD the UI disables every job button and says why, the API
+  refuses backup, validate, restore, delete and prune with a 409 naming the
+  setting, and the scheduler stays paused instead of failing a connection.
 * Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 0.3.0-1
 - The command, the modules and the state directory carry one name:
   /usr/bin/xtrachain, lib/Xtrachain and the .xtrachain state directory.

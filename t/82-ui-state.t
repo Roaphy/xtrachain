@@ -68,6 +68,16 @@ write_json(File::Spec->catfile($dir, 'manager.json'), {
 is(row_named($server->state, $name)->{status}, 'failed',
     'a backup that recorded a failure keeps saying failed');
 
+# A first use has no MySQL password, so the UI must ask for one before it lets
+# any job start; MYSQL_PWD in the environment counts as configured.
+is($server->state->{needs_mysql_password}, 1,
+    'a config with no MySQL password asks for one');
+{
+    local $ENV{MYSQL_PWD} = 'from-the-environment';
+    is($server->state->{needs_mysql_password}, 0,
+        'MYSQL_PWD counts as the password being there');
+}
+
 # ----------------------------------------------------- staging and state ----
 
 my $other_root = File::Spec->catdir($ws, 'backups2');

@@ -210,8 +210,15 @@ sudo -u xtrachain xtrachain -c /etc/xtrachain/xtrachain.json list
 
 The MySQL password is not written here in clear. Type it once in the UI
 (*Config → MySQL password*): it is stored encrypted in `password_enc`, and the
-key is `xtrachain.key` beside the config (mode `0600`). Or leave it empty and
-set `MYSQL_PWD` in the service environment.
+key is `xtrachain.key` beside the config (mode `0600`). Or set `MYSQL_PWD` in
+the service environment.
+
+It is required before the first job: with neither a stored password nor
+`MYSQL_PWD`, the UI disables **Full backup**, **Incremental**, **Validate**,
+**Restore**, **Delete** and **Prune**, shows *MySQL password required*, and the
+API refuses those calls with a `409` saying which setting to fill in. The
+scheduler is paused with a line in the log rather than attempting a backup that
+cannot connect. Once the password is saved, everything opens again.
 
 ### 5. Start the service
 
@@ -298,6 +305,9 @@ In the UI: **Full backup**. Or:
 ```bash
 sudo -u xtrachain xtrachain -c /etc/xtrachain/xtrachain.json full
 ```
+
+Storing the MySQL password is what unlocks these buttons on a fresh install
+(see step 4).
 
 Every job answers with a notice at the top right: green **finished**, red
 **failed**, gone in a few seconds, with the job log one click away. Then

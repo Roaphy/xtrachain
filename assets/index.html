@@ -258,6 +258,12 @@
                 style="margin-left:auto;flex:0 0 auto"
                 title="Forget the stored password">Clear</button>
       </div>
+      <div id="mysql-required" hidden
+           style="font-size:12.5px;margin:-4px 0 12px;padding:8px 10px;border-radius:7px;
+                  background:#2a2415;border:1px solid #5c4a17;color:var(--warn)">
+        <b>MySQL password required.</b> No backup, validation or restore can run
+        until it is stored here. Type it above and save the configuration.
+      </div>
       <div class="row3">
         <div class="field"><label for="c-parallel">Parallel threads</label>
           <input type="number" id="c-parallel" min="1" max="64" placeholder="2"></div>
@@ -336,7 +342,7 @@ const $ = (id) => document.getElementById(id);
 let state = null, selected = null, formFilled = false, watchedJob = null;
 // The job the panel shows. Null means "follow the running job, then the last
 // one"; a click on a backup row or a job started here pins it to that job.
-let logJob = null, logShownId = null;
+let logJob = null, logShownId = null, warnedMysql = false;
 
 function toast(message, bad, detail) {
   const box = $('toasts');
@@ -441,8 +447,21 @@ function render() {
     setStatus('idle', 'ok');
     $('btn-cancel').disabled = true;
   }
-  $('btn-full').disabled = !!state.job;
-  $('btn-inc').disabled = !!state.job;
+  // Nothing that talks to MySQL may start before its password is stored.
+  const needsMysql = !!state.needs_mysql_password;
+  $('btn-full').disabled = !!state.job || needsMysql;
+  $('btn-inc').disabled = !!state.job || needsMysql;
+  $('btn-validate-newest').disabled = needsMysql;
+  $('btn-prune').disabled = needsMysql;
+  $('mysql-required').hidden = !needsMysql;
+  $('c-password').placeholder = needsMysql
+    ? 'required: the MySQL password must be stored before any job runs'
+    : 'leave empty to keep the saved one';
+  if (needsMysql && !warnedMysql) {
+    warnedMysql = true;
+    toast('MySQL password required', true,
+          'Enter it under Configuration \u2192 MySQL password and save, then run jobs.');
+  }
 
   const s = state.schedule;
   const when = (ts) => ts ? new Date(ts * 1000).toLocaleString() : 'never';
@@ -523,7 +542,7 @@ function renderBackups() {
   // lost: render only when the rows or the page actually changed.
   const key = backupPage + '|' + rows
     .map((b) => [b.name, b.type, b.status, b.size, b.time, b.to_lsn, b.log,
-      b.compress, b.encrypt].join(':'))
+      b.compress, b.encrypt, state.needs_mysql_password ? 1 : 0].join(':'))
     .join('|');
   if (key === backupKey) return;
   backupKey = key;
@@ -628,17 +647,22 @@ function renderBackups() {
     v.className = 'small';
     v.textContent = 'Validate';
     v.onclick = () => run('validate', b.name);
+    v.disabled = !!state.needs_mysql_password;
+    v.title = v.disabled ? 'Store the MySQL password first' : 'Check this backup and its chain';
     const r = document.createElement('button');
     r.className = 'small accent';
     r.style.marginLeft = '6px';
     r.textContent = 'Restore';
     r.onclick = () => openRestore(b);
+    r.disabled = !!state.needs_mysql_password;
+    r.title = r.disabled ? 'Store the MySQL password first' : 'Reopen this backup into a datadir';
     const del = document.createElement('button');
     del.className = 'small danger';
     del.style.marginLeft = '6px';
     del.textContent = 'Delete';
     del.title = 'Delete this backup and its directory';
     del.onclick = () => deleteBackup(b);
+    del.disabled = !!state.needs_mysql_password;
     actions.appendChild(v);
     actions.appendChild(r);
     actions.appendChild(del);

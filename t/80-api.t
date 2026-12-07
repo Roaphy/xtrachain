@@ -170,6 +170,7 @@ is($state->{backups}[0]{encrypt}, 'none', 'and not encrypted');
 unlike($body, qr/\Q$token\E/, 'the state never hands back the login token');
 ok(exists $state->{schedule}{next_inc_at}, 'and the schedule countdown');
 ok(!$state->{password_set}, 'no password is stored');
+ok($state->{needs_mysql_password}, 'so the API asks for the MySQL password first');
 
 ($status, $body) = request('GET', '/');
 is($status, 200, 'GET / serves the UI');
@@ -201,6 +202,13 @@ is($status, 400, 'a non-numeric moment is rejected');
 ($status) = request('POST', '/api/backup', JSON::PP->new->encode({ type => 'sideways' }), 1);
 is($status, 400, 'an unknown backup type is rejected');
 
+# A first use has no MySQL password, and a job would only fail a second later
+# with a connection error that says nothing about the cause.
+($status, $body) = request('POST', '/api/backup',
+    JSON::PP->new->encode({ type => 'full' }), 1);
+is($status, 409, 'a backup is refused until the MySQL password is stored');
+like($body, qr/MySQL password/, 'and the error names the setting to fill in');
+
 ($status) = request('POST', '/api/config', JSON::PP->new->encode({ parallel => 'x' }), 1);
 is($status, 422, 'an invalid config change is rejected without saving');
 
@@ -229,6 +237,16 @@ is($status, 422, 'an unknown encryption algorithm is refused');
 is($status, 200, 'encryption is turned off again');
 
 # ------------------------------------------------ job log download -------
+
+# Storing the password is what unblocks the job buttons.
+($status) = request('POST', '/api/config',
+    JSON::PP->new->encode({ password => 'backup-pass-9' }), 1);
+is($status, 200, 'the MySQL password is stored from the UI');
+
+(undef, $saved_body) = request('GET', '/api/state');
+my $unblocked = JSON::PP->new->utf8->decode($saved_body);
+ok($unblocked->{password_set}, 'the state reports the stored password');
+ok(!$unblocked->{needs_mysql_password}, 'and stops asking for it');
 
 # Backup names are second-resolution: wait for the clock so the job cannot
 # collide with the backup taken above.
