@@ -4,6 +4,8 @@ Backup chain manager for Percona XtraBackup on RHEL 8/9, Debian and Ubuntu:
 one full backup plus any number of incrementals, a scheduler, a local web UI
 and a CLI. Core Perl only — no CPAN, no Node, no build step.
 
+![xtrachain web UI: the backup list with a Duration column, restore point in time, and the configuration form](docs/xtrachain-ui.png)
+
 ```bash
 xtrachain gui                              # web UI on http://127.0.0.1:8765
 xtrachain full                             # a full backup
