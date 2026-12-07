@@ -178,6 +178,8 @@ like($body, qr/xtrachain/, 'and the page mentions the tool');
 like($body, qr/'Name', 'Type', 'Stored'/, 'the backups table has a column for how a backup was written');
 like($body, qr/className = 'tag zip'/, 'and a tag for a compressed row');
 like($body, qr/className = 'tag enc'/, 'and one for an encrypted row');
+like($body, qr/server not reachable/, 'the poller retries a bad answer instead of dying on it');
+like($body, qr/window.location = '\/login'/, 'and returns to the login when the session ends');
 
 ($status) = request('GET', '/nope');
 is($status, 404, 'an unknown path is a 404');

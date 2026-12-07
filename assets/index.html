@@ -783,15 +783,45 @@ async function refreshLog() {
   } catch (e) { /* transient */ }
 }
 
+// The page is polled every two seconds, so a server restart, a closed laptop or
+// a page opened as a file must be a temporary state, never a dead-end error:
+// the last data stays on screen and the next successful poll takes over again.
 async function refresh() {
+  let res;
   try {
-    const res = await fetch('/api/state');
-    state = await res.json();
-    render();
-    reportFinished();
+    res = await fetch('/api/state', { headers: { Accept: 'application/json' } });
   } catch (e) {
-    setStatus('disconnected: ' + e.message, 'bad');
+    setStatus('server not reachable — retrying…', 'busy');
+    return;
   }
+
+  if (res.status === 401) {
+    // The session expired (twelve hours of no requests), so ask for the login
+    // again instead of showing a parse error over a page that cannot load data.
+    setStatus('signed out — back to the login…', 'busy');
+    window.location = '/login';
+    return;
+  }
+
+  if (!res.ok) {
+    // A 404 is what a page opened as a file gets: there is no service behind it.
+    setStatus(res.status === 404
+      ? 'this page is not served by xtrachain — open the service address'
+      : 'server error ' + res.status + ' — retrying…', 'bad');
+    return;
+  }
+
+  let next;
+  try {
+    next = await res.json();
+  } catch (e) {
+    setStatus('server sent an unexpected answer — retrying…', 'busy');
+    return;
+  }
+
+  state = next;
+  render();
+  reportFinished();
 }
 
 async function run(action, backup) {
