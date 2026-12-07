@@ -212,12 +212,22 @@ isnt($backup->delete_backup('20990101-000000-full'), 0,
 # An upgraded host keeps its config, and an old default put the log in a
 # directory with the old name. The next start has to move it, or the service
 # keeps writing there for ever.
+# The paths live under the workspace, not under /var/log: a test must not need
+# root to create the directory the migration is about to write into.
+my $old_dir = File::Spec->catdir($ws, 'xbm');
+my $old_log = File::Spec->catfile($old_dir, 'xbm.log');
+my $new_log = File::Spec->catfile($ws, 'xtrachain', 'xtrachain.log');
+File::Path::make_path($old_dir);
+open my $old_fh, '>', $old_log or die "$old_log: $!";
+print $old_fh "an old log line\n";
+close $old_fh;
+
 my $legacy_conf = File::Spec->catfile($ws, 'legacy.json');
 write_json($legacy_conf, {
     xtrabackup_bin => $config->xtrabackup_bin,
     backup_root    => $config->backup_root,
     datadir        => $config->datadir,
-    log_file       => '/var/log/xbm/xbm.log',
+    log_file       => $old_log,
 });
 
 my $legacy = Xtrachain::Config->load($legacy_conf);
@@ -225,10 +235,11 @@ my $legacy = Xtrachain::Config->load($legacy_conf);
     local $SIG{__WARN__} = sub { };
     is($legacy->migrate_legacy, 1, 'a log path under the old name is migrated');
 }
-is($legacy->log_file, '/var/log/xtrachain/xtrachain.log',
-    'to the current log path');
-is(Xtrachain::Config->load($legacy_conf)->log_file,
-    '/var/log/xtrachain/xtrachain.log', 'and the config file is rewritten');
+is($legacy->log_file, $new_log, 'to the current log path');
+ok(-f $new_log, 'the log file itself is moved, not just the setting');
+ok(!-d $old_dir, 'and the directory that only held it is gone');
+is(Xtrachain::Config->load($legacy_conf)->log_file, $new_log,
+    'and the config file is rewritten');
 
 is($legacy->migrate_legacy, 0, 'a second run has nothing left to migrate');
 

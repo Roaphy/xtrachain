@@ -1,0 +1,86 @@
+# Changelog
+
+What changed in each release, newest first. Every section is also the text of
+that GitHub release, with the packages attached there. Older releases are on the
+[releases page](https://github.com/Roaphy/xtrachain/releases).
+
+## Unreleased
+
+### Added
+
+- **A Duration column on every backup row**: the exact time a finished backup
+  took, the time so far for one still being written, and `—` for a backup from
+  before timings were recorded.
+- **A CHANGELOG**, this file, and a `SECURITY.md`.
+
+### Changed
+
+- **The README says what the tool is for and what it is not**: a status line,
+  why the chain bookkeeping is worth automating, who should not use it, and how
+  much space `stage_root` needs.
+- **The MariaDB grant block is gone.** Percona XtraBackup 8.0 refuses a MariaDB
+  server, so the README promised something the binary cannot do.
+
+### Fixed
+
+- **The suite no longer needs a writable `/var/log`**, which made `t/82` fail on
+  a non-root CI runner and turned the tests workflow red.
+
+## 0.3.1 — 2026-12-07
+
+### Added
+
+- **Delete one backup from its row**, refused for a full backup that later
+  increments were taken from.
+- **A backup root the service account cannot use is refused on save**, with the
+  `install -d` or `chown` line to run instead of a permission error from inside
+  the save.
+- **A `.deb` for Debian and Ubuntu**, built with `dpkg-deb` or, when that is
+  missing, with `ar` and `tar`.
+
+### Changed
+
+- **The state directory moves with `backup_root`**, so the login and the job
+  history survive a changed root; an upgrade moves an existing directory.
+- **Staging and state follow `backup_root`** unless set explicitly.
+- **The MySQL socket field behaves like the staging directory**: it stays empty
+  while the socket is found, and only a typed value is stored.
+- **Typed paths are stored cleaned** — no trailing or doubled separator.
+- **Retention defaults to 7 full chains and 30 days**; 0 is refused.
+- **A config that still names its log through the old name** is moved to
+  `/var/log/xtrachain/xtrachain.log` on the next start.
+
+### Fixed
+
+- **A config save that cannot finish no longer loses the login**: copy, write,
+  then remove, and a failed save puts the copy back.
+- **A backup being written shows as `running`**, a half-written directory as
+  `incomplete`.
+- **The MySQL password is required before the first job**, in the UI and with a
+  409 from the API.
+- **Polling recovers from a bad answer** instead of stopping on a parse error.
+
+## 0.3.0 — 2026-12-06
+
+### Added
+
+- **Encryption with xtrabackup's own support** (AES128/192/256) from a key file
+  created on first use, with every backup recording the cipher it was written
+  with.
+- **A Stored column** showing `plain`, the compressor, or both, read from that
+  backup's metadata.
+- **An RPM for RHEL 8** as well as RHEL 9.
+
+### Changed
+
+- **One name, `xtrachain`, end to end** — command, modules, state directory and
+  cookie; the old `xbm` names are no longer read.
+- **Compression is chosen per backup** (`zstd`, `lz4`), and a config still
+  saying `quicklz` is read as `zstd`.
+
+### Fixed
+
+- **Validate no longer calls a compressed or encrypted full backup incomplete**
+  because `ibdata1` is stored under a different name.
+- **A backup checks the service account can read the datadir** and prints the
+  `usermod`/`chmod` line when it cannot.

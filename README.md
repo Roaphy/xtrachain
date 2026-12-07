@@ -1,8 +1,24 @@
 # xtrachain
 
+[![tests](https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml/badge.svg)](https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml)
+[![rpm](https://github.com/Roaphy/xtrachain/actions/workflows/rpm.yml/badge.svg)](https://github.com/Roaphy/xtrachain/actions/workflows/rpm.yml)
+[![latest release](https://img.shields.io/github/v/release/Roaphy/xtrachain)](https://github.com/Roaphy/xtrachain/releases/latest)
+[![licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+
 Backup chain manager for Percona XtraBackup on RHEL 8/9, Debian and Ubuntu:
 one full backup plus any number of incrementals, a scheduler, a local web UI
 and a CLI. Core Perl only — no CPAN, no Node, no build step.
+
+> **Status: beta, one host.** It manages the machine it runs on: there is no
+> central controller, no copy of a backup on another machine, and a restore
+> writes to a datadir on this host only.
+
+**Why:** XtraBackup takes good backups but leaves the bookkeeping to you — which
+increments belong to which full, when the log has to be applied, and whether the
+result can actually be restored. xtrachain keeps that chain, validates it on a
+copy so the live backups are never touched, and restores by backup name or by
+point in time — so a broken backup is found on a Tuesday afternoon instead of
+during an outage.
 
 ![xtrachain web UI: the backup list with a Duration column, restore point in time, and the configuration form](docs/xtrachain-ui.png)
 
@@ -28,6 +44,12 @@ What you get:
 - the MySQL password encrypted in the config, never in clear;
 - web UI with its own login on loopback, and the same actions on the CLI.
 
+**Not for you if:** your database is managed and has no filesystem to read
+(RDS, Aurora, Cloud SQL); you need the backups copied off the host to S3, GCS or
+NFS, or restored onto another server; your server is MariaDB, which XtraBackup
+8.0 cannot back up (use `mariabackup`); or you need to replay the binary log past
+the last backup — a restore picks a backup, not an LSN inside one.
+
 ---
 
 ## Requirements
@@ -35,8 +57,12 @@ What you get:
 - RHEL, Rocky Linux, AlmaLinux or Oracle Linux 8 or 9
 - Debian 12 or newer, or Ubuntu 22.04 or newer (`architecture: all`)
 - Percona XtraBackup 8.0 or 8.4
-- MySQL or Percona Server 8.0/8.4 on the same host
+- MySQL or Percona Server 8.0/8.4 on the same host (not MariaDB: XtraBackup 8.0
+  refuses a MariaDB server)
 - Perl 5.26 or newer (`dnf install -y perl`)
+- disk for the backup root, plus free space in `stage_root` (default
+  `backup_root/.stage`) at least the size of the largest chain: validate and
+  restore copy a chain there before preparing it
 
 ---
 
@@ -112,11 +138,11 @@ xtrachain --version        # xtrachain 0.3.2
 xtrachain --help
 ```
 
-### 3. Backup user (MySQL or MariaDB)
+### 3. Backup user (MySQL 8.0 / 8.4)
 
 xtrabackup connects as this user: it locks tables, reads every schema and reads
-and writes the binary log, and a restore replays what it staged. The grants are
-almost the same on both servers; the administrative privilege is what differs.
+and writes the binary log, and a restore replays what it staged. Replace the
+password below, then put the same user in the config as `"user": "bck_user"`.
 
 MySQL 8.0 / 8.4:
 
@@ -129,20 +155,8 @@ GRANT BACKUP_ADMIN, BINLOG_ADMIN, SYSTEM_VARIABLES_ADMIN ON *.* TO 'bck_user'@'l
 FLUSH PRIVILEGES;
 ```
 
-MariaDB 10.x / 11.x:
-
-```sql
-CREATE USER 'bck_user'@'localhost' IDENTIFIED BY 'CHANGE_ME_strong_password';
-REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'bck_user'@'localhost';
-GRANT SELECT, RELOAD, LOCK TABLES, SHOW DATABASES, REPLICATION CLIENT, PROCESS, SHOW VIEW, TRIGGER, EVENT, EXECUTE ON *.* TO 'bck_user'@'localhost';
-GRANT INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER, REFERENCES ON *.* TO 'bck_user'@'localhost';
-GRANT SUPER ON *.* TO 'bck_user'@'localhost';
-FLUSH PRIVILEGES;
-```
-
-The last grant is the only difference: MySQL 8 grants the narrower dynamic
-privileges, MariaDB has no `BACKUP_ADMIN` and still uses `SUPER`. Replace the
-password, then put the same user in the config as `"user": "bck_user"`.
+MariaDB is not supported: Percona XtraBackup 8.0 refuses a MariaDB server, so a
+MariaDB host needs `mariabackup` and a different tool than this one.
 
 ### 4. Configure
 
@@ -702,6 +716,17 @@ sudo install -d -o xtrachain -g mysql -m 0755 /var/log/xtrachain
 
 Then follow steps 3 to 7, using `/etc/xtrachain.json` and
 `/usr/local/bin/xtrachain` in the unit file.
+
+---
+
+## Changelog
+
+[CHANGELOG.md](CHANGELOG.md) lists what changed in each release; the
+[releases page](https://github.com/Roaphy/xtrachain/releases) has the packages.
+
+## Security
+
+How to report a problem privately is in [SECURITY.md](SECURITY.md).
 
 ---
 
