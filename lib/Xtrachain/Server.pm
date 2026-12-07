@@ -32,7 +32,7 @@ sub new {
         config             => $config,
         log                => $args{log},
         assets             => $args{assets},
-        version            => $args{version} || '0.4.0',
+        version            => $args{version} || '0.3.1',
         bind               => $args{bind},
         port               => $args{port},
         schedule_enabled   => defined $args{schedule} ? ($args{schedule} ? 1 : 0) : 1,

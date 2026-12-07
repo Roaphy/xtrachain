@@ -62,18 +62,18 @@ per build, and install it:
 
 ```bash
 cd /tmp
-curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.4.0-1.el9.noarch.rpm
-dnf -y install ./xtrachain-0.4.0-1.el9.noarch.rpm
+curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.3.1-1.el9.noarch.rpm
+dnf -y install ./xtrachain-0.3.1-1.el9.noarch.rpm
 ```
 
-`xtrachain-0.4.0-1.el8.noarch.rpm` is the same package built on RHEL 8; take
+`xtrachain-0.3.1-1.el8.noarch.rpm` is the same package built on RHEL 8; take
 that file on an EL8 host. The payload is noarch perl, so the files inside are
 the same.
 
 Offline, with the RPM already copied to the host:
 
 ```bash
-dnf -y install ./xtrachain-0.4.0-1.el9.noarch.rpm     # or: dnf -y upgrade ./…
+dnf -y install ./xtrachain-0.3.1-1.el9.noarch.rpm     # or: dnf -y upgrade ./…
 ```
 
 `dnf install ./file.rpm` and `dnf upgrade ./file.rpm` resolve the dependencies;
@@ -96,7 +96,7 @@ It creates the system account `xtrachain` (member of the `mysql` group) and does
 not start the service.
 
 ```bash
-xtrachain --version        # xtrachain 0.4.0
+xtrachain --version        # xtrachain 0.3.1
 xtrachain --help
 ```
 
@@ -545,8 +545,8 @@ sudo restorecon -Rv /var/backups/mysql
 
 ```bash
 cd /tmp
-curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.4.0-1.el9.noarch.rpm   # the el8 file on EL8
-sudo dnf -y upgrade ./xtrachain-0.4.0-1.el9.noarch.rpm
+curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.3.1-1.el9.noarch.rpm   # the el8 file on EL8
+sudo dnf -y upgrade ./xtrachain-0.3.1-1.el9.noarch.rpm
 sudo systemctl restart xtrachain
 ```
 
@@ -615,7 +615,7 @@ sudo dnf install -y rpm-build git tar gzip
 git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
 packaging/build-rpm.sh
-sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-0.4.0-1.*.rpm
+sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-0.3.1-1.*.rpm
 ```
 
 On an EL9 host, `RPMBUILD_DIST=.el8 packaging/build-rpm.sh` tags a build for

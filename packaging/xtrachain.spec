@@ -1,5 +1,5 @@
 Name:           xtrachain
-Version:        0.4.0
+Version:        0.3.1
 Release:        1%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
@@ -189,7 +189,7 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
-* Sun Dec 07 2026 Ahmed Habeeb <ahmed@localhost> - 0.4.0-1
+* Sun Dec 07 2026 Ahmed Habeeb <ahmed@localhost> - 0.3.1-1
 - Saving the configuration no longer demands a new password: the state directory
   (job history, schedule and UI password) moves with backup_root instead of
   being left behind, so the login survives a changed root.
