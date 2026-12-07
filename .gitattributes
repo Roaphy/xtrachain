@@ -1,0 +1,12 @@
+# The program, the spec and the shell scripts are installed on Linux, where a
+# CRLF shebang is not a shebang at all ("/usr/bin/env: 'perl\r'"). Keeping the
+# worktree and `git archive` output at LF means a tarball built on a Windows
+# checkout is the same file a Linux checkout would produce.
+* text=auto eol=lf
+
+# Binaries: never touch their bytes.
+*.png binary
+*.rpm binary
+*.deb binary
+*.gz binary
+*.webp binary
