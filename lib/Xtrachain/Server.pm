@@ -1111,9 +1111,12 @@ sub api_config {
     }
 
     # The state directory holds the job history and the UI password, and by
-    # default it follows backup_root. A new root used to leave it behind, so the
-    # very next request read no password file, created admin/admin and answered
-    # "password change required". Move the files with the setting instead.
+    # default it follows backup_root. Moving it has to be all or nothing: a copy
+    # that succeeds and a config that then cannot be written used to leave the
+    # saved config pointing at the old directory while its files were already
+    # gone, so the next request found no password file, made a fresh admin/admin
+    # and answered "password change required" for ever. So: copy first (the old
+    # directory stays), save, and only then drop the old copy.
     my $old_state = $current->state_dir;
     my $new_state = $new->state_dir;
     my $state_moved = 0;
@@ -1122,8 +1125,8 @@ sub api_config {
             'a job is running; wait for it to finish before changing backup_root' })
             if $self->jobs->current;
 
-        my $moved = eval { Xtrachain::Config::migrate_state($old_state, $new_state); 1 };
-        if (!$moved) {
+        my $copied = eval { Xtrachain::Config::copy_state($old_state, $new_state); 1 };
+        if (!$copied) {
             my $error = $@ || 'could not move the state directory';
             $error =~ s/\s+\z//;
             return $self->respond_json($client, 500, { error => $error });
@@ -1135,11 +1138,25 @@ sub api_config {
     if (!$saved) {
         my $error = $@ || 'could not save the configuration';
         $error =~ s/\s+\z//;
+        # The config still names the old state directory, so the copy is undone
+        # and the running service keeps the login and the job history it had.
+        if ($state_moved) {
+            my $undone = eval { Xtrachain::Config::remove_state($new_state); 1 };
+            $self->log->warn("the configuration could not be saved, and $new_state "
+                . 'could not be removed either: ' . ($@ || 'unknown error'))
+                unless $undone;
+        }
         return $self->respond_json($client, 500, { error => $error });
     }
 
     $self->{config} = $new;
     if ($state_moved) {
+        # The config on disk now names the new directory, so the old copy is
+        # only litter; a failure to remove it is logged, not answered with a 500.
+        my $dropped = eval { Xtrachain::Config::remove_state($old_state); 1 };
+        $self->log->warn("the state moved to $new_state, but $old_state could not "
+            . 'be removed: ' . ($@ || 'unknown error')) unless $dropped;
+
         # The job list and the schedule belong to the old directory: rebuild
         # them on the new one, and keep the listening socket a job must close.
         my $close = $self->{jobs}{extra_close} || [];

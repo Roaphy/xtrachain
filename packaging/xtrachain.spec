@@ -209,6 +209,13 @@ systemctl daemon-reload >/dev/null 2>&1 || :
   password nor MYSQL_PWD the UI disables every job button and says why, the API
   refuses backup, validate, restore, delete and prune with a 409 naming the
   setting, and the scheduler stays paused instead of failing a connection.
+- Saving a new backup_root is all or nothing: the state directory is copied,
+  the config is written, and only then is the old copy removed. A save that
+  cannot write the config no longer deletes the state first and leaves the UI
+  answering "password change required" with a fresh admin/admin login.
+- A backup root typed with a trailing or a doubled slash is stored cleaned, so
+  the staging hint no longer reads /root/bk//.stage and a value that only
+  differs by a slash still counts as the default it equals.
 * Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 0.3.0-1
 - The command, the modules and the state directory carry one name:
   /usr/bin/xtrachain, lib/Xtrachain and the .xtrachain state directory.

@@ -198,6 +198,37 @@ SKIP: {
         'a new install keeps its state in .xtrachain');
 }
 
+# ---------------------------------------------- a path is stored one way ----
+
+# A root typed with a trailing slash is the same directory. Keeping the slash
+# made the derived paths print as "…//.stage", and a value that only differed by
+# the slash no longer matched the default it equals.
+{
+    my $base = File::Spec->catdir($ws, 'sloppy');
+    my $path = File::Spec->catfile($ws, 'sloppy.json');
+
+    my $config = Xtrachain::Config->new({ backup_root => "$base/" }, $path);
+    is($config->backup_root, $base, 'a trailing slash on backup_root is dropped');
+    is($config->stage_root, File::Spec->catdir($base, '.stage'),
+        'so the staging directory has one separator, not two');
+    is($config->state_dir, File::Spec->catdir($base, '.xtrachain'),
+        'and so does the state directory');
+
+    my $doubled = Xtrachain::Config->new(
+        { backup_root => "$base//", datadir => File::Spec->catdir($base, 'data') . '/' },
+        $path,
+    );
+    is($doubled->backup_root, $base, 'a doubled separator is collapsed');
+    is($doubled->datadir, File::Spec->catdir($base, 'data'),
+        'and the datadir is stored cleaned as well');
+
+    $config->save;
+    my $saved = read_json($path);
+    is($saved->{backup_root}, $base, 'the saved config holds the cleaned path');
+    unlike($saved->{backup_root}, qr{//|/\z},
+        'with no doubled separator and no trailing one');
+}
+
 {
     my $source = slurp(File::Spec->catfile($FindBin::Bin, File::Spec->updir(),
         'lib', 'Xtrachain', 'Config.pm'));

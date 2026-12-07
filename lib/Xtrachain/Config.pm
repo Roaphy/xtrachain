@@ -41,6 +41,21 @@ sub new {
     die "backup_root is required in the config\n"
         unless defined $data->{backup_root} && length $data->{backup_root};
 
+    # A path typed with a trailing slash or a doubled one is the same directory,
+    # so store it once, cleaned: otherwise /root/bk/ makes backup_root and the
+    # directories derived from it disagree ("$root//.stage"), and a value that
+    # only differs by a slash stops matching the default it equals.
+    for my $key (qw(backup_root datadir defaults_file log_file socket
+                    encrypt_key_file password_key_file stage_root state_dir)) {
+        next unless defined $data->{$key} && !ref $data->{$key} && length $data->{$key};
+        $data->{$key} = clean_path($data->{$key});
+    }
+    if (ref $data->{restore_roots} eq 'ARRAY') {
+        for my $root (@{ $data->{restore_roots} }) {
+            $root = clean_path($root) if defined $root && !ref $root && length $root;
+        }
+    }
+
     $data->{xtrabackup_bin} = 'xtrabackup'
         unless defined $data->{xtrabackup_bin} && length $data->{xtrabackup_bin};
     for my $key (qw(datadir defaults_file user log_file compress encrypt encrypt_key_file)) {
@@ -523,10 +538,28 @@ sub migrate_legacy {
     return 1;
 }
 
+# A path with its separators tidied: no doubled separator and no trailing one,
+# while "/" stays "/". These settings name directories and files, so the tidied
+# path is the same one, just spelled one way.
+sub clean_path {
+    my $path = shift;
+    return $path unless defined $path && length $path;
+
+    my $clean = File::Spec->canonpath($path);
+    $clean =~ s{[\\/]+\z}{} if length $clean > 1 && $clean !~ m{\A[\\/]\z};
+    return $clean;
+}
+
 # The state directory holds the job history and the UI password. A config that
 # changes backup_root moves it, so the files go with it instead of the service
 # starting again with an empty directory and a default admin/admin login.
-sub migrate_state {
+#
+# The move is two steps on purpose: the copy leaves the old directory in place,
+# so a config that then fails to save can be put back exactly as it was. Moving
+# and deleting in one go used to leave the old config pointing at a directory
+# that no longer existed, and the next request answered "password change
+# required" with a brand-new admin/admin login.
+sub copy_state {
     my ($from, $to) = @_;
     return 0 unless defined $from && defined $to && length $from && length $to;
     return 0 if File::Spec->rel2abs($from) eq File::Spec->rel2abs($to);
@@ -535,21 +568,45 @@ sub migrate_state {
     die "the state directory $to already exists; move $from there yourself\n"
         if -e $to;
 
-    File::Path::make_path($to);
-    opendir my $dh, $from or die "cannot read $from: $!\n";
-    my @names = sort grep { $_ ne '.' && $_ ne '..' } readdir $dh;
-    closedir $dh;
+    my $ok = eval {
+        File::Path::make_path($to);
+        opendir my $dh, $from or die "cannot read $from: $!\n";
+        my @names = sort grep { $_ ne '.' && $_ ne '..' } readdir $dh;
+        closedir $dh;
 
-    for my $name (@names) {
-        _copy_any(File::Spec->catfile($from, $name),
-                  File::Spec->catfile($to,   $name));
+        for my $name (@names) {
+            _copy_any(File::Spec->catfile($from, $name),
+                      File::Spec->catfile($to,   $name));
+        }
+        1;
+    };
+    if (!$ok) {
+        my $error = $@ || "could not copy $from to $to\n";
+        eval { File::Path::remove_tree($to) };    # a half copy is no state at all
+        die $error;
     }
+    return 1;
+}
 
-    File::Path::remove_tree($from, { error => \my $errors });
+sub remove_state {
+    my $dir = shift;
+    return 0 unless defined $dir && length $dir;
+    return 0 unless -e $dir;
+
+    File::Path::remove_tree($dir, { error => \my $errors });
     if ($errors && @$errors) {
         my ($first) = %{ $errors->[0] };
-        die "the state was copied to $to, but $first could not be removed\n";
+        die "$first could not be removed\n";
     }
+    return 1;
+}
+
+# Copy and then delete, for callers that have nothing else to undo.
+sub migrate_state {
+    my ($from, $to) = @_;
+    my $copied = copy_state($from, $to);
+    return 0 unless $copied;
+    remove_state($from);
     return 1;
 }
 
