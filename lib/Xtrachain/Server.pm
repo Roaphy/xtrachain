@@ -1313,6 +1313,9 @@ sub state {
             datadir        => $config->datadir,
             defaults_file  => $config->defaults_file,
             socket         => $config->socket,
+            # false when the socket is found rather than typed, so the form can
+            # leave the field empty and show the resolved path as a hint
+            socket_set     => $config->socket_set ? 1 : 0,
             user           => $config->user,
             log_file       => $config->log_file,
             xtrabackup_bin => $config->xtrabackup_bin,

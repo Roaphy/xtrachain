@@ -258,6 +258,11 @@ sub socket {
     return '';
 }
 
+# True only when the operator typed a socket. Empty means the socket is found --
+# the option file, the datadir, the usual places -- so the form leaves the field
+# empty and shows what that resolves to as a hint instead of pinning it.
+sub socket_set { (defined $_[0]{socket} && length $_[0]{socket}) ? 1 : 0 }
+
 # The socket named in the option file xtrabackup is already told to read, so a
 # my.cnf with socket=/data/mysql/mysql.sock is honoured without repeating it in
 # xtrachain's own config. [mysqld] wins over [client], matching how the server

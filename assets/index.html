@@ -716,7 +716,11 @@ function fillForm() {
   $('c-datadir_owner').value = c.datadir_owner || '';
   $('c-xtrabackup_bin').value = c.xtrabackup_bin || 'xtrabackup';
   $('c-defaults_file').value = c.defaults_file || '';
-  $('c-socket').value = c.socket || '';
+  // Like the staging dir: an empty field means "find it", not "none", so the
+  // placeholder shows the socket the service resolves without pinning it.
+  $('c-socket').value = c.socket_set ? (c.socket || '') : '';
+  $('c-socket').placeholder = c.socket
+    ? c.socket : 'auto: my.cnf, then <datadir>/mysql.sock';
   $('c-user').value = c.user || '';
   $('c-parallel').value = c.parallel || '';
   $('c-compress').value = c.compress || 'none';

@@ -198,6 +198,20 @@ SKIP: {
         'a new install keeps its state in .xtrachain');
 }
 
+# ---------------------------------------------------- an optional socket ----
+
+# The form leaves the socket empty unless it was typed, so the field can show
+# what the service found instead of pinning that path into the config.
+{
+    my $auto = Xtrachain::Config->new({ backup_root => $ws });
+    is($auto->socket_set, 0, 'a config without a socket finds it on this host');
+
+    my $pinned = Xtrachain::Config->new(
+        { backup_root => $ws, socket => '/run/mysqld/mysqld.sock' });
+    is($pinned->socket_set, 1, 'a socket in the config counts as chosen');
+    is($pinned->socket, '/run/mysqld/mysqld.sock', 'and it is the socket that is used');
+}
+
 # ---------------------------------------------- a path is stored one way ----
 
 # A root typed with a trailing slash is the same directory. Keeping the slash

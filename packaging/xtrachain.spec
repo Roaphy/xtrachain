@@ -220,6 +220,9 @@ systemctl daemon-reload >/dev/null 2>&1 || :
   form is saved, with the install or chown line to run, instead of a mkdir
   permission error from inside the save. A missing root it may create is
   created by the save.
+- The MySQL socket input behaves like the staging directory: it stays empty
+  while the socket is found (the option file, the datadir, the usual places),
+  shows that path as a hint, and only a typed value is stored in the config.
 * Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 0.3.0-1
 - The command, the modules and the state directory carry one name:
   /usr/bin/xtrachain, lib/Xtrachain and the .xtrachain state directory.

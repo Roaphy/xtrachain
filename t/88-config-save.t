@@ -249,5 +249,25 @@ SKIP: {
     like($body, qr/install -d -o/, 'and the message carries the command that fixes it');
 }
 
+# -------------------------------------- the socket is found, or pinned ---
+
+# The form leaves the socket field empty while the service finds the socket
+# itself, the way the staging dir follows backup_root, so a resolved path is a
+# hint and only a typed one is stored.
+my ($sock_status, $sock_body) = request('POST', '/api/config',
+    body => $json->({ socket => '/tmp/xtrachain-test.sock' }),
+    cookie => $cookie, header => 1);
+is($sock_status, 200, 'a typed socket saves');
+my $sock_state = eval { JSON::PP->new->utf8->decode($sock_body) } || {};
+is($sock_state->{config}{socket_set}, 1, 'and is reported as chosen');
+is($sock_state->{config}{socket}, '/tmp/xtrachain-test.sock',
+    'with the value that was typed');
+
+($sock_status, $sock_body) = request('POST', '/api/config',
+    body => $json->({ socket => '' }), cookie => $cookie, header => 1);
+is($sock_status, 200, 'clearing the field saves');
+$sock_state = eval { JSON::PP->new->utf8->decode($sock_body) } || {};
+is($sock_state->{config}{socket_set}, 0, 'and goes back to finding the socket');
+
 stop_server();
 done_testing();
