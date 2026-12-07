@@ -1,0 +1,67 @@
+#!/bin/sh
+# The package ships the program and its unit; everything that holds data or
+# belongs to another user is created here, exactly as the RPM's %post does it.
+set -e
+
+case "$1" in
+    configure)
+        if ! getent group xtrachain >/dev/null; then
+            addgroup --system xtrachain
+        fi
+        if ! getent passwd xtrachain >/dev/null; then
+            adduser --system --ingroup xtrachain --home /var/lib/xtrachain \
+                --gecos "xtrachain backup manager" --shell /usr/sbin/nologin \
+                xtrachain
+        fi
+
+        # Read access to the datadir comes from the mysql group, never from
+        # ownership of it.
+        if getent group mysql >/dev/null; then
+            adduser xtrachain mysql >/dev/null 2>&1 || true
+        fi
+
+        # the service account owns its state, its backups and its log; the mysql
+        # group can be missing on a host where only xtrabackup is installed, so
+        # the directories are created either way
+        install -d -o xtrachain -g xtrachain -m 0755 /var/log/xtrachain 2>/dev/null || true
+        if getent group mysql >/dev/null; then
+            install -d -o xtrachain -g mysql -m 0750 /var/backups/mysql 2>/dev/null || true
+        else
+            install -d -o xtrachain -g xtrachain -m 0750 /var/backups/mysql 2>/dev/null || true
+        fi
+        chown -R xtrachain:mysql /var/log/xtrachain 2>/dev/null || true
+        # an upgrade from a package that ran as mysql: the old backups stay
+        # readable and the new owner can write beside them
+        if [ "$(stat -c %U /var/backups/mysql 2>/dev/null)" != "xtrachain" ]; then
+            chown -R xtrachain:mysql /var/backups/mysql 2>/dev/null || true
+        fi
+        for dir in /var/backups/mysql/.xtrachain /var/backups/mysql/.stage; do
+            [ -d "$dir" ] && chown -R xtrachain:mysql "$dir" 2>/dev/null || true
+        done
+
+        # the stored MySQL password is only as readable as its key file
+        for key in /etc/xtrachain.key /etc/xtrachain/xtrachain.key; do
+            if [ -f "$key" ]; then
+                chown xtrachain:mysql "$key" 2>/dev/null || true
+                chmod 0600 "$key" 2>/dev/null || true
+            fi
+        done
+
+        # the config and the UI password are written by the service
+        chown xtrachain:xtrachain /etc/xtrachain 2>/dev/null || true
+        chmod 0750 /etc/xtrachain 2>/dev/null || true
+        if [ -f /etc/xtrachain/xtrachain.json ]; then
+            chown xtrachain:xtrachain /etc/xtrachain/xtrachain.json 2>/dev/null || true
+            chmod 0640 /etc/xtrachain/xtrachain.json 2>/dev/null || true
+        fi
+        chmod 0440 /etc/sudoers.d/xtrachain 2>/dev/null || true
+
+        if [ -d /run/systemd/system ]; then
+            systemctl daemon-reload || true
+            # an upgrade should run the new code; a stopped service stays stopped
+            systemctl try-restart xtrachain.service || true
+        fi
+        ;;
+esac
+
+exit 0

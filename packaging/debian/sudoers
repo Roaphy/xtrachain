@@ -1,0 +1,7 @@
+# xtrachain may move the live datadir aside before a restore, give the restored
+# files back to their owner, and restart the database afterwards. Nothing else
+# runs as root. The helper checks every path and owner it is given, so a datadir
+# that is not /var/lib/mysql, or another owner, needs no edit on this file.
+xtrachain ALL=(root) NOPASSWD: /usr/bin/systemctl restart mysql, /usr/bin/systemctl restart mysql.service, /usr/bin/systemctl start mysql, /usr/bin/systemctl start mysql.service
+xtrachain ALL=(root) NOPASSWD: /usr/bin/systemctl restart mysqld, /usr/bin/systemctl restart mysqld.service, /usr/bin/systemctl start mysqld, /usr/bin/systemctl start mysqld.service
+xtrachain ALL=(root) NOPASSWD: /usr/libexec/xtrachain-datadir *

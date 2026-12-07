@@ -17,9 +17,11 @@ backups/
 .stage/
 .xtrachain/
 
-# rpm build output
+# package build output
 rpmbuild/
+debbuild/
 *.rpm
+*.deb
 
 # perl
 *.pm.bak

@@ -80,16 +80,25 @@ dnf -y install ./xtrachain-0.3.1-1.el9.noarch.rpm     # or: dnf -y upgrade ./…
 `rpm -ivh` installs the files but not what they need. Use `install` the first
 time and `upgrade` after that.
 
+On Debian or Ubuntu the same program ships as `xtrachain-0.3.1-1_all.deb`
+(`architecture: all`); `apt` resolves the dependencies (`perl`, `openssl`,
+`sudo`, `adduser`, `zstd`, `lz4`) and keeps your config on upgrade:
+
+```bash
+apt install ./xtrachain-0.3.1-1_all.deb
+# without apt: dpkg -i ./xtrachain-0.3.1-1_all.deb, then apt -f install
+```
+
 The package installs:
 
 | Path | What |
 | --- | --- |
 | `/opt/xtrachain` | the program, its modules and the UI |
 | `/usr/bin/xtrachain` | the command |
-| `/etc/xtrachain/xtrachain.json` | the config (`%config(noreplace)`) |
+| `/etc/xtrachain/xtrachain.json` | the config (`%config(noreplace)`, a conffile in the `.deb`) |
 | `/etc/sudoers.d/xtrachain` | the restart and the datadir helper, nothing else |
 | `/usr/libexec/xtrachain-datadir` | moves the datadir aside, sets its owner |
-| `/usr/lib/systemd/system/xtrachain.service` | the service |
+| `/usr/lib/systemd/system/xtrachain.service` | the service (`/lib/systemd/system` in the `.deb`) |
 | `/var/backups/mysql`, `/var/log/xtrachain` | backups and log, owned by `xtrachain` |
 
 It creates the system account `xtrachain` (member of the `mysql` group) and does
@@ -617,6 +626,11 @@ cd xtrachain
 packaging/build-rpm.sh
 sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-0.3.1-1.*.rpm
 ```
+
+The Debian package builds without dpkg: `packaging/build-deb.sh` writes
+`debbuild/xtrachain-0.3.1-1_all.deb` with `ar` and `tar` when `dpkg-deb` is not
+installed, and with `dpkg-deb` when it is. Install it with
+`sudo apt install ./debbuild/xtrachain-0.3.1-1_all.deb`.
 
 On an EL9 host, `RPMBUILD_DIST=.el8 packaging/build-rpm.sh` tags a build for
 RHEL 8. The spec is the source of truth for the version, and CI builds the same

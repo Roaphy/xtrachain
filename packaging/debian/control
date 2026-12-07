@@ -1,0 +1,19 @@
+Package: xtrachain
+Version: @VERSION@
+Section: admin
+Priority: optional
+Architecture: all
+Depends: perl, openssl, sudo, adduser, zstd, lz4
+Maintainer: Ahmed Habeeb <ahmed@localhost>
+Homepage: https://github.com/Roaphy/xtrachain
+Description: Percona XtraBackup chain manager with a local web UI
+ xtrachain manages Percona XtraBackup chains, one full backup plus any number
+ of incrementals, with a small web UI and a scheduler, so you never hand-write
+ xtrabackup flags and never think about --prepare.
+ .
+ It takes full and incremental backups, validates a chain by staging and
+ preparing a copy, prunes old chains, and restores by backup name or by point
+ in time into a bounded set of directories.
+ .
+ Everything is core Perl only: no CPAN, no Node, no build step. Percona
+ XtraBackup itself is installed from the Percona repository, not from here.

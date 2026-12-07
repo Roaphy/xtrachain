@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+
+# On an upgrade the service is restarted by postinst, so it is only stopped when
+# the package is going away.
+case "$1" in
+    remove|purge)
+        if [ -d /run/systemd/system ]; then
+            systemctl --no-reload disable --now xtrachain.service >/dev/null 2>&1 || true
+        fi
+        ;;
+esac
+
+exit 0

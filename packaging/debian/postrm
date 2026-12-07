@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+
+# A purge removes what the package created and nothing else: backups, the
+# config's key files and the state directory stay for the operator to decide on.
+case "$1" in
+    purge)
+        rm -rf /var/log/xtrachain 2>/dev/null || true
+        ;;
+esac
+
+exit 0

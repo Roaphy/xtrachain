@@ -229,6 +229,9 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 - Every backup row has a Stored column: plain, or the compressor and cipher it
   was written with, read from that backup's own metadata.
 - The package builds for RHEL 8 as well as RHEL 9, and CI builds both.
+- Debian and Ubuntu are packaged too: packaging/build-deb.sh writes an
+  architecture: all .deb with the same layout, unit for mysql.service, and
+  maintainer scripts that create the account, directories and ownership.
 * Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 0.2.3-1
 - A restore no longer needs a sudoers rule that names one datadir: the packaged
   helper moves the datadir aside and gives the restored files to the configured
