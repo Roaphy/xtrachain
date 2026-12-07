@@ -197,5 +197,57 @@ ok(-f File::Spec->catfile($third_root, '.xtrachain', 'ui-passwd.json'),
     'and the login moved with it');
 is((sign_in())[0], 200, 'which still accepts the same password');
 
+# --------------------------------------------- a root that cannot be used ---
+
+# The service account writes backups and the state directory under the root, so
+# a root it cannot use is refused before anything is saved, with the command
+# that fixes it. /var/backups is root-owned, which is how /var/backups/mysql2
+# turned into "mkdir ... Permission denied at Config.pm line 538".
+my $blocking_file = File::Spec->catfile($ws, 'blocked');
+open my $block_fh, '>', $blocking_file or die "cannot write $blocking_file: $!\n";
+print {$block_fh} "not a directory\n";
+close $block_fh;
+
+my $bad_root = File::Spec->catdir($blocking_file, 'bk');
+my ($bad_status, $bad_body) = request('POST', '/api/config',
+    body => $json->({ backup_root => $bad_root }), cookie => $cookie, header => 1);
+is($bad_status, 422, 'a root that cannot be created is refused before it is saved');
+like($bad_body, qr/backup root/, 'and the message names the backup root');
+like($bad_body, qr/is a file, not a directory/, 'and says what stands in the way');
+unlike($bad_body, qr/Config\.pm/, 'the perl file name is not shown');
+unlike($bad_body, qr/line \d+/, 'nor a line number');
+is(read_json($conf)->{backup_root}, $third_root, 'the config on disk is untouched');
+is((state_config($cookie))[0], 200, 'and the service keeps answering');
+
+# A path the account may create is created by the save, so the next backup has
+# somewhere to write instead of failing on a missing directory.
+my $made_root = File::Spec->catdir($ws, 'made', 'backups');
+my ($made_status) = request('POST', '/api/config',
+    body => $json->({ backup_root => $made_root }), cookie => $cookie, header => 1);
+is($made_status, 200, 'a missing root under a writable parent saves');
+ok(-d $made_root, 'and the directory is created by the save');
+ok(-f File::Spec->catfile($made_root, '.xtrachain', 'ui-passwd.json'),
+    'the login moved into it');
+is((sign_in())[0], 200, 'and still works');
+
+SKIP: {
+    # Only a Linux host running as an ordinary user enforces the mode bits this
+    # check reads: root ignores them, and the other platforms do not have them.
+    skip 'permissions are only enforced on Linux, for a non-root user', 2
+        if $> == 0 || $^O ne 'linux';
+
+    my $locked = File::Spec->catdir($ws, 'locked');
+    File::Path::make_path($locked);
+    chmod 0555, $locked;
+
+    my ($status, $body) = request('POST', '/api/config',
+        body => $json->({ backup_root => File::Spec->catdir($locked, 'bk') }),
+        cookie => $cookie, header => 1);
+    chmod 0755, $locked;
+
+    is($status, 422, 'a root the service account cannot create is refused');
+    like($body, qr/install -d -o/, 'and the message carries the command that fixes it');
+}
+
 stop_server();
 done_testing();

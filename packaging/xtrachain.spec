@@ -216,6 +216,10 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 - A backup root typed with a trailing or a doubled slash is stored cleaned, so
   the staging hint no longer reads /root/bk//.stage and a value that only
   differs by a slash still counts as the default it equals.
+- A backup root the service account cannot create or write is refused when the
+  form is saved, with the install or chown line to run, instead of a mkdir
+  permission error from inside the save. A missing root it may create is
+  created by the save.
 * Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 0.3.0-1
 - The command, the modules and the state directory carry one name:
   /usr/bin/xtrachain, lib/Xtrachain and the .xtrachain state directory.

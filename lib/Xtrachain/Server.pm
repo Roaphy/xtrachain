@@ -9,6 +9,7 @@ use IO::Select ();
 use IO::Socket::INET ();
 use JSON::PP ();
 use MIME::Base64 ();
+use File::Basename ();
 use File::Path ();
 use File::Spec ();
 use POSIX qw(strftime);
@@ -1038,6 +1039,57 @@ sub api_cancel {
     return $self->respond_json($client, $ok ? 200 : 409, $ok ? { ok => 1 } : { error => $error });
 }
 
+# Perl's own message names its file and line, which means nothing to the person
+# reading the UI and hides the one sentence that does.
+sub _plain_error {
+    my $error = shift;
+    $error = '' unless defined $error;
+    $error =~ s/\s+at\s+\S+\s+line\s+\d+\.?//g;
+    $error =~ s/\s+\z//;
+    return $error;
+}
+
+# Why the backup root cannot be used, or undef when it can be. Only an absolute
+# path is judged: a relative one is resolved against the service's working
+# directory, which says nothing about where a backup will land.
+sub _backup_root_error {
+    my ($self, $config) = @_;
+    my $root = $config->backup_root;
+    return undef unless defined $root && length $root;
+    return undef unless File::Spec->file_name_is_absolute($root);
+
+    my $who = getpwuid($<);
+    $who = $< unless defined $who && length $who;
+
+    if (!-e $root) {
+        # Walk up to the nearest existing directory: that is where the service
+        # account has to be allowed to write for the root to be created at all.
+        my $dir = $root;
+        $dir = File::Basename::dirname($dir)
+            while !-e $dir && $dir ne File::Basename::dirname($dir);
+
+        if (-e $dir && !-d $dir) {
+            return "the backup root $root cannot be created: $dir is a file, not a directory";
+        }
+        if (!-w $dir || !-x $dir) {
+            return "the backup root $root does not exist, and the service account "
+                . "($who) cannot create it because $dir is not writable.\n"
+                . "Create it from a shell, then save again:\n"
+                . "  install -d -o $who -g mysql -m 0750 $root";
+        }
+        return undef;
+    }
+
+    return "the backup root $root is not a directory" unless -d $root;
+
+    if (!-w $root || !-x $root) {
+        return "the service account ($who) cannot write into the backup root "
+            . "$root.\nGive it the directory, then save again:\n"
+            . "  chown -R $who:mysql $root\n  chmod 750 $root";
+    }
+    return undef;
+}
+
 sub api_config {
     my ($self, $client, $json) = @_;
     my $current = $self->config;
@@ -1105,9 +1157,27 @@ sub api_config {
 
     my $new = eval { Xtrachain::Config->new(\%raw, $current->path) };
     if (!$new) {
-        my $error = $@ || 'invalid configuration';
-        $error =~ s/\s+\z//;
-        return $self->respond_json($client, 422, { error => $error });
+        return $self->respond_json($client, 422,
+            { error => _plain_error($@ || 'invalid configuration') });
+    }
+
+    # The service account writes backups and the state directory under the
+    # backup root, so an unusable root is refused here, with the command that
+    # fixes it, instead of failing later inside a job with a perl message about
+    # mkdir (/var/backups is root-owned, so "/var/backups/mysql2" is the usual
+    # case). A missing root the account can create is created below.
+    my $root_error = $self->_backup_root_error($new);
+    return $self->respond_json($client, 422, { error => $root_error })
+        if defined $root_error;
+
+    # A missing root the account may create is created now, so the save leaves a
+    # usable tree instead of a path whose first backup fails.
+    if (!-e $new->backup_root && File::Spec->file_name_is_absolute($new->backup_root)) {
+        my $made = eval { File::Path::make_path($new->backup_root); 1 };
+        if (!$made) {
+            return $self->respond_json($client, 422,
+                { error => _plain_error($@ || 'could not create ' . $new->backup_root) });
+        }
     }
 
     # The state directory holds the job history and the UI password, and by
@@ -1127,17 +1197,15 @@ sub api_config {
 
         my $copied = eval { Xtrachain::Config::copy_state($old_state, $new_state); 1 };
         if (!$copied) {
-            my $error = $@ || 'could not move the state directory';
-            $error =~ s/\s+\z//;
-            return $self->respond_json($client, 500, { error => $error });
+            return $self->respond_json($client, 500,
+                { error => _plain_error($@ || 'could not move the state directory') });
         }
         $state_moved = 1;
     }
 
     my $saved = eval { $new->save; 1 };
     if (!$saved) {
-        my $error = $@ || 'could not save the configuration';
-        $error =~ s/\s+\z//;
+        my $error = _plain_error($@ || 'could not save the configuration');
         # The config still names the old state directory, so the copy is undone
         # and the running service keeps the login and the job history it had.
         if ($state_moved) {
