@@ -497,7 +497,7 @@ sub list_backups {
         printf "%-22s %-5s %-8s %10s %-14s %s\n",
             $entry->{name},
             $entry->{type},
-            $meta->{status} // 'unknown',
+            $meta->{status} // 'incomplete',
             $size,
             $entry->{checkpoints}{to_lsn} // '-',
             ($meta->{prepared} ? 'yes' : 'no');
@@ -521,7 +521,7 @@ sub status {
     $self->log->info(sprintf 'newest: %s (%s, %s, to_lsn %s)',
         $latest->{name},
         $latest->{type},
-        $meta->{status} // 'unknown',
+        $meta->{status} // 'incomplete',
         $latest->{checkpoints}{to_lsn} // '-');
     $self->log->info('prepared: ' . ($meta->{prepared} ? 'yes' : 'no'));
     return 0;
@@ -678,6 +678,53 @@ sub prune {
     }
 
     $self->log->info('pass --yes to delete these backups') unless $apply;
+    return 0;
+}
+
+# Delete one backup directory. A backup that a later incremental was taken
+# from is refused: removing it would leave those increments with no base, so
+# they are deleted first and the message says which ones.
+sub delete_backup {
+    my ($self, $name) = @_;
+    if (!defined $name || ref $name || $name !~ /\A[A-Za-z0-9._-]+\z/) {
+        $self->log->error('delete needs one backup name');
+        return 1;
+    }
+
+    my $entry = $self->find($name);
+    if (!$entry) {
+        $self->log->error("no backup named $name");
+        return 1;
+    }
+
+    my $entries = $self->entries;
+    my $after_this = 0;
+    my @dependent;
+    for my $item (@$entries) {
+        if ($after_this) {
+            last if $item->{type} eq 'full';
+            push @dependent, $item->{name};
+        } elsif ($item->{name} eq $name) {
+            $after_this = 1;
+        }
+    }
+
+    if (@dependent) {
+        $self->log->error("$name is the base of " . join(', ', @dependent)
+            . '; delete those incrementals first, or the chain has no base');
+        return 1;
+    }
+
+    remove_tree($entry->{dir}, { error => \my $errors });
+    if ($errors && @$errors) {
+        for my $diag (@$errors) {
+            my ($file, $message) = %$diag;
+            $self->log->error("could not remove $file: $message");
+        }
+        return 1;
+    }
+
+    $self->log->info("deleted $name");
     return 0;
 }
 

@@ -32,7 +32,7 @@ sub new {
         config             => $config,
         log                => $args{log},
         assets             => $args{assets},
-        version            => $args{version} || '0.3.0',
+        version            => $args{version} || '0.4.0',
         bind               => $args{bind},
         port               => $args{port},
         schedule_enabled   => defined $args{schedule} ? ($args{schedule} ? 1 : 0) : 1,
@@ -536,6 +536,7 @@ sub _handle {
     return $self->api_pitr($client, $json)     if $path eq '/api/pitr';
     return $self->api_backup($client, $json)   if $path eq '/api/backup';
     return $self->api_validate($client, $json) if $path eq '/api/validate';
+    return $self->api_delete($client, $json)   if $path eq '/api/delete';
     return $self->api_restore($client, $json)  if $path eq '/api/restore';
     return $self->api_prune($client, $json)    if $path eq '/api/prune';
     return $self->api_cancel($client, $json)   if $path eq '/api/cancel';
@@ -840,6 +841,30 @@ sub api_validate {
     );
 }
 
+sub api_delete {
+    my ($self, $client, $json) = @_;
+    my $name = $json->{backup};
+    if (!defined $name || ref $name || $name !~ /\A[A-Za-z0-9._-]+\z/) {
+        return $self->respond_json($client, 400, { error => 'backup must name one backup' });
+    }
+
+    my $entry = eval {
+        Xtrachain::Backup->new(
+            config => $self->config,
+            log    => $self->log,
+            run    => Xtrachain::Run->new(log => $self->log),
+        )->find($name);
+    };
+    return $self->respond_json($client, 404, { error => "no backup named $name" })
+        unless $entry;
+
+    return $self->_job($client, 'delete', "delete $name",
+        sub {
+            my ($backup) = @_;
+            return $backup->delete_backup($name);
+        });
+}
+
 sub api_restore {
     my ($self, $client, $json) = @_;
     my $name    = $json->{backup};
@@ -1062,6 +1087,27 @@ sub api_config {
         return $self->respond_json($client, 422, { error => $error });
     }
 
+    # The state directory holds the job history and the UI password, and by
+    # default it follows backup_root. A new root used to leave it behind, so the
+    # very next request read no password file, created admin/admin and answered
+    # "password change required". Move the files with the setting instead.
+    my $old_state = $current->state_dir;
+    my $new_state = $new->state_dir;
+    my $state_moved = 0;
+    if (File::Spec->rel2abs($old_state) ne File::Spec->rel2abs($new_state)) {
+        return $self->respond_json($client, 409, { error =>
+            'a job is running; wait for it to finish before changing backup_root' })
+            if $self->jobs->current;
+
+        my $moved = eval { Xtrachain::Config::migrate_state($old_state, $new_state); 1 };
+        if (!$moved) {
+            my $error = $@ || 'could not move the state directory';
+            $error =~ s/\s+\z//;
+            return $self->respond_json($client, 500, { error => $error });
+        }
+        $state_moved = 1;
+    }
+
     my $saved = eval { $new->save; 1 };
     if (!$saved) {
         my $error = $@ || 'could not save the configuration';
@@ -1070,6 +1116,16 @@ sub api_config {
     }
 
     $self->{config} = $new;
+    if ($state_moved) {
+        # The job list and the schedule belong to the old directory: rebuild
+        # them on the new one, and keep the listening socket a job must close.
+        my $close = $self->{jobs}{extra_close} || [];
+        $self->{jobs} = Xtrachain::Jobs->new(dir => $new_state, log => $self->{log});
+        $self->{jobs}{extra_close} = $close;
+        $self->{schedule} = Xtrachain::Schedule->new(
+            file => File::Spec->catfile($new_state, 'schedule.json'),
+        );
+    }
     $self->{xtrabackup_version} = undef;    # the binary or its path may have changed
     $self->{auth_stamp} = undef;            # ui.auth_token may have changed
     $self->{log}->info('configuration saved from the UI');
@@ -1090,6 +1146,7 @@ sub state {
     );
 
     my $entries = eval { $backup->entries } || [];
+    my $running = $self->jobs->current;
     my @backups;
     for my $entry (@$entries) {
         my $meta = $entry->{meta} || {};
@@ -1101,7 +1158,13 @@ sub state {
             type       => $entry->{type},
             size       => $meta->{bytes} || 0,
             size_human => Xtrachain::Backup::human_size($meta->{bytes} || 0),
-            status     => $meta->{status} || 'unknown',
+            # A directory with no manager.json yet is the backup being written
+            # right now, not an unexplained "unknown": say running while its job
+            # is alive and incomplete once that job is gone without finishing.
+            status     => (defined $meta->{status} && length $meta->{status})
+                ? $meta->{status}
+                : (($running && $running->{id} eq $entry->{name})
+                    ? 'running' : 'incomplete'),
             to_lsn     => $entry->{checkpoints}{to_lsn},
             from_lsn   => $entry->{checkpoints}{from_lsn},
             prepared   => $meta->{prepared} ? 1 : 0,
@@ -1150,12 +1213,17 @@ sub state {
             encrypt        => $config->encrypt,
             encrypt_key_file => $config->encrypt_key_file,
             extra_args     => [ $config->extra_args ],
+            # the effective policy, defaults included: the form shows what
+            # pruning will actually do, not an empty field
             retention      => {
-                full_backups => $config->retention->{full_backups},
-                max_age_days => $config->retention->{max_age_days},
+                full_backups => $config->keep_full,
+                max_age_days => $config->max_age_days,
             },
             schedule       => $settings,
             stage_root     => $config->stage_root,
+            # false when the operator chose a staging dir, so the form can leave
+            # the field empty and let it follow backup_root
+            stage_root_set => $config->stage_root_set ? 1 : 0,
             state_dir      => $config->state_dir,
             restore_backup => $config->restore_backup,
             datadir_owner  => $config->datadir_owner,

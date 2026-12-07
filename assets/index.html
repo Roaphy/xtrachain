@@ -69,6 +69,8 @@
   .pager { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
   .pager .muted { margin-right: auto; font-size: 12.5px; }
   .tag.ok { color: var(--accent); } .tag.failed { color: var(--bad); }
+  /* a backup being written right now, and one that stopped without finishing */
+  .tag.running { color: var(--warn); } .tag.incomplete { color: var(--muted); }
   .grid2 { display: grid; grid-template-columns: 1.15fr .85fr; gap: 16px; align-items: start; }
   @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
   label { display: block; font-size: 12.5px; color: var(--muted); margin: 0 0 4px; }
@@ -284,9 +286,11 @@
         <input type="text" id="c-extra_args" placeholder="--no-version-check"></div>
       <div class="row">
         <div class="field"><label for="c-full_backups">Keep full chains</label>
-          <input type="number" id="c-full_backups" min="1" max="999" placeholder="3"></div>
+          <input type="number" id="c-full_backups" min="1" max="999" placeholder="7">
+          <div class="muted" style="font-size:11.5px;margin-top:3px">count: drop chains beyond the newest N, whatever their age</div></div>
         <div class="field"><label for="c-max_age_days">Max age (days)</label>
-          <input type="number" id="c-max_age_days" min="0" max="3650" placeholder="14"></div>
+          <input type="number" id="c-max_age_days" min="1" max="3650" placeholder="30">
+          <div class="muted" style="font-size:11.5px;margin-top:3px">age: drop chains older than this, whatever the count</div></div>
       </div>
 
       <h2 style="margin-top:18px">Schedule</h2>
@@ -586,8 +590,16 @@ function renderBackups() {
 
     const status = document.createElement('td');
     const st = document.createElement('span');
-    st.className = 'tag ' + (b.status === 'ok' ? 'ok' : 'failed');
-    st.textContent = b.status;
+    const statusText = b.status || 'ok';
+    st.className = 'tag ' + (statusText === 'ok' ? 'ok'
+      : statusText === 'running' ? 'running'
+      : statusText === 'incomplete' ? 'incomplete' : 'failed');
+    st.textContent = statusText;
+    st.title = statusText === 'running'
+      ? 'this backup is being written right now'
+      : statusText === 'incomplete'
+        ? 'the job stopped before the backup recorded itself; it cannot be restored'
+        : statusText;
     status.appendChild(st);
     tr.appendChild(status);
 
@@ -621,8 +633,15 @@ function renderBackups() {
     r.style.marginLeft = '6px';
     r.textContent = 'Restore';
     r.onclick = () => openRestore(b);
+    const del = document.createElement('button');
+    del.className = 'small danger';
+    del.style.marginLeft = '6px';
+    del.textContent = 'Delete';
+    del.title = 'Delete this backup and its directory';
+    del.onclick = () => deleteBackup(b);
     actions.appendChild(v);
     actions.appendChild(r);
+    actions.appendChild(del);
     tr.appendChild(actions);
 
     body.appendChild(tr);
@@ -679,7 +698,11 @@ function fillForm() {
   $('c-compress').value = c.compress || 'none';
   $('c-encrypt').value = c.encrypt || 'none';
   $('c-encrypt_key_file').value = c.encrypt_key_file || '';
-  $('c-stage_root').value = c.stage_root || '';
+  // Empty means "follow backup_root": a value that is just the default is not
+  // shown, so changing the root moves the staging dir unless one was typed.
+  $('c-stage_root').value = c.stage_root_set ? (c.stage_root || '') : '';
+  $('c-stage_root').placeholder = c.backup_root
+    ? c.backup_root + '/.stage' : '(default: backup_root/.stage)';
   $('c-extra_args').value = (c.extra_args || []).join(', ');
   $('c-full_backups').value = c.retention.full_backups ?? '';
   $('c-max_age_days').value = c.retention.max_age_days ?? '';
@@ -766,6 +789,17 @@ async function run(action, backup) {
       toast(kind + ' backup started', false, 'You will be told here how it went.');
       refresh();
     }
+  } catch (e) { toast(e.message, true); }
+}
+
+async function deleteBackup(b) {
+  if (!confirm('Delete backup ' + b.name + '? Its files are removed for good.')) return;
+  try {
+    const job = await api('/api/delete', { backup: b.name });
+    watchedJob = job.id || null;
+    selectLog(watchedJob);
+    toast('Deleting ' + b.name, false, 'You will be told here how it went.');
+    refresh();
   } catch (e) { toast(e.message, true); }
 }
 
@@ -956,7 +990,7 @@ $('btn-save').onclick = async () => {
 };
 
 $('btn-prune').onclick = async () => {
-  const keep = Number($('c-full_backups').value || 3);
+  const keep = Number($('c-full_backups').value || 7);
   if (!confirm('Delete all backup chains beyond the newest ' + keep + '? This cannot be undone.')) return;
   try {
     await api('/api/prune', { keep, apply: true });

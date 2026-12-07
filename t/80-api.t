@@ -270,6 +270,30 @@ is($own_body, $dbody, 'and it is that job\'s log, not another one');
 ($own_status) = request('GET', '/api/log/download?id=' . ($started->{id} // ''));
 is($own_status, 200, 'and it downloads as its own file');
 
+# ------------------------------------------------------------- delete ----
+
+($status) = request('POST', '/api/delete',
+    JSON::PP->new->encode({ backup => '../etc' }), 1);
+is($status, 400, 'a delete that is a path instead of a name is refused');
+
+($status) = request('POST', '/api/delete',
+    JSON::PP->new->encode({ backup => '20990101-000000-full' }), 1);
+is($status, 404, 'deleting a backup that does not exist is a 404');
+
+($status) = request('POST', '/api/delete',
+    JSON::PP->new->encode({ backup => $name }), 1);
+is($status, 200, 'deleting one backup starts a job');
+
+my $removed = 0;
+for (1 .. 100) {
+    my (undef, $list_body) = request('GET', '/api/state');
+    my $now = eval { JSON::PP->new->utf8->decode($list_body) } || {};
+    my @still = grep { $_->{name} eq $name } @{ $now->{backups} || [] };
+    if (!@still && !$now->{job}) { $removed = 1; last }
+    select(undef, undef, undef, 0.1);
+}
+ok($removed, 'and the deleted backup leaves the list');
+
 # ------------------------------------------- restore target is bounded ----
 
 ($status, $body) = request('POST', '/api/restore',

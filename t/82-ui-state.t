@@ -1,0 +1,180 @@
+use strict;
+use warnings;
+use FindBin ();
+use File::Path ();
+use File::Spec ();
+use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
+use lib File::Spec->catdir($FindBin::Bin, 'lib');
+use Test::More;
+
+use Xtrachain::Backup;
+use Xtrachain::Config;
+use Xtrachain::Log;
+use Xtrachain::Run;
+use Xtrachain::Server;
+use XtrachainTest qw(workspace new_config write_json);
+
+# The UI reads its rows from Xtrachain::Server::state, so build one directly:
+# no port and no jobs, just the state of one backup root.
+my $ws     = workspace();
+my $config = new_config($ws);
+my $log    = Xtrachain::Log->new(file => $config->log_file, level => 'error');
+my $assets = File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'assets');
+
+my $server = Xtrachain::Server->new(
+    config  => $config,
+    log     => $log,
+    assets  => $assets,
+    version => 'test',
+);
+
+sub row_named {
+    my ($state, $name) = @_;
+    my ($row) = grep { $_->{name} eq $name } @{ $state->{backups} || [] };
+    return $row;
+}
+
+# ------------------------------------------------ what the status says ----
+
+my $name = '20260101-000000-full';
+my $dir  = File::Spec->catdir($config->backup_root, $name);
+File::Path::make_path($dir);    # xtrabackup has started, manager.json is not written yet
+
+my $state = $server->state;
+ok(row_named($state, $name), 'a directory without manager.json is still listed');
+is(row_named($state, $name)->{status}, 'incomplete',
+    'a backup no job is writing any more is incomplete, not unknown');
+unlike(scalar(join ' ', map { $_->{status} } @{ $state->{backups} }), qr/unknown/,
+    'no row says unknown');
+
+# The job that names this directory is alive, so the row is being written now.
+$server->{jobs}{current} = {
+    id      => $name,
+    kind    => 'full',
+    label   => 'full backup',
+    pid     => $$,
+    started => time,
+    log     => '',
+};
+is(row_named($server->state, $name)->{status}, 'running',
+    'the backup whose job is running is marked running');
+
+delete $server->{jobs}{current};
+
+# A failed backup says so from its own metadata, not from the job list.
+write_json(File::Spec->catfile($dir, 'manager.json'), {
+    name => $name, type => 'full', status => 'failed', exit => 1,
+});
+is(row_named($server->state, $name)->{status}, 'failed',
+    'a backup that recorded a failure keeps saying failed');
+
+# ----------------------------------------------------- staging and state ----
+
+my $other_root = File::Spec->catdir($ws, 'backups2');
+my $other = Xtrachain::Config->new({ backup_root => $other_root }, $config->path);
+
+is($other->stage_root, File::Spec->catdir($other_root, '.stage'),
+    'stage_root follows a new backup_root');
+is($other->state_dir, File::Spec->catdir($other_root, '.xtrachain'),
+    'and so does state_dir, which holds the UI password');
+is($other->stage_root_set, 0, 'neither counts as chosen by the operator');
+
+my $pinned = Xtrachain::Config->new(
+    { backup_root => $other_root, stage_root => '/var/tmp/xtrachain-stage' },
+    $config->path,
+);
+is($pinned->stage_root, '/var/tmp/xtrachain-stage',
+    'a staging directory that was typed in is kept');
+is($pinned->stage_root_set, 1, 'and reported as chosen');
+
+my $defaulted = Xtrachain::Config->new(
+    { backup_root => $other_root, stage_root => File::Spec->catdir($other_root, '.stage') },
+    $config->path,
+);
+is($defaulted->stage_root_set, 0, 'a value equal to the default is stored as unset');
+
+# ------------------------------------------------------- retention policy ----
+
+is($other->keep_full, 7, 'the default count keeps seven full chains');
+is($other->max_age_days, 30, 'the default age drops a chain after thirty days');
+
+# The test config sets retention itself; a config without one shows the
+# defaults in the form, not two empty fields.
+my $defaults = Xtrachain::Server->new(
+    config  => $other,
+    log     => $log,
+    assets  => $assets,
+    version => 'test',
+);
+my $shown = $defaults->state->{config}{retention};
+is($shown->{full_backups}, 7, 'the state reports the default count, not an empty field');
+is($shown->{max_age_days}, 30, 'and the default age');
+
+for my $bad ({ full_backups => 0 }, { max_age_days => 0 }) {
+    my ($key) = keys %$bad;
+    my $ok = eval {
+        Xtrachain::Config->new({ backup_root => $other_root, retention => $bad },
+            $config->path);
+        1;
+    };
+    ok(!$ok, "retention.$key 0 is refused instead of deleting everything");
+}
+
+# ------------------------------------------------- deleting one backup ----
+
+my $root = $config->backup_root;
+my $full = '20260102-000000-full';
+my $inc  = '20260102-010000-inc';
+for my $pair ([$full, 'full'], [$inc, 'inc']) {
+    my ($entry, $type) = @$pair;
+    my $path = File::Spec->catdir($root, $entry);
+    File::Path::make_path($path);
+    write_json(File::Spec->catfile($path, 'manager.json'),
+        { name => $entry, type => $type, status => 'ok' });
+}
+
+my $backup = Xtrachain::Backup->new(
+    config => $config,
+    log    => $log,
+    run    => Xtrachain::Run->new(log => $log),
+);
+
+isnt($backup->delete_backup($full), 0,
+    'a full backup that later increments were taken from is refused');
+ok(-d File::Spec->catdir($root, $full), 'and its directory is untouched');
+
+is($backup->delete_backup($inc), 0, 'the newest increment can be deleted');
+ok(!-d File::Spec->catdir($root, $inc), 'and its directory is gone');
+
+is($backup->delete_backup($full), 0, 'afterwards the full backup can be deleted');
+ok(!-d File::Spec->catdir($root, $full), 'and it is gone too');
+
+isnt($backup->delete_backup('20990101-000000-full'), 0,
+    'deleting a name that does not exist fails instead of succeeding quietly');
+
+# ------------------------------------------------ the old log directory ----
+
+# An upgraded host keeps its config, and an old default put the log in a
+# directory with the old name. The next start has to move it, or the service
+# keeps writing there for ever.
+my $legacy_conf = File::Spec->catfile($ws, 'legacy.json');
+write_json($legacy_conf, {
+    xtrabackup_bin => $config->xtrabackup_bin,
+    backup_root    => $config->backup_root,
+    datadir        => $config->datadir,
+    log_file       => '/var/log/xbm/xbm.log',
+});
+
+my $legacy = Xtrachain::Config->load($legacy_conf);
+{
+    local $SIG{__WARN__} = sub { };
+    is($legacy->migrate_legacy, 1, 'a log path under the old name is migrated');
+}
+is($legacy->log_file, '/var/log/xtrachain/xtrachain.log',
+    'to the current log path');
+is(Xtrachain::Config->load($legacy_conf)->log_file,
+    '/var/log/xtrachain/xtrachain.log', 'and the config file is rewritten');
+
+is($legacy->migrate_legacy, 0, 'a second run has nothing left to migrate');
+
+done_testing();

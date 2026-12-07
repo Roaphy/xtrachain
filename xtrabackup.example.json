@@ -17,8 +17,8 @@
     "full_every_days": 7
   },
   "retention": {
-    "full_backups": 3,
-    "max_age_days": 14
+    "full_backups": 7,
+    "max_age_days": 30
   },
   "restore_backup": 1,
   "datadir_owner": "mysql:mysql",

@@ -15,7 +15,7 @@ use Xtrachain::Log;
 use Xtrachain::Run;
 use Xtrachain::Backup;
 
-my $VERSION = '0.3.0';
+my $VERSION = '0.4.0';
 
 # One command only: the package installs /usr/bin/xtrachain, and every message
 # uses that name.
@@ -112,6 +112,10 @@ if (!$config) {
     print STDERR "$PROG: $error";
     exit 2;
 }
+
+# A config that an older package left behind can still point its log into the
+# old name; move that file and the setting once, so nothing keeps writing there.
+eval { $config->migrate_legacy };
 
 my $log = Xtrachain::Log->new(
     file    => $config->log_file,

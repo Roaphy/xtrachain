@@ -9,7 +9,7 @@ use lib File::Spec->catdir($FindBin::Bin, File::Spec->updir(), 'lib');
 use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
 use Xtrachain::Passwd;
-use XtrachainTest qw(workspace write_config slurp);
+use XtrachainTest qw(workspace write_config slurp read_json);
 
 # The whole sign-in flow over a real socket: the form, the session cookie it
 # sets, the forced password change, and the session surviving that change.
@@ -204,6 +204,36 @@ is($status, 401, 'the default password no longer works over basic auth');
 
 ($status) = request('GET', '/api/state', auth => basic('admin', 'wonderful-9'));
 is($status, 200, 'the new password does, for scripts that use -u');
+
+# ----------------------------------------- changing the configuration ----
+
+# backup_root decides where the state directory lives, and the UI password is
+# kept there. Saving a new root used to leave the record behind, so the next
+# request read no password file, created admin/admin and answered "password
+# change required" -- which the page showed as an invalid JSON error.
+my $second_root = File::Spec->catdir($ws, 'backups2');
+mkdir $second_root;
+
+($status, $body) = $post->('/api/config', { backup_root => $second_root },
+    cookie => $cookie, header => 1);
+is($status, 200, 'the configuration saves after the password change') or diag $body;
+
+($status) = request('GET', '/api/state', cookie => $cookie);
+is($status, 200, 'the same session still opens the API afterwards');
+
+my $moved = File::Spec->catfile($second_root, '.xtrachain', 'ui-passwd.json');
+ok(-f $moved, 'the UI password moved with the state directory');
+ok(!-f File::Spec->catfile($ws, 'backups', '.xtrachain', 'ui-passwd.json'),
+    'and the old record is gone');
+
+($status) = request('GET', '/api/state', auth => basic('admin', 'wonderful-9'));
+is($status, 200, 'the chosen password still signs a script in');
+
+($status) = request('GET', '/api/state', auth => basic('admin', 'admin'));
+is($status, 401, 'and the default password did not come back');
+
+my $saved_config = read_json($conf);
+is($saved_config->{backup_root}, $second_root, 'the config carries the new root');
 
 # A password with characters outside ASCII, the way a browser sends it.
 my $unicode = "W\x{f6}rd-long-\x{663}\x{664}9";

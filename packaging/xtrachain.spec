@@ -1,5 +1,5 @@
 Name:           xtrachain
-Version:        0.3.0
+Version:        0.4.0
 Release:        1%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
@@ -189,6 +189,22 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
+* Sun Dec 07 2026 Ahmed Habeeb <ahmed@localhost> - 0.4.0-1
+- Saving the configuration no longer demands a new password: the state directory
+  (job history, schedule and UI password) moves with backup_root instead of
+  being left behind, so the login survives a changed root.
+- The staging directory and the state directory follow backup_root by default
+  and are only fixed once one is typed in the form.
+- Each backup row has a Delete button, with the same job log and notice as the
+  other actions; a full backup that later increments were taken from is refused
+  until those increments are gone, so a chain is never left without a base.
+- A backup being written shows as running in amber instead of unknown, and a
+  directory a job left half-written shows incomplete.
+- A config that still names its log through the old name is moved to
+  /var/log/xtrachain/xtrachain.log on the next start, so nothing keeps writing
+  into the old directory.
+- Retention defaults are 7 full chains and 30 days, 0 is refused for either, and
+  the form says which rule counts chains and which counts days.
 * Sun Dec 06 2026 Ahmed Habeeb <ahmed@localhost> - 0.3.0-1
 - The command, the modules and the state directory carry one name:
   /usr/bin/xtrachain, lib/Xtrachain and the .xtrachain state directory.

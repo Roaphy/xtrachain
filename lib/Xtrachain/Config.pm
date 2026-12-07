@@ -115,6 +115,10 @@ sub new {
             die "retention.$key must be a whole number\n"
                 unless defined $retention->{$key} && !ref $retention->{$key}
                     && $retention->{$key} =~ /\A\d+\z/;
+            # 0 is not a policy: it would mean "keep nothing" by count and
+            # "everything is too old" by age, which would delete the chain that
+            # was just made. Both settings start at one.
+            die "retention.$key must be at least 1\n" if $retention->{$key} < 1;
         }
     } else {
         $data->{retention} = {};
@@ -163,6 +167,18 @@ sub new {
 
     if (defined $data->{restore_backup} && ref $data->{restore_backup}) {
         die "restore_backup must be true or false\n";
+    }
+
+    # A value that is just the default is not a choice. Storing it would stop
+    # the stage and state directories following backup_root when that is
+    # changed, which is how a changed root used to leave the UI password behind.
+    if (defined $data->{backup_root} && length $data->{backup_root}) {
+        for my $key (qw(stage_root state_dir)) {
+            next unless defined $data->{$key} && length $data->{$key};
+            my $default = File::Spec->catdir($data->{backup_root},
+                $key eq 'stage_root' ? '.stage' : '.xtrachain');
+            delete $data->{$key} if $data->{$key} eq $default;
+        }
     }
 
     $data->{_path} = $path;
@@ -260,13 +276,20 @@ sub _socket_from_defaults {
     return '';
 }
 
+# The default retention: the seven newest full chains, and nothing older than a
+# month. The two rules are independent -- a chain goes when either one says so --
+# so one is a count and the other a limit on age, not a restatement of it.
 sub keep_full {
     my $self = shift;
     my $keep = $self->retention->{full_backups};
-    return defined $keep ? $keep : 3;
+    return defined $keep ? $keep : 7;
 }
 
-sub max_age_days { $_[0]->retention->{max_age_days} }
+sub max_age_days {
+    my $self = shift;
+    my $days = $self->retention->{max_age_days};
+    return defined $days ? $days : 30;
+}
 
 sub schedule {
     my $self = shift;
@@ -301,6 +324,13 @@ sub stage_root {
     my $root = $self->{stage_root};
     return (defined $root && length $root) ? $root
         : File::Spec->catdir($self->backup_root, '.stage');
+}
+
+# True only when the operator chose a staging directory; the UI leaves the
+# field empty otherwise, so the default keeps following backup_root.
+sub stage_root_set {
+    my $self = shift;
+    return (defined $self->{stage_root} && length $self->{stage_root}) ? 1 : 0;
 }
 
 sub state_dir {
@@ -454,6 +484,94 @@ sub restore_backup {
     return 1 unless exists $self->{restore_backup};
     return 1 if $self->{restore_backup};
     return 0;
+}
+
+# An upgrade keeps /etc/xtrachain/xtrachain.json, so a config written by an
+# older version still names its log through the old name. The service would keep
+# writing there for ever and the old directory would never go away: move the log
+# to the current path and rewrite the config once.
+sub migrate_legacy {
+    my $self = shift;
+    my $file = $self->log_file;
+    return 0 unless defined $file && length $file;
+    return 0 unless $file =~ m{(?:\A|/)xbm/xbm\.log\z};
+
+    # Keep the parent of the old directory, so a log below /var/log/xbm lands
+    # in /var/log/xtrachain rather than gaining another /var/log on the front.
+    my $dir = File::Basename::dirname($file);
+    $dir = File::Basename::dirname($dir) if $dir =~ m{(?:\A|/)xbm\z};
+    $dir = '/var/log' if $dir eq '.' || $dir eq '' || $dir eq '/';
+    my $new = File::Spec->catfile($dir, 'xtrachain', 'xtrachain.log');
+
+    my $new_dir = File::Basename::dirname($new);
+    File::Path::make_path($new_dir) unless -d $new_dir;
+    if (-f $file && !-e $new) {
+        require File::Copy;
+        File::Copy::move($file, $new) or File::Copy::copy($file, $new);
+        eval { chmod 0640, $new };
+    }
+
+    $self->{log_file} = $new;
+    # The directory the log lived in only held that log; remove it when the
+    # move left it empty, so nothing with the old name stays on the disk.
+    my $old_dir = File::Basename::dirname($file);
+    eval { rmdir $old_dir };
+
+    my $saved = eval { $self->save; 1 };
+    warn "xtrachain: the log file moved from $file to $new"
+        . ($saved ? "\n" : " (the config could not be rewritten)\n");
+    return 1;
+}
+
+# The state directory holds the job history and the UI password. A config that
+# changes backup_root moves it, so the files go with it instead of the service
+# starting again with an empty directory and a default admin/admin login.
+sub migrate_state {
+    my ($from, $to) = @_;
+    return 0 unless defined $from && defined $to && length $from && length $to;
+    return 0 if File::Spec->rel2abs($from) eq File::Spec->rel2abs($to);
+    return 0 unless -d $from;
+
+    die "the state directory $to already exists; move $from there yourself\n"
+        if -e $to;
+
+    File::Path::make_path($to);
+    opendir my $dh, $from or die "cannot read $from: $!\n";
+    my @names = sort grep { $_ ne '.' && $_ ne '..' } readdir $dh;
+    closedir $dh;
+
+    for my $name (@names) {
+        _copy_any(File::Spec->catfile($from, $name),
+                  File::Spec->catfile($to,   $name));
+    }
+
+    File::Path::remove_tree($from, { error => \my $errors });
+    if ($errors && @$errors) {
+        my ($first) = %{ $errors->[0] };
+        die "the state was copied to $to, but $first could not be removed\n";
+    }
+    return 1;
+}
+
+sub _copy_any {
+    my ($source, $target) = @_;
+    if (-d $source) {
+        File::Path::make_path($target);
+        opendir my $dh, $source or die "cannot read $source: $!\n";
+        my @names = sort grep { $_ ne '.' && $_ ne '..' } readdir $dh;
+        closedir $dh;
+        for my $name (@names) {
+            _copy_any(File::Spec->catfile($source, $name),
+                      File::Spec->catfile($target, $name));
+        }
+        return 1;
+    }
+
+    require File::Copy;
+    File::Copy::copy($source, $target)
+        or die "cannot copy $source to $target: $!\n";
+    chmod((stat $source)[2] & 07777, $target);
+    return 1;
 }
 
 # Persist the current configuration, atomically.

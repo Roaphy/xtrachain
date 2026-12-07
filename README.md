@@ -19,7 +19,9 @@ What you get:
 - **Restore** by backup name or by time (the nearest backup wins);
 - optional compression (`zstd`, `lz4`) and AES encryption (`AES128`, `AES192`,
   `AES256`) of a whole chain;
-- retention (keep N chains, delete anything older than N days);
+- retention by count and by age: keep the newest N chains, and nothing older
+  than the max age;
+- **Delete** one backup from its row, once nothing later builds on it;
 - scheduler: an incremental every 15 minutes, a full every 7 days;
 - the MySQL password encrypted in the config, never in clear;
 - web UI with its own login on loopback, and the same actions on the CLI.
@@ -60,18 +62,18 @@ per build, and install it:
 
 ```bash
 cd /tmp
-curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.3.0-1.el9.noarch.rpm
-dnf -y install ./xtrachain-0.3.0-1.el9.noarch.rpm
+curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.4.0-1.el9.noarch.rpm
+dnf -y install ./xtrachain-0.4.0-1.el9.noarch.rpm
 ```
 
-`xtrachain-0.3.0-1.el8.noarch.rpm` is the same package built on RHEL 8; take
+`xtrachain-0.4.0-1.el8.noarch.rpm` is the same package built on RHEL 8; take
 that file on an EL8 host. The payload is noarch perl, so the files inside are
 the same.
 
 Offline, with the RPM already copied to the host:
 
 ```bash
-dnf -y install ./xtrachain-0.3.0-1.el9.noarch.rpm     # or: dnf -y upgrade ./…
+dnf -y install ./xtrachain-0.4.0-1.el9.noarch.rpm     # or: dnf -y upgrade ./…
 ```
 
 `dnf install ./file.rpm` and `dnf upgrade ./file.rpm` resolve the dependencies;
@@ -94,7 +96,7 @@ It creates the system account `xtrachain` (member of the `mysql` group) and does
 not start the service.
 
 ```bash
-xtrachain --version        # xtrachain 0.3.0
+xtrachain --version        # xtrachain 0.4.0
 xtrachain --help
 ```
 
@@ -149,7 +151,7 @@ Edit `/etc/xtrachain/xtrachain.json`:
   "encrypt_key_file": "",
   "extra_args": ["--no-version-check"],
   "schedule": { "enabled": true, "inc_every_minutes": 15, "full_every_days": 7 },
-  "retention": { "full_backups": 3, "max_age_days": 14 },
+  "retention": { "full_backups": 7, "max_age_days": 30 },
   "restore_backup": 1,
   "datadir_owner": "mysql:mysql",
   "restore_roots": ["/var/lib"],
@@ -300,7 +302,14 @@ sudo -u xtrachain xtrachain -c /etc/xtrachain/xtrachain.json full
 Every job answers with a notice at the top right: green **finished**, red
 **failed**, gone in a few seconds, with the job log one click away. Then
 **Validate** the row: it stages and prepares the chain and reports that it is
-restorable.
+restorable. **Delete** removes that one backup, with the same notice and job
+log; a full backup that later increments were taken from is refused until those
+increments are deleted first, because the chain would have no base left.
+
+The status column says what a backup really is: **running** (amber) while its
+job is writing it, **ok** once it recorded itself, **failed** when the job
+exited non-zero, and **incomplete** for a directory a job left half-written,
+which cannot be restored.
 
 ---
 
@@ -477,13 +486,13 @@ sudo XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 | `encrypt` | `none` | `none`, `AES128`, `AES192`, `AES256` |
 | `encrypt_key_file` | `xtrachain-backup.key` beside the config | raw key, one line, mode `600` |
 | `extra_args` | `[]` | extra xtrabackup arguments |
-| `stage_root` | `backup_root/.stage` | staging copies for validate and restore |
-| `state_dir` | `backup_root/.xtrachain` | schedule, job history, logs, UI password |
+| `stage_root` | `backup_root/.stage` | staging copies for validate and restore; follows `backup_root` unless set |
+| `state_dir` | `backup_root/.xtrachain` | schedule, job history, logs, UI password; moves with `backup_root` |
 | `schedule.enabled` | `true` | run backups automatically |
 | `schedule.inc_every_minutes` | `15` | incremental interval |
 | `schedule.full_every_days` | `7` | full backup interval |
-| `retention.full_backups` | `3` | chains to keep |
-| `retention.max_age_days` | — | delete chains older than this |
+| `retention.full_backups` | `7` | count: drop chains beyond the newest N, whatever their age |
+| `retention.max_age_days` | `30` | age: drop chains older than this, whatever the count |
 | `restore_backup` | `1` | keep the old datadir as `datadir.pre-restore-*` |
 | `restore_roots` | parent of `datadir` | where a restore may write |
 | `datadir_owner` | — | owner given to a restored datadir, e.g. `mysql:mysql` |
@@ -526,8 +535,8 @@ sudo restorecon -Rv /var/backups/mysql
 
 ```bash
 cd /tmp
-curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.3.0-1.el9.noarch.rpm   # the el8 file on EL8
-sudo dnf -y upgrade ./xtrachain-0.3.0-1.el9.noarch.rpm
+curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.4.0-1.el9.noarch.rpm   # the el8 file on EL8
+sudo dnf -y upgrade ./xtrachain-0.4.0-1.el9.noarch.rpm
 sudo systemctl restart xtrachain
 ```
 
@@ -596,7 +605,7 @@ sudo dnf install -y rpm-build git tar gzip
 git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
 packaging/build-rpm.sh
-sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-0.3.0-1.*.rpm
+sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-0.4.0-1.*.rpm
 ```
 
 On an EL9 host, `RPMBUILD_DIST=.el8 packaging/build-rpm.sh` tags a build for
