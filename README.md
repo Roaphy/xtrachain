@@ -1,8 +1,8 @@
 # xtrachain
 
-Backup chain manager for Percona XtraBackup on RHEL 8/9: one full backup plus
-any number of incrementals, a scheduler, a local web UI and a CLI. Core Perl
-only — no CPAN, no Node, no build step.
+Backup chain manager for Percona XtraBackup on RHEL 8/9, Debian and Ubuntu:
+one full backup plus any number of incrementals, a scheduler, a local web UI
+and a CLI. Core Perl only — no CPAN, no Node, no build step.
 
 ```bash
 xtrachain gui                              # web UI on http://127.0.0.1:8765
@@ -31,6 +31,7 @@ What you get:
 ## Requirements
 
 - RHEL, Rocky Linux, AlmaLinux or Oracle Linux 8 or 9
+- Debian 12 or newer, or Ubuntu 22.04 or newer (`architecture: all`)
 - Percona XtraBackup 8.0 or 8.4
 - MySQL or Percona Server 8.0/8.4 on the same host
 - Perl 5.26 or newer (`dnf install -y perl`)
@@ -80,13 +81,13 @@ dnf -y install ./xtrachain-0.3.1-1.el9.noarch.rpm     # or: dnf -y upgrade ./…
 `rpm -ivh` installs the files but not what they need. Use `install` the first
 time and `upgrade` after that.
 
-On Debian or Ubuntu the same program ships as `xtrachain-0.3.1-1_all.deb`
+On Debian or Ubuntu the same program ships as `xtrachain_0.3.1-1_all.deb`
 (`architecture: all`); `apt` resolves the dependencies (`perl`, `openssl`,
 `sudo`, `adduser`, `zstd`, `lz4`) and keeps your config on upgrade:
 
 ```bash
-apt install ./xtrachain-0.3.1-1_all.deb
-# without apt: dpkg -i ./xtrachain-0.3.1-1_all.deb, then apt -f install
+apt install ./xtrachain_0.3.1-1_all.deb
+# without apt: dpkg -i ./xtrachain_0.3.1-1_all.deb, then apt -f install
 ```
 
 The package installs:
@@ -559,6 +560,15 @@ sudo dnf -y upgrade ./xtrachain-0.3.1-1.el9.noarch.rpm
 sudo systemctl restart xtrachain
 ```
 
+The same on Debian or Ubuntu:
+
+```bash
+cd /tmp
+curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain_0.3.1-1_all.deb
+sudo apt install ./xtrachain_0.3.1-1_all.deb
+sudo systemctl restart xtrachain
+```
+
 The config, the keys, the UI password and the backups are not part of the
 package, so they survive the upgrade. `dnf` keeps your
 `/etc/xtrachain/xtrachain.json` and writes a `.rpmnew` beside it only if the
@@ -628,9 +638,9 @@ sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-0.3.1-1.*.rpm
 ```
 
 The Debian package builds without dpkg: `packaging/build-deb.sh` writes
-`debbuild/xtrachain-0.3.1-1_all.deb` with `ar` and `tar` when `dpkg-deb` is not
+`debbuild/xtrachain_0.3.1-1_all.deb` with `ar` and `tar` when `dpkg-deb` is not
 installed, and with `dpkg-deb` when it is. Install it with
-`sudo apt install ./debbuild/xtrachain-0.3.1-1_all.deb`.
+`sudo apt install ./debbuild/xtrachain_0.3.1-1_all.deb`.
 
 On an EL9 host, `RPMBUILD_DIST=.el8 packaging/build-rpm.sh` tags a build for
 RHEL 8. The spec is the source of truth for the version, and CI builds the same
