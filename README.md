@@ -182,53 +182,45 @@ when MySQL listens somewhere else:
 mysql -Nse 'select @@socket'
 ```
 
-A `backup_root` outside `/var/backups/mysql` must exist and belong to the
-service account; the package only prepares its own default:
+The package creates `/var/backups/mysql`. If you set `backup_root` somewhere
+else, create that directory yourself, once:
 
 ```bash
 install -d -o xtrachain -g mysql -m 0750 /data/backups/mysql
 ```
 
-#### The datadir has to be readable by the service account
+#### Datadir permissions
 
-Backups are read as `xtrachain`, not as `mysql`. The package puts the account in
-the `mysql` group, and the datadir has to let that group in too. On a host whose
-datadir is, say, `/mysql/data`:
+Nothing to do on a normal host. The package already creates the `xtrachain`
+account, adds it to the `mysql` group, and creates `/var/backups/mysql` and
+`/var/log/xtrachain` for it. It does not touch your datadir, and a datadir that
+is `750` and owned by `mysql:mysql` is readable as it is.
 
-```bash
-sudo usermod -aG mysql xtrachain     # the package already does this
-sudo chown -R mysql:mysql /mysql/data
-sudo chmod 750 /mysql/data           # owner rwx, group r-x, others none
-sudo systemctl restart xtrachain     # a new group is only seen by a new process
-```
-
-`700` on the datadir locks everyone but `mysql` out, and a backup then stops with
-these commands in the job log. Check it from the service account:
+Run this only if the datadir is `700`, owned by someone else, or a backup
+stopped in the job log complaining about the datadir:
 
 ```bash
-sudo -u xtrachain test -r /mysql/data/mysql.ibd \
-  && echo "the service account can read the datadir"
+sudo chown -R mysql:mysql /mysql/data     # your datadir
+sudo chmod 750 /mysql/data                # owner rwx, group r-x, others none
+sudo systemctl restart xtrachain
 ```
 
-Keep the config readable by the service account only:
+Check that the service account can read it:
 
 ```bash
-sudo chown xtrachain:xtrachain /etc/xtrachain/xtrachain.json
-sudo chmod 640 /etc/xtrachain/xtrachain.json
-sudo -u xtrachain xtrachain -c /etc/xtrachain/xtrachain.json list
+sudo -u xtrachain test -r /mysql/data/mysql.ibd && echo ok
 ```
 
-The MySQL password is not written here in clear. Type it once in the UI
-(*Config → MySQL password*): it is stored encrypted in `password_enc`, and the
-key is `xtrachain.key` beside the config (mode `0600`). Or set `MYSQL_PWD` in
-the service environment.
+#### MySQL password
 
-It is required before the first job: with neither a stored password nor
-`MYSQL_PWD`, the UI disables **Full backup**, **Incremental**, **Validate**,
-**Restore**, **Delete** and **Prune**, shows *MySQL password required*, and the
-API refuses those calls with a `409` saying which setting to fill in. The
-scheduler is paused with a line in the log rather than attempting a backup that
-cannot connect. Once the password is saved, everything opens again.
+Nothing is written into this file in clear. Type the password in the UI after
+signing in (*Config → MySQL password*): it is stored encrypted in
+`password_enc`, with the key in `xtrachain.key` beside the config (mode `0600`).
+Or set `MYSQL_PWD` in the service environment instead.
+
+It is required before the first job: without it the job buttons stay disabled,
+the API answers `409` naming the setting, and the scheduler waits instead of
+failing a connection. Once it is saved, everything opens again.
 
 ### 5. Start the service
 
@@ -667,6 +659,16 @@ sudo cp -r bin lib assets /opt/xtrachain/
 printf '#!/bin/sh\nexec /usr/bin/perl -I/opt/xtrachain/lib /opt/xtrachain/bin/xtrachain "$@"\n' \
   | sudo tee /usr/local/bin/xtrachain >/dev/null
 sudo chmod 755 /usr/local/bin/xtrachain
+```
+
+The package also creates the service account and its directories, so without it
+do that once yourself as well:
+
+```bash
+sudo groupadd --system xtrachain
+sudo useradd --system --gid xtrachain --groups mysql --shell /sbin/nologin xtrachain
+sudo install -d -o xtrachain -g mysql -m 0750 /var/backups/mysql
+sudo install -d -o xtrachain -g mysql -m 0755 /var/log/xtrachain
 ```
 
 Then follow steps 3 to 7, using `/etc/xtrachain.json` and
