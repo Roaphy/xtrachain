@@ -1258,6 +1258,16 @@ sub state {
     my @backups;
     for my $entry (@$entries) {
         my $meta = $entry->{meta} || {};
+        # How long the backup took. A finished one records both epochs, so the
+        # difference is exact; one being written has no manager.json yet, so its
+        # start comes from the directory name and the row shows the time so far.
+        my $started_at  = $meta->{started_at};
+        my $finished_at = $meta->{finished_at};
+        $started_at = $backup->entry_time($entry)
+            if !defined $started_at && !defined $finished_at;
+        my $seconds = $meta->{seconds};
+        $seconds = $finished_at - $started_at
+            if defined $finished_at && defined $started_at;
         # A backup made by a job is named after it, so its log is <name>.log and
         # the row can offer that one log and nothing else.
         my $log_path = $self->jobs->log_path($entry->{name});
@@ -1285,7 +1295,9 @@ sub state {
                 ? $meta->{encrypt} : 'none',
             log        => ($log_path && -f $log_path) ? 1 : 0,
             started    => $meta->{started},
-            seconds    => $meta->{seconds},
+            seconds    => $seconds,
+            started_at  => $started_at,
+            finished_at => $finished_at,
             basedir    => $meta->{basedir},
             time       => $backup->entry_time($entry),
         };

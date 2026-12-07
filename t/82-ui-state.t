@@ -56,8 +56,12 @@ $server->{jobs}{current} = {
     started => time,
     log     => '',
 };
-is(row_named($server->state, $name)->{status}, 'running',
-    'the backup whose job is running is marked running');
+my $live = row_named($server->state, $name);
+is($live->{status}, 'running', 'the backup whose job is running is marked running');
+ok(defined $live->{started_at},
+    'a running backup reports a start from its name, so its row can count up');
+ok(!defined $live->{finished_at}, 'and no finish time yet');
+ok(!defined $live->{seconds}, 'and no recorded duration');
 
 delete $server->{jobs}{current};
 
@@ -67,6 +71,47 @@ write_json(File::Spec->catfile($dir, 'manager.json'), {
 });
 is(row_named($server->state, $name)->{status}, 'failed',
     'a backup that recorded a failure keeps saying failed');
+
+# ------------------------------------------------ how long a backup took ----
+
+# A finished backup records both epochs, so the row can show an exact duration.
+my $timed     = '20260103-000000-full';
+my $timed_dir = File::Spec->catdir($config->backup_root, $timed);
+File::Path::make_path($timed_dir);
+write_json(File::Spec->catfile($timed_dir, 'manager.json'), {
+    name       => $timed,
+    type       => 'full',
+    status     => 'ok',
+    started_at  => 1767225600,
+    finished_at => 1767225720,
+    seconds    => 120,
+});
+my $timed_row = row_named($server->state, $timed);
+is($timed_row->{started_at}, 1767225600, 'a finished backup reports when it started');
+is($timed_row->{finished_at}, 1767225720, 'and when it finished');
+is($timed_row->{seconds}, 120, 'so the row has a duration to show');
+
+# A backup from before the epochs were stored has only its own count. Keep that
+# number, and still derive a start from the name, so the UI never prints NaN.
+my $older     = '20260104-000000-full';
+my $older_dir = File::Spec->catdir($config->backup_root, $older);
+File::Path::make_path($older_dir);
+write_json(File::Spec->catfile($older_dir, 'manager.json'), {
+    name => $older, type => 'full', status => 'ok', seconds => 95,
+});
+my $older_row = row_named($server->state, $older);
+is($older_row->{seconds}, 95, 'a backup with only a recorded count keeps it');
+ok(defined $older_row->{started_at}, 'and gets a start from its directory name');
+ok(!defined $older_row->{finished_at}, 'with no finish time to contradict it');
+
+# Nothing recorded at all: the column says — instead of inventing a number.
+my $untimed     = '20260105-000000-full';
+my $untimed_dir = File::Spec->catdir($config->backup_root, $untimed);
+File::Path::make_path($untimed_dir);
+write_json(File::Spec->catfile($untimed_dir, 'manager.json'),
+    { name => $untimed, type => 'full', status => 'ok' });
+ok(!defined row_named($server->state, $untimed)->{seconds},
+    'a backup with no timing has no duration to show');
 
 # A first use has no MySQL password, so the UI must ask for one before it lets
 # any job start; MYSQL_PWD in the environment counts as configured.

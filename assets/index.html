@@ -421,6 +421,16 @@ function dur(seconds) {
   return h + 'h ' + (m % 60) + 'm';
 }
 
+// A running backup's duration counts up between polls. Only the cell text
+// changes: replacing the row would take the button out from under the cursor.
+function tickDurations() {
+  const now = Math.floor(Date.now() / 1000);
+  for (const el of document.querySelectorAll('td[data-start]')) {
+    const start = Number(el.dataset.start);
+    if (start) el.textContent = dur(now - start);
+  }
+}
+
 function until(ts) {
   if (!ts) return '—';
   const diff = ts - Math.floor(Date.now() / 1000);
@@ -522,7 +532,7 @@ function renderBackups() {
   const table = document.createElement('table');
   const head = document.createElement('thead');
   const hr = document.createElement('tr');
-  for (const label of ['Name', 'Type', 'Stored', 'Time', 'Size', 'To LSN', 'Status', 'Log', '']) {
+  for (const label of ['Name', 'Type', 'Stored', 'Time', 'Duration', 'Size', 'To LSN', 'Status', 'Log', '']) {
     const th = document.createElement('th');
     th.textContent = label;
     hr.appendChild(th);
@@ -542,7 +552,8 @@ function renderBackups() {
   // lost: render only when the rows or the page actually changed.
   const key = backupPage + '|' + rows
     .map((b) => [b.name, b.type, b.status, b.size, b.time, b.to_lsn, b.log,
-      b.compress, b.encrypt, state.needs_mysql_password ? 1 : 0].join(':'))
+      b.compress, b.encrypt, b.started_at, b.finished_at, b.seconds,
+      state.needs_mysql_password ? 1 : 0].join(':'))
     .join('|');
   if (key === backupKey) return;
   backupKey = key;
@@ -596,6 +607,35 @@ function renderBackups() {
     when.textContent = b.time ? new Date(b.time * 1000).toLocaleString() : '—';
     when.title = b.time ? new Date(b.time * 1000).toString() : 'time unknown';
     tr.appendChild(when);
+
+    // How long the backup took, or the time so far for one still being written.
+    // A running row is ticked in place by tickDurations(), so the table is not
+    // rebuilt every second just because the number grew.
+    const took = document.createElement('td');
+    took.className = 'mono';
+    if (b.status === 'running' && b.started_at) {
+      took.dataset.start = b.started_at;
+      took.textContent = dur(state.now - b.started_at);
+      took.title = 'started ' + new Date(b.started_at * 1000).toLocaleString()
+        + ' \u2014 still running';
+    } else {
+      const secs = (b.started_at && b.finished_at)
+        ? b.finished_at - b.started_at
+        : b.seconds;
+      if (typeof secs === 'number' && secs >= 0) {
+        took.textContent = dur(secs);
+      } else {
+        took.textContent = '\u2014';
+        took.className = 'mono muted';
+      }
+      took.title = b.started_at
+        ? 'started ' + new Date(b.started_at * 1000).toLocaleString()
+          + (b.finished_at
+            ? ', finished ' + new Date(b.finished_at * 1000).toLocaleString()
+            : '')
+        : 'no timing recorded for this backup';
+    }
+    tr.appendChild(took);
 
     const size = document.createElement('td');
     size.className = 'mono';
@@ -1075,6 +1115,7 @@ $('btn-prune').onclick = async () => {
 
 refresh();
 setInterval(refresh, 2000);
+setInterval(tickDurations, 1000);
 setInterval(() => { if (state && state.job) refreshLog(); }, 1000);
 </script>
 </body>

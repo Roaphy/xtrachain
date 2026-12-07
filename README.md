@@ -390,10 +390,37 @@ compressor and cipher it used (`zstd`, `lz4`, `AES128`, `AES192`, `AES256`). It
 comes from that backup's own metadata, so a row keeps showing what is really on
 disk after the config changes.
 
+The **Duration** column says how long each backup took; one still being written
+counts up the time so far, so a slow chain is visible without opening the log. A
+backup from before timings were recorded shows `—`.
+
 **Job log** shows one job at a time: the one you started (full, incremental,
 validate, restore). Starting another replaces the panel, and **Download log**
 saves exactly the job on screen. xtrabackup's duplicate `Done: Copying` lines
 are dropped, so a long chain does not double the size of the log.
+
+### What **Validate** does
+
+**Validate** on a backup's row checks that backup and the chain it belongs to.
+**Validate newest**, next to **Save configuration** in the Configuration card,
+does the same for the newest backup, so a chain can be checked without finding
+its row. Either one runs as a job, so the panel shows its log as it does for a
+backup.
+
+- checks the chain's files and that the LSNs line up from the full backup to the
+  last increment, before copying anything;
+- copies the chain into `stage_root/<name>-<stamp>/` and runs `xtrabackup
+  --prepare` on the copy, so the live backups are never touched;
+- on success logs `validation PASSED: … this chain is restorable` and deletes
+  the copy;
+- on failure logs what is wrong and keeps the copy at the path it prints, for
+  inspection;
+- warns, without failing, if a restore would later stop at moving the datadir
+  aside or setting `datadir_owner` (usually a missing sudoers rule).
+
+It never writes to the datadir and never restarts MySQL. It needs free space in
+`stage_root` equal to the chain's size, and it stays disabled until a MySQL
+password is stored.
 
 ### Restore point in time
 
