@@ -1,0 +1,595 @@
+package backup_test
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	bk "github.com/Roaphy/xtrachain/internal/backup"
+	"github.com/Roaphy/xtrachain/internal/log"
+	"github.com/Roaphy/xtrachain/internal/run"
+	"github.com/Roaphy/xtrachain/internal/testutil"
+)
+
+func devNull(t *testing.T) *os.File {
+	t.Helper()
+	handle, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatalf("cannot open %s: %v", os.DevNull, err)
+	}
+	return handle
+}
+
+func newBackup(t *testing.T, dir string, overrides map[string]any, force, yes bool) *bk.Backup {
+	t.Helper()
+
+	cfg := testutil.NewConfig(t, dir, overrides)
+	logger := log.New(cfg.LogFile(), false)
+	null := devNull(t)
+	logger.SetOutput(null, null)
+
+	worker := bk.New(cfg, logger, run.New(logger, false))
+	worker.Force = force
+	worker.Yes = yes
+	return worker
+}
+
+func requireUnix(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the mock xtrabackup is a shell script")
+	}
+}
+
+func mustEntries(t *testing.T, worker *bk.Backup) []*bk.Entry {
+	t.Helper()
+	entries, err := worker.Entries()
+	if err != nil {
+		t.Fatalf("entries: %v", err)
+	}
+	return entries
+}
+
+// TestFullAndIncrementalChain is t/20: a full backup, two increments that
+// continue each other, and the chain metadata the UI reads.
+func TestFullAndIncrementalChain(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, nil, false, false)
+
+	if rc, err := worker.TakeFull(); err != nil || rc != 0 {
+		t.Fatalf("take full = %d, %v", rc, err)
+	}
+
+	entries := mustEntries(t, worker)
+	if len(entries) != 1 {
+		t.Fatalf("entries = %d, want 1", len(entries))
+	}
+	full := entries[0]
+	if full.Type != "full" {
+		t.Errorf("type = %q, want full", full.Type)
+	}
+	if status, _ := full.Meta["status"].(string); status != "ok" {
+		t.Errorf("status = %v, want ok", full.Meta["status"])
+	}
+	for _, name := range []string{"manager.json", "xtrabackup_checkpoints"} {
+		if _, err := os.Stat(filepath.Join(full.Dir, name)); err != nil {
+			t.Errorf("%s should exist: %v", name, err)
+		}
+	}
+	if !strings.Contains(testutil.Slurp(t, filepath.Join(full.Dir, "xtrabackup_checkpoints")), "backup_type = full") {
+		t.Error("the checkpoints should say full")
+	}
+	if bytes, _ := full.Meta["bytes"].(float64); bytes <= 0 {
+		t.Errorf("bytes = %v, want the size recorded", full.Meta["bytes"])
+	}
+	if full.Checkpoints["to_lsn"] == "" {
+		t.Error("the full should have a to_lsn")
+	}
+	if _, ok := worker.EntryTime(full); !ok {
+		t.Error("the backup should have a timestamp for the UI")
+	}
+
+	testutil.Tick()
+	if rc, err := worker.TakeIncremental(); err != nil || rc != 0 {
+		t.Fatalf("take incremental = %d, %v", rc, err)
+	}
+
+	entries = mustEntries(t, worker)
+	if len(entries) != 2 {
+		t.Fatalf("entries = %d, want 2", len(entries))
+	}
+	inc := entries[1]
+	if inc.Type != "inc" {
+		t.Errorf("type = %q, want inc", inc.Type)
+	}
+	if inc.Checkpoints["from_lsn"] != full.Checkpoints["to_lsn"] {
+		t.Errorf("from_lsn = %q, want the full's to_lsn %q", inc.Checkpoints["from_lsn"], full.Checkpoints["to_lsn"])
+	}
+	if basedir, _ := inc.Meta["basedir"].(string); basedir != full.Name {
+		t.Errorf("basedir = %v, want %q", inc.Meta["basedir"], full.Name)
+	}
+
+	testutil.Tick()
+	if rc, err := worker.TakeIncremental(); err != nil || rc != 0 {
+		t.Fatalf("second incremental = %d, %v", rc, err)
+	}
+	entries = mustEntries(t, worker)
+	inc2 := entries[2]
+	if inc2.Checkpoints["from_lsn"] != inc.Checkpoints["to_lsn"] {
+		t.Error("the second increment should continue the first")
+	}
+	if basedir, _ := inc2.Meta["basedir"].(string); basedir != inc.Name {
+		t.Errorf("basedir = %q, want %q", basedir, inc.Name)
+	}
+
+	if !worker.Restorable(inc2) || !worker.Usable(inc2) {
+		t.Error("the newest backup should be restorable and usable")
+	}
+	if tip := worker.ChainTip(); tip == nil || tip.Name != inc2.Name {
+		t.Errorf("chain tip = %v, want %q", tip, inc2.Name)
+	}
+	if rc, err := worker.Verify(inc2.Name); err != nil || rc != 0 {
+		t.Errorf("verify = %d, %v", rc, err)
+	}
+	if chain, err := worker.ChainFor(inc2.Name); err != nil || len(chain) != 3 {
+		t.Errorf("chain = %d, %v, want 3", len(chain), err)
+	}
+	if found := worker.Find(inc.Name); found == nil || found.Name != inc.Name {
+		t.Error("find() should locate a backup by name")
+	}
+
+	// The option file that carries the MySQL password must be short-lived and
+	// stay in the temp directory, and the password never reaches argv.
+	calls := testutil.MockCalls(t)
+	if len(calls) < 3 {
+		t.Errorf("the mock was called %d times, want at least 3", len(calls))
+	}
+	for _, call := range calls {
+		if strings.Contains(call, "password=") {
+			t.Errorf("a password reached a command line: %s", call)
+		}
+	}
+	defaultsLog := filepath.Join(os.Getenv("XTRACHAIN_MOCK_STATE"), "defaults.log")
+	used := testutil.Slurp(t, defaultsLog)
+	if used == "" {
+		t.Fatal("every backup should be handed a --defaults-file")
+	}
+	tmp := os.Getenv("TMPDIR")
+	for _, line := range strings.Split(strings.TrimRight(used, "\n"), "\n") {
+		if !strings.HasPrefix(line, tmp) {
+			t.Errorf("the option file %q is outside the temp directory", line)
+		}
+		if _, err := os.Stat(line); err == nil {
+			t.Errorf("the option file %q was left behind", line)
+		}
+	}
+	leftovers, _ := filepath.Glob(filepath.Join(tmp, "xtrachain-*"))
+	if len(leftovers) != 0 {
+		t.Errorf("temporary defaults files left: %v", leftovers)
+	}
+
+	meta := testutil.ReadJSON(t, filepath.Join(inc2.Dir, "manager.json"))
+	if meta["name"] != inc2.Name || meta["type"] != "inc" {
+		t.Errorf("manager.json = %v", meta)
+	}
+}
+
+// TestFailedBackupIsNotRestorable is t/30: a failed run leaves a directory that
+// nothing may be built on, and the chain skips it.
+func TestFailedBackupIsNotRestorable(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, nil, false, false)
+
+	t.Setenv("XTRACHAIN_MOCK_FAIL", "1")
+	if rc, err := worker.TakeFull(); err != nil || rc != 1 {
+		t.Fatalf("a failing full backup = %d, %v, want 1", rc, err)
+	}
+	entries := mustEntries(t, worker)
+	if len(entries) != 1 {
+		t.Fatalf("entries = %d, want the failed directory", len(entries))
+	}
+	if worker.Restorable(entries[0]) {
+		t.Error("a failed backup must not be restorable")
+	}
+	if tip := worker.ChainTip(); tip != nil {
+		t.Errorf("chain tip = %v, want none", tip.Name)
+	}
+	if rc, _ := worker.Verify(entries[0].Name); rc == 0 {
+		t.Error("a failed backup must not verify")
+	}
+
+	// Backup names have second resolution, so the next run needs a new second.
+	testutil.Tick()
+	t.Setenv("XTRACHAIN_MOCK_FAIL", "")
+	if rc, err := worker.TakeFull(); err != nil || rc != 0 {
+		t.Fatalf("a good full backup = %d, %v", rc, err)
+	}
+	entries = mustEntries(t, worker)
+	good := entries[len(entries)-1]
+
+	t.Setenv("XTRACHAIN_MOCK_FAIL", "1")
+	t.Setenv("XTRACHAIN_MOCK_FAIL_KIND", "inc")
+	testutil.Tick()
+	if rc, err := worker.TakeIncremental(); err != nil || rc != 1 {
+		t.Fatalf("a failing incremental = %d, %v", rc, err)
+	}
+	tip := worker.ChainTip()
+	if tip == nil || tip.Name != good.Name {
+		t.Errorf("chain tip = %v, want the last good full %q", tip, good.Name)
+	}
+}
+
+// TestValidateAndRestore is t/40's core: the chain stages, prepares, checks the
+// LSN and copies back into a restore root.
+func TestValidateAndRestore(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, nil, false, false)
+
+	if rc, _ := worker.TakeFull(); rc != 0 {
+		t.Fatal("take full failed")
+	}
+	testutil.Tick()
+	if rc, _ := worker.TakeIncremental(); rc != 0 {
+		t.Fatal("take incremental failed")
+	}
+	entries := mustEntries(t, worker)
+	inc := entries[1]
+
+	if rc, err := worker.Validate(inc.Name); err != nil || rc != 0 {
+		t.Fatalf("validate = %d, %v", rc, err)
+	}
+
+	target := filepath.Join(dir, "restored")
+	preserve := false
+	if rc, err := worker.Restore(bk.RestoreOptions{Backup: inc.Name, Datadir: target, Preserve: &preserve}); err != nil || rc != 0 {
+		t.Fatalf("restore = %d, %v", rc, err)
+	}
+
+	if _, err := os.Stat(filepath.Join(target, "ibdata1")); err != nil {
+		t.Errorf("the system tablespace should be restored: %v", err)
+	}
+	data := testutil.Slurp(t, filepath.Join(target, "mock-data.txt"))
+	if !strings.Contains(data, "to_lsn="+inc.Checkpoints["to_lsn"]) {
+		t.Errorf("restored data = %q, want the increment's to_lsn %q", data, inc.Checkpoints["to_lsn"])
+	}
+
+	// A restore ends the chain: the next backup must be a full one.
+	if _, err := worker.TakeIncremental(); err == nil {
+		t.Error("an increment after a restore must be refused")
+	} else if !strings.Contains(err.Error(), "chain was reset") {
+		t.Errorf("error = %q, want it to mention the reset chain", err)
+	}
+}
+
+// TestRestoreRefusesAnExistingDatadir: --force is needed to overwrite data.
+func TestRestoreRefusesAnExistingDatadir(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, nil, false, false)
+	if rc, _ := worker.TakeFull(); rc != 0 {
+		t.Fatal("take full failed")
+	}
+	entry := mustEntries(t, worker)[0]
+
+	target := filepath.Join(dir, "busy")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "keep.txt"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	preserve := false
+	if _, err := worker.Restore(bk.RestoreOptions{Backup: entry.Name, Datadir: target, Preserve: &preserve}); err == nil {
+		t.Fatal("a non-empty datadir must be refused without --force")
+	} else if !strings.Contains(err.Error(), "--force") {
+		t.Errorf("error = %q, want it to name --force", err)
+	}
+
+	// The configured datadir is the other allowed target.
+	worker.Force = true
+	if rc, err := worker.Restore(bk.RestoreOptions{Backup: entry.Name, Datadir: target, Preserve: &preserve}); err != nil || rc != 0 {
+		t.Fatalf("restore with force = %d, %v", rc, err)
+	}
+}
+
+// TestRestoreTargetBounds: a target outside the datadir and restore_roots is
+// refused, so a stray API call cannot copy a backup over /etc.
+func TestRestoreTargetBounds(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, nil, false, false)
+
+	for _, target := range []string{"/etc", "relative/path", "/var/lib/../etc"} {
+		if err := worker.CheckRestoreTarget(target); err == nil {
+			t.Errorf("CheckRestoreTarget(%q) should be refused", target)
+		}
+	}
+	if err := worker.CheckRestoreTarget(filepath.Join(dir, "datadir")); err != nil {
+		t.Errorf("the configured datadir should be allowed: %v", err)
+	}
+	if err := worker.CheckRestoreTarget(filepath.Join(dir, "restored")); err != nil {
+		t.Errorf("a directory under restore_roots should be allowed: %v", err)
+	}
+	if err := worker.CheckRestoreTarget("/tmp/not-configured"); err == nil {
+		t.Error("an unrelated absolute path should be refused")
+	}
+}
+
+// TestEncryptionRoundTrip is t/45: every algorithm writes a key of its own
+// length, hides the data, and restores in clear.
+func TestEncryptionRoundTrip(t *testing.T) {
+	requireUnix(t)
+
+	lengths := map[string]int{"AES128": 16, "AES192": 24, "AES256": 32}
+	for algorithm, want := range lengths {
+		t.Run(algorithm, func(t *testing.T) {
+			dir := testutil.Workspace(t)
+			worker := newBackup(t, dir, map[string]any{"encrypt": algorithm}, false, false)
+
+			if rc, err := worker.TakeFull(); err != nil || rc != 0 {
+				t.Fatalf("take full = %d, %v", rc, err)
+			}
+			entry := mustEntries(t, worker)[0]
+			if meta, _ := entry.Meta["encrypt"].(string); meta != algorithm {
+				t.Errorf("the backup records encrypt=%v", entry.Meta["encrypt"])
+			}
+
+			keyFile, _ := entry.Meta["encrypt_key_file"].(string)
+			if keyFile == "" {
+				t.Fatal("the backup should record its key file")
+			}
+			key := strings.TrimRight(testutil.Slurp(t, keyFile), "\n")
+			if len(key) != want {
+				t.Errorf("key length = %d, want %d", len(key), want)
+			}
+			if info, err := os.Stat(keyFile); err != nil || info.Mode().Perm() != 0o600 {
+				t.Errorf("the key file should be mode 0600: %v", err)
+			}
+
+			if _, err := os.Stat(filepath.Join(entry.Dir, "ibdata1.xbcrypt")); err != nil {
+				t.Error("the backup should hold ciphertext")
+			}
+			if _, err := os.Stat(filepath.Join(entry.Dir, "ibdata1")); err == nil {
+				t.Error("and not the plain file")
+			}
+
+			if rc, err := worker.Validate(entry.Name); err != nil || rc != 0 {
+				t.Fatalf("validate = %d, %v", rc, err)
+			}
+			if _, err := os.Stat(filepath.Join(entry.Dir, "ibdata1.xbcrypt")); err != nil {
+				t.Error("validate must not decrypt the live chain")
+			}
+
+			target := filepath.Join(dir, "restored")
+			preserve := false
+			if rc, err := worker.Restore(bk.RestoreOptions{Backup: entry.Name, Datadir: target, Preserve: &preserve}); err != nil || rc != 0 {
+				t.Fatalf("restore = %d, %v", rc, err)
+			}
+			if _, err := os.Stat(filepath.Join(target, "ibdata1")); err != nil {
+				t.Error("the system tablespace should come back in clear")
+			}
+			left, _ := filepath.Glob(filepath.Join(target, "*.xbcrypt"))
+			if len(left) != 0 {
+				t.Errorf("ciphertext left in the restored datadir: %v", left)
+			}
+		})
+	}
+}
+
+// TestCompressedAndEncryptedChain: compress first, encrypt second, and undo both
+// in the opposite order.
+func TestCompressedAndEncryptedChain(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, map[string]any{"encrypt": "AES256", "compress": "zstd"}, false, false)
+
+	if rc, err := worker.TakeFull(); err != nil || rc != 0 {
+		t.Fatalf("take full = %d, %v", rc, err)
+	}
+	testutil.Tick()
+	if rc, err := worker.TakeIncremental(); err != nil || rc != 0 {
+		t.Fatalf("take incremental = %d, %v", rc, err)
+	}
+
+	entries := mustEntries(t, worker)
+	full, inc := entries[0], entries[1]
+	if meta, _ := full.Meta["compress"].(string); meta != "zstd" {
+		t.Errorf("compress = %v", full.Meta["compress"])
+	}
+	if _, err := os.Stat(filepath.Join(full.Dir, "ibdata1.zst.xbcrypt")); err != nil {
+		t.Error("the full should hold a compressed file wrapped by the key")
+	}
+	if _, err := os.Stat(filepath.Join(inc.Dir, "mock-data.txt.zst.xbcrypt")); err != nil {
+		t.Error("the increment should be compressed and encrypted too")
+	}
+
+	if rc, err := worker.Validate(inc.Name); err != nil || rc != 0 {
+		t.Fatalf("validate = %d, %v", rc, err)
+	}
+
+	calls := testutil.MockCalls(t)
+	var decrypt, decompress bool
+	for _, call := range calls {
+		if strings.Contains(call, "mode=decrypt") && strings.Contains(call, "encrypt=AES256") {
+			decrypt = true
+		}
+		if strings.Contains(call, "mode=decompress") {
+			decompress = true
+		}
+	}
+	if !decrypt || !decompress {
+		t.Errorf("the chain should be decrypted then decompressed (decrypt=%v decompress=%v)", decrypt, decompress)
+	}
+
+	target := filepath.Join(dir, "restored-both")
+	preserve := false
+	if rc, err := worker.Restore(bk.RestoreOptions{Backup: inc.Name, Datadir: target, Preserve: &preserve}); err != nil || rc != 0 {
+		t.Fatalf("restore = %d, %v", rc, err)
+	}
+	if data := testutil.Slurp(t, filepath.Join(target, "mock-data.txt")); !strings.Contains(data, "to_lsn="+inc.Checkpoints["to_lsn"]) {
+		t.Errorf("restored data = %q, want the increment's own", data)
+	}
+	for _, pattern := range []string{"*.xbcrypt", "*.zst"} {
+		left, _ := filepath.Glob(filepath.Join(target, pattern))
+		if len(left) != 0 {
+			t.Errorf("%s left in the restored datadir: %v", pattern, left)
+		}
+	}
+}
+
+// TestWrongKeyFailsValidation: a key file of a valid length that is not the one
+// the backup was written with must stop the chain.
+func TestWrongKeyFailsValidation(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, map[string]any{"encrypt": "AES256"}, false, false)
+
+	if rc, _ := worker.TakeFull(); rc != 0 {
+		t.Fatal("take full failed")
+	}
+	entry := mustEntries(t, worker)[0]
+
+	keyFile := worker.Config.EncryptKeyFile()
+	if err := os.WriteFile(keyFile, []byte(strings.Repeat("x", 32)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if rc, _ := worker.Validate(entry.Name); rc == 0 {
+		t.Error("validate must fail when the key no longer matches the backup")
+	}
+}
+
+// TestPruneAndDelete: retention keeps the newest chain, and a base with
+// dependent increments is refused.
+func TestPruneAndDelete(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, nil, false, false)
+
+	for i := 0; i < 3; i++ {
+		if rc, _ := worker.TakeFull(); rc != 0 {
+			t.Fatal("take full failed")
+		}
+		testutil.Tick()
+	}
+	entries := mustEntries(t, worker)
+	if len(entries) != 3 {
+		t.Fatalf("entries = %d, want 3", len(entries))
+	}
+	newest := entries[2]
+
+	if rc, err := worker.Prune(1, true); err != nil || rc != 0 {
+		t.Fatalf("prune (dry run) = %d, %v", rc, err)
+	}
+	if len(mustEntries(t, worker)) != 3 {
+		t.Error("a prune without --yes must not delete anything")
+	}
+
+	worker.Yes = true
+	if rc, err := worker.Prune(1, true); err != nil || rc != 0 {
+		t.Fatalf("prune = %d, %v", rc, err)
+	}
+	remaining := mustEntries(t, worker)
+	if len(remaining) != 1 || remaining[0].Name != newest.Name {
+		t.Errorf("remaining = %v, want only the newest chain", remaining)
+	}
+
+	// A base with a dependent increment is refused until the increment is gone.
+	if rc, _ := worker.TakeFull(); rc != 0 {
+		t.Fatal("take full failed")
+	}
+	testutil.Tick()
+	if rc, _ := worker.TakeIncremental(); rc != 0 {
+		t.Fatal("take incremental failed")
+	}
+	entries = mustEntries(t, worker)
+	base := entries[len(entries)-2]
+	child := entries[len(entries)-1]
+
+	if rc, _ := worker.DeleteBackup(base.Name); rc == 0 {
+		t.Error("a base with a dependent increment must be refused")
+	}
+	if rc, _ := worker.DeleteBackup(child.Name); rc != 0 {
+		t.Error("deleting the increment should work")
+	}
+	if rc, _ := worker.DeleteBackup(base.Name); rc != 0 {
+		t.Error("deleting the base afterwards should work")
+	}
+}
+
+// TestNearestBackupIsTheRestorePoint: --at picks the closest backup, and a tie
+// goes to the earlier one.
+func TestNearestBackupIsTheRestorePoint(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, nil, false, false)
+
+	if rc, _ := worker.TakeFull(); rc != 0 {
+		t.Fatal("take full failed")
+	}
+	testutil.Tick()
+	if rc, _ := worker.TakeIncremental(); rc != 0 {
+		t.Fatal("take incremental failed")
+	}
+	entries := mustEntries(t, worker)
+	full, inc := entries[0], entries[1]
+
+	fullTime, ok := worker.EntryTime(full)
+	if !ok {
+		t.Fatal("the full should have a timestamp")
+	}
+	incTime, ok := worker.EntryTime(inc)
+	if !ok {
+		t.Fatal("the increment should have a timestamp")
+	}
+
+	chosen, delta, found := worker.NearestTo(fullTime)
+	if !found || chosen.Name != full.Name || delta != 0 {
+		t.Errorf("nearest to the full = %v (%d), want the full", chosen, delta)
+	}
+	if chosen, _, _ := worker.NearestTo(fullTime - 60); chosen.Name != full.Name {
+		t.Error("a moment before both backups should pick the earlier one")
+	}
+	if chosen, _, _ := worker.NearestTo(incTime + 60); chosen.Name != inc.Name {
+		t.Error("a moment after both backups should pick the later one")
+	}
+
+	if got := worker.DescribeDelta(0); got != "exactly at that time" {
+		t.Errorf("DescribeDelta(0) = %q", got)
+	}
+	if got := worker.DescribeDelta(-3700); got != "1.0 h earlier" {
+		t.Errorf("DescribeDelta(-3700) = %q", got)
+	}
+}
+
+// TestRootIsCreatedAndExplained: a root that cannot be created names the command
+// that does it, instead of a bare permission error.
+func TestRootIsCreatedAndExplained(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+
+	blocked := filepath.Join(dir, "blocked")
+	if err := os.WriteFile(blocked, []byte("a file, not a directory\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	worker := newBackup(t, dir, map[string]any{"backup_root": filepath.Join(blocked, "backups")}, false, false)
+	if _, err := worker.Root(); err == nil {
+		t.Fatal("a backup root that cannot be created must be refused")
+	} else if !strings.Contains(err.Error(), "install -d -o xtrachain -g mysql") {
+		t.Errorf("error = %q, want the command that creates it", err)
+	}
+
+	advice := worker.DatadirAccessAdvice("/mysql/data")
+	for _, want := range []string{"usermod -aG mysql xtrachain", "chmod 750 '/mysql/data'", "systemctl restart xtrachain"} {
+		if !strings.Contains(advice, want) {
+			t.Errorf("advice is missing %q", want)
+		}
+	}
+}
