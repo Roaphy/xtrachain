@@ -1114,12 +1114,13 @@ func (s *Server) apiConfig(w http.ResponseWriter, jsonBody map[string]any) {
 		delete(raw, "password_enc")
 	}
 
+	// Saved as 1/0, the form the example config and the Perl version write.
 	if value, ok := jsonBody["restore_backup"]; ok {
-		raw["restore_backup"] = truthy(value)
+		raw["restore_backup"] = flagNumber(truthy(value))
 	}
 
 	if incoming, ok := jsonBody["schedule"].(map[string]any); ok {
-		settings := map[string]any{"enabled": truthy(incoming["enabled"])}
+		settings := map[string]any{"enabled": flagNumber(truthy(incoming["enabled"]))}
 		for _, key := range []string{"inc_every_minutes", "full_every_days"} {
 			if value, ok := incoming[key]; ok && value != nil {
 				settings[key] = value
@@ -1656,6 +1657,13 @@ func nilIfEmpty(value string) any {
 		return nil
 	}
 	return value
+}
+
+func flagNumber(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
 }
 
 func boolInt(value bool) int {

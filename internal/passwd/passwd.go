@@ -236,17 +236,26 @@ func classes(password string) int {
 	return count
 }
 
-// pbkdf2 is PBKDF2-HMAC-SHA256 (RFC 8018).
+// pbkdf2 derives the login hash exactly as the Perl version did.
+//
+// It is not textbook PBKDF2: Perl calls Digest::SHA::hmac_sha256($data, $key),
+// so the first round keys the HMAC with salt||password over the block counter.
+// That is the scheme every existing ui-passwd.json was written with, so a port
+// that switched to RFC 8018 would lock every operator out of their own UI. A
+// record made by either version therefore verifies in the other.
 func pbkdf2(password, salt []byte, rounds, length int) []byte {
 	if length <= 0 {
 		length = 32
 	}
 
+	firstKey := make([]byte, 0, len(salt)+len(password))
+	firstKey = append(firstKey, salt...)
+	firstKey = append(firstKey, password...)
+
 	out := make([]byte, 0, length)
 	for block := uint32(1); len(out) < length; block++ {
-		mac := hmac.New(sha256.New, password)
+		mac := hmac.New(sha256.New, firstKey)
 		mac.Write([]byte{byte(block >> 24), byte(block >> 16), byte(block >> 8), byte(block)})
-		mac.Write(salt)
 		u := mac.Sum(nil)
 
 		t := make([]byte, len(u))

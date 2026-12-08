@@ -151,6 +151,26 @@ func TestPasswordPolicy(t *testing.T) {
 	}
 }
 
+// TestRecordWrittenByThePerlVersionVerifies holds a record the Perl version
+// wrote (its PBKDF2 keys the first HMAC with salt||password). If the Go port
+// drifted to textbook PBKDF2, every existing install would be locked out.
+func TestRecordWrittenByThePerlVersionVerifies(t *testing.T) {
+	record := &Record{
+		User:       "admin",
+		Algo:       Algorithm,
+		Iterations: Iterations,
+		Salt:       "YvLd7jRy5TPLpJeNmLruog==",
+		Hash:       "ULq273BfTHZ1/LzKtAFznwLIFLZISt3K+vRIvDzJNkQ=",
+	}
+
+	if !Verify(record, "admin", "Xtra-Bench-2026") {
+		t.Error("the record written by the Perl version must verify")
+	}
+	if Verify(record, "admin", "Xtra-Bench-2027") {
+		t.Error("another password must still be refused")
+	}
+}
+
 // TestIterationsAreClamped: a tampered record cannot make a login hang, and a
 // tiny round count is raised to the floor.
 func TestIterationsAreClamped(t *testing.T) {

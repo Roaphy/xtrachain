@@ -105,8 +105,10 @@ func WriteConfig(t *testing.T, dir string, overrides map[string]any) string {
 			"inc_every_minutes": 15,
 			"full_every_days":   1,
 		},
-		"retention":      map[string]any{"full_backups": 3},
-		"restore_backup": true,
+		"retention": map[string]any{"full_backups": 3},
+		// The documented form is 1, so the suite writes the config an operator
+		// would: the Perl version refused a JSON boolean here.
+		"restore_backup": 1,
 		"ui":             map[string]any{"bind": "127.0.0.1", "port": 8765},
 	}
 	for key, value := range overrides {

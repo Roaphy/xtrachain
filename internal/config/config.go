@@ -260,7 +260,7 @@ func New(data map[string]any, path string) (*Config, error) {
 			}
 		}
 		if auth, present := block["auth"]; present && auth != nil {
-			if _, ok := auth.(bool); !ok {
+			if !isBoolOrFlag(auth) {
 				return nil, errors.New("ui.auth must be true or false")
 			}
 		}
@@ -274,8 +274,10 @@ func New(data map[string]any, path string) (*Config, error) {
 		}
 	}
 
+	// The documented format uses 1/0 here, and the Perl version refused a JSON
+	// boolean; accept both, so a config written by either version loads.
 	if value, present := data["restore_backup"]; present && value != nil {
-		if _, ok := value.(bool); !ok {
+		if !isBoolOrFlag(value) {
 			return nil, errors.New("restore_backup must be true or false")
 		}
 	}
@@ -470,9 +472,8 @@ func (c *Config) Schedule() ScheduleSettings {
 	if !ok {
 		return settings
 	}
-	if enabled, ok := block["enabled"].(bool); ok && enabled {
-		settings.Enabled = true
-	}
+	// A config saved from the UI carries 0/1; a hand-written one may carry true.
+	settings.Enabled = flagValue(block["enabled"], false)
 	if minutes, ok := wholeNumber(block["inc_every_minutes"]); ok {
 		settings.IncEveryMinutes = minutes
 	}
@@ -496,10 +497,9 @@ func (c *Config) UI() UISettings {
 		settings.Port = int(port)
 	}
 	// On by default: the UI can restore over a live datadir, so it is not a
-	// page that may be left open to whoever can reach the port.
-	if auth, ok := block["auth"].(bool); ok && !auth {
-		settings.Auth = false
-	}
+	// page that may be left open to whoever can reach the port. A saved config
+	// carries 0/1, a hand-written one may carry false.
+	settings.Auth = flagValue(block["auth"], true)
 	if user, ok := block["user"].(string); ok && user != "" {
 		settings.User = user
 	}
@@ -693,11 +693,48 @@ func (c *Config) ClearPassword() {
 
 // RestoreBackup reports whether the datadir being overwritten is kept as a copy.
 func (c *Config) RestoreBackup() bool {
-	value, ok := c.data["restore_backup"].(bool)
-	if !ok {
+	return flagValue(c.data["restore_backup"], true)
+}
+
+// isBoolOrFlag is true for a JSON boolean, or the numbers 0 and 1 the
+// documented config format uses.
+func isBoolOrFlag(value any) bool {
+	switch item := value.(type) {
+	case bool:
 		return true
+	case json.Number:
+		number, err := item.Int64()
+		return err == nil && (number == 0 || number == 1)
+	case float64:
+		return item == 0 || item == 1
+	case int64:
+		return item == 0 || item == 1
+	case int:
+		return item == 0 || item == 1
 	}
-	return value
+	return false
+}
+
+// flagValue reads a true/false setting written as a boolean or as 1/0.
+func flagValue(value any, fallback bool) bool {
+	switch item := value.(type) {
+	case bool:
+		return item
+	case json.Number:
+		number, err := item.Int64()
+		if err == nil {
+			return number != 0
+		}
+	case float64:
+		return item != 0
+	case int64:
+		return item != 0
+	case int:
+		return item != 0
+	case string:
+		return item != "" && item != "0" && item != "false"
+	}
+	return fallback
 }
 
 // Save persists the configuration, atomically.

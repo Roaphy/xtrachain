@@ -361,8 +361,11 @@ func changePassword(cfg *config.Config, user string) int {
 		user = passwd.DefaultUser
 	}
 
-	password := readPassword("New password: ")
-	again := readPassword("Repeat password: ")
+	// One reader for both lines: a fresh buffered reader per prompt would eat
+	// the second line when stdin is a pipe, which is how a script answers.
+	reader := bufio.NewReader(os.Stdin)
+	password := readPassword(reader, "New password: ")
+	again := readPassword(reader, "Repeat password: ")
 
 	if password != again {
 		fmt.Fprintf(os.Stderr, "%s: the two passwords are not the same\n", Prog)
@@ -385,7 +388,7 @@ func changePassword(cfg *config.Config, user string) int {
 }
 
 // readPassword reads one line without echoing it when stdin is a terminal.
-func readPassword(prompt string) string {
+func readPassword(reader *bufio.Reader, prompt string) string {
 	terminal := false
 	if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
 		terminal = true
@@ -399,7 +402,6 @@ func readPassword(prompt string) string {
 		}
 	}
 
-	reader := bufio.NewReader(os.Stdin)
 	line, _ := reader.ReadString('\n')
 
 	if hidden {
