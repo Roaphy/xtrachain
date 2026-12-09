@@ -4,10 +4,15 @@ What changed in each release, newest first. Every section is also the text of
 that GitHub release, with the packages attached there. Older releases are on the
 [releases page](https://github.com/Roaphy/xtrachain/releases).
 
-## Unreleased
+## 0.4.0 — 2026-12-09
 
 ### Added
 
+- **The Go program.** The manager is a single static binary now, with the
+  same commands, the same web UI and the same config file as the Perl
+  version. Restore and validate still never prepare the live chain.
+- **`xtrachain validate` is back on the command line**, with the stage,
+  prepare and prove steps the package and the API already had.
 - **A Duration column on every backup row**: the exact time a finished backup
   took, the time so far for one still being written, and `—` for a backup from
   before timings were recorded.
@@ -23,6 +28,16 @@ that GitHub release, with the packages attached there. Older releases are on the
 
 ### Fixed
 
+- **`verify` accepts a prepared chain.** prepare moves the base to_lsn past
+  the from_lsn the increments recorded, so the old check called a chain
+  that restores fine broken. A prepared base is checked against the
+  newest increment, and an increment that was not applied is still found.
+- **`validate` proves the prepared copy ends at the newest backup**, the
+  check the restore makes before it touches the live datadir.
+- **`validate` works on a chain prepared in place**, which xtrabackup
+  refuses to prepare a second time.
+- **Changing the UI password needs the current password**, so a signed-in
+  tab or a stolen session can no longer lock the real admin out.
 - **The suite no longer needs a writable `/var/log`**, which made `t/82` fail on
   a non-root CI runner and turned the tests workflow red.
 

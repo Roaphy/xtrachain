@@ -59,7 +59,7 @@ func newFixture(t *testing.T) *fixture {
 	logger.SetOutput(null, null)
 
 	assets := filepath.Dir(testutil.RepoFile(t, filepath.Join("assets", "login.html")))
-	ui := server.New(cfg, logger, assets, "0.3.2", "", 0, false)
+	ui := server.New(cfg, logger, assets, "0.4.0", "", 0, false)
 
 	httpServer := httptest.NewServer(ui.Handler())
 	t.Cleanup(httpServer.Close)
@@ -231,7 +231,7 @@ func TestLoginFlow(t *testing.T) {
 		t.Fatalf("state = %d, want 200", response.StatusCode)
 	}
 	state := jsonOf(t, response)
-	if state["version"] != "0.3.2" {
+	if state["version"] != "0.4.0" {
 		t.Errorf("version = %v", state["version"])
 	}
 	if _, ok := state["backups"].([]any); !ok {

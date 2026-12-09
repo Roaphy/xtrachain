@@ -75,7 +75,7 @@ func New(cfg *config.Config, logger *log.Logger, assets, version, bind string, p
 	_ = os.Chmod(state, 0o700) // schedule state, job logs and the UI token live here
 
 	if version == "" {
-		version = "0.3.2"
+		version = "0.4.0"
 	}
 
 	s := &Server{

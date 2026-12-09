@@ -1,5 +1,5 @@
 Name:           xtrachain
-Version:        0.3.2
+Version:        0.4.0
 Release:        1%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
@@ -189,6 +189,12 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
+* Wed Dec 09 2026 Ahmed Habeeb <ahmed@localhost> - 0.4.0-1
+- The Go program replaces the Perl one: one static binary, the same
+  commands, the same UI and the same config file.
+- validate proves the prepared copy ends where the newest backup ends.
+- Changing the UI password needs the current password.
+
 * Mon Dec 07 2026 Ahmed Habeeb <ahmed@localhost> - 0.3.2-1
 - Every backup row shows its Duration: the exact time for a finished backup, the
   time so far for one still being written, and a dash when nothing was recorded.
