@@ -342,6 +342,175 @@ func TestVerifyReportsAnUnappliedIncrement(t *testing.T) {
 	}
 }
 
+// stagedDirs lists the staging copies left under the stage root.
+func stagedDirs(t *testing.T, dir string) []string {
+	t.Helper()
+
+	entries, err := os.ReadDir(filepath.Join(dir, "backups", ".stage"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		t.Fatalf("the stage root should be readable: %v", err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+// TestValidateProvesThePreparedCopyEndsAtTheTip: the staged copy must end where
+// the newest backup of the chain ends, so a chain that leaves an increment out
+// cannot pass as restorable. This is the check the restore makes before it
+// touches the live datadir, moved to the place where nothing is at risk.
+func TestValidateProvesThePreparedCopyEndsAtTheTip(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, nil, false, false)
+
+	if rc, _ := worker.TakeFull(); rc != 0 {
+		t.Fatal("take full failed")
+	}
+	testutil.Tick()
+	if rc, _ := worker.TakeIncremental(); rc != 0 {
+		t.Fatal("take incremental failed")
+	}
+	testutil.Tick()
+	if rc, _ := worker.TakeIncremental(); rc != 0 {
+		t.Fatal("second incremental failed")
+	}
+	entries := mustEntries(t, worker)
+	full, inc := entries[0], entries[2]
+
+	worker.KeepStage = true
+	if rc, err := worker.Validate(inc.Name); err != nil || rc != 0 {
+		t.Fatalf("validate = %d, %v", rc, err)
+	}
+
+	staged := stagedDirs(t, dir)
+	if len(staged) != 1 {
+		t.Fatalf("staged copies = %v, want one kept copy", staged)
+	}
+	base := filepath.Join(dir, "backups", ".stage", staged[0], full.Name)
+	body := testutil.Slurp(t, filepath.Join(base, "xtrabackup_checkpoints"))
+	if !strings.Contains(body, "to_lsn = "+inc.Checkpoints["to_lsn"]) {
+		t.Errorf("the prepared copy ends at the wrong LSN:\n%s", body)
+	}
+	if !strings.Contains(body, "full-prepared") {
+		t.Errorf("the prepared copy should say full-prepared:\n%s", body)
+	}
+}
+
+// TestValidateFailsWhenAnIncrementIsNotApplied: a staged prepare that skips an
+// increment must fail the validation and keep the copy for inspection.
+func TestValidateFailsWhenAnIncrementIsNotApplied(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, nil, false, false)
+
+	if rc, _ := worker.TakeFull(); rc != 0 {
+		t.Fatal("take full failed")
+	}
+	testutil.Tick()
+	if rc, _ := worker.TakeIncremental(); rc != 0 {
+		t.Fatal("take incremental failed")
+	}
+	inc := mustEntries(t, worker)[1]
+
+	t.Setenv("XTRACHAIN_MOCK_SKIP_INC", "1")
+	if rc, err := worker.Validate(inc.Name); err != nil || rc == 0 {
+		t.Fatalf("validate = %d, %v, want 1 for a chain with an unapplied increment", rc, err)
+	}
+	if staged := stagedDirs(t, dir); len(staged) != 1 {
+		t.Errorf("staged copies = %v, want the failed copy kept for inspection", staged)
+	}
+
+	// The live chain is untouched, so it still verifies once the mock behaves.
+	t.Setenv("XTRACHAIN_MOCK_SKIP_INC", "")
+	if rc, err := worker.Verify(inc.Name); err != nil || rc != 0 {
+		t.Fatalf("verify = %d, %v, want 0", rc, err)
+	}
+}
+
+// TestRestoreLeavesTheLiveChainUnprepared: a restore prepares a copy, so the
+// live full and increment keep the types their next increment depends on, and
+// the staged copy is gone when the restore returns.
+func TestRestoreLeavesTheLiveChainUnprepared(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, nil, false, false)
+
+	if rc, _ := worker.TakeFull(); rc != 0 {
+		t.Fatal("take full failed")
+	}
+	testutil.Tick()
+	if rc, _ := worker.TakeIncremental(); rc != 0 {
+		t.Fatal("take incremental failed")
+	}
+	entries := mustEntries(t, worker)
+	full, inc := entries[0], entries[1]
+
+	target := filepath.Join(dir, "restored")
+	preserve := false
+	if rc, err := worker.Restore(bk.RestoreOptions{Backup: inc.Name, Datadir: target, Preserve: &preserve}); err != nil || rc != 0 {
+		t.Fatalf("restore = %d, %v", rc, err)
+	}
+
+	if body := testutil.Slurp(t, filepath.Join(full.Dir, "xtrabackup_checkpoints")); !strings.Contains(body, "backup_type = full\n") {
+		t.Errorf("the live full backup should still be unprepared:\n%s", body)
+	}
+	if body := testutil.Slurp(t, filepath.Join(inc.Dir, "xtrabackup_checkpoints")); !strings.Contains(body, "backup_type = incremental") {
+		t.Errorf("the live increment should still be an increment:\n%s", body)
+	}
+	if staged := stagedDirs(t, dir); len(staged) != 0 {
+		t.Errorf("staged copies = %v, want none after a restore", staged)
+	}
+
+	body := testutil.Slurp(t, filepath.Join(target, "xtrabackup_checkpoints"))
+	if !strings.Contains(body, "to_lsn = "+inc.Checkpoints["to_lsn"]) {
+		t.Errorf("the restored datadir should end at the increment's to_lsn:\n%s", body)
+	}
+	if data := testutil.Slurp(t, filepath.Join(target, "mock-data.txt")); !strings.Contains(data, inc.Checkpoints["to_lsn"]) {
+		t.Errorf("restored data = %q, want the increment applied", data)
+	}
+}
+
+// TestRestoreFromAPreparedBaseUsesTheLiveCopy: once prepare ran in place, a
+// restore copies from the live base and must still land on the requested LSN.
+func TestRestoreFromAPreparedBaseUsesTheLiveCopy(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, nil, false, false)
+
+	if rc, _ := worker.TakeFull(); rc != 0 {
+		t.Fatal("take full failed")
+	}
+	testutil.Tick()
+	if rc, _ := worker.TakeIncremental(); rc != 0 {
+		t.Fatal("take incremental failed")
+	}
+	inc := mustEntries(t, worker)[1]
+
+	if rc, err := worker.Prepare(inc.Name); err != nil || rc != 0 {
+		t.Fatalf("prepare = %d, %v", rc, err)
+	}
+
+	target := filepath.Join(dir, "restored")
+	preserve := false
+	if rc, err := worker.Restore(bk.RestoreOptions{Backup: inc.Name, Datadir: target, Preserve: &preserve}); err != nil || rc != 0 {
+		t.Fatalf("restore from a prepared base = %d, %v", rc, err)
+	}
+
+	body := testutil.Slurp(t, filepath.Join(target, "xtrabackup_checkpoints"))
+	if !strings.Contains(body, "to_lsn = "+inc.Checkpoints["to_lsn"]) {
+		t.Errorf("the restored datadir should end at the increment's to_lsn:\n%s", body)
+	}
+	if staged := stagedDirs(t, dir); len(staged) != 0 {
+		t.Errorf("staged copies = %v, want none, because the live copy was used", staged)
+	}
+}
+
 // TestRestoreRefusesAnExistingDatadir: --force is needed to overwrite data.
 func TestRestoreRefusesAnExistingDatadir(t *testing.T) {
 	requireUnix(t)

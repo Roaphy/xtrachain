@@ -1192,6 +1192,19 @@ func (b *Backup) Validate(name string) (int, error) {
 		return 1, nil
 	}
 
+	// The prepared copy must end where the newest backup of the chain ends. A
+	// chain that prepares but leaves an increment out passes every other check,
+	// and the restore would find out with the live data already gone.
+	tip := staged.Chain[len(staged.Chain)-1]
+	wantLSN := tip.Checkpoints["to_lsn"]
+	gotLSN := checkpoints["to_lsn"]
+	if wantLSN != "" && gotLSN != "" && wantLSN != gotLSN {
+		b.Log.Errorf("validation FAILED: the prepared copy ends at %s but %s should end at %s",
+			gotLSN, tip.Name, wantLSN)
+		b.Log.Errorf("staged copy kept for inspection: %s", staged.Root)
+		return 1, nil
+	}
+
 	toLSN := checkpoints["to_lsn"]
 	if toLSN == "" {
 		toLSN = "?"
