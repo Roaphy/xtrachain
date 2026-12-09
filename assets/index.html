@@ -95,6 +95,19 @@
                color: #e6edf3; background: #21262d; }
   .pw button svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.7; }
   .pw button.on { color: var(--accent); border-color: var(--accent-dim); }
+  /* The number fields carry their own stepper: the browser's is a white box on
+     this dark form. */
+  input[type=number]::-webkit-inner-spin-button,
+  input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  input[type=number] { -moz-appearance: textfield; appearance: textfield; }
+  .num { display: flex; gap: 6px; }
+  .num input { flex: 1 1 auto; }
+  .num .step { flex: 0 0 auto; width: 30px; height: 34px; padding: 0; font-size: 15px;
+               line-height: 1; display: inline-flex; align-items: center; justify-content: center;
+               color: #e6edf3; background: #21262d; border: 1px solid var(--line);
+               border-radius: 6px; }
+  .num .step:hover:not(:disabled) { border-color: var(--accent-dim); color: var(--accent); }
+  .num .step:disabled { opacity: .35; cursor: not-allowed; }
   footer { max-width: 1180px; margin: 0 auto; padding: 0 20px 26px; color: var(--muted);
            font-size: 12.5px; display: flex; gap: 7px; flex-wrap: wrap; }
   footer .sep { opacity: .45; }
@@ -790,7 +803,69 @@ function fillForm() {
                      'or leave it empty and let the service export MYSQL_PWD';
   }
   formFilled = true;
+  refreshSteppers();
 }
+// Every number field gets its own stepper: the browser's is a white box on this
+// dark form, and these two buttons stop at the field's min and max.
+function addSteppers() {
+  document.querySelectorAll('input[type=number]').forEach((input) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'num';
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+
+    const make = (sign, label) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'step';
+      b.textContent = sign;
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      b.onclick = () => stepNumber(input, sign === '+' ? 1 : -1);
+      return b;
+    };
+
+    wrap.appendChild(make('\u2212', 'One less'));
+    wrap.appendChild(make('+', 'One more'));
+    input.addEventListener('input', refreshSteppers);
+  });
+  refreshSteppers();
+}
+
+// stepNumber moves one number field by one step, clamped to its min and max.
+// An empty field starts from its placeholder, so + on a blank box is not 1.
+function stepNumber(input, dir) {
+  const min = input.min === '' ? -Infinity : Number(input.min);
+  const max = input.max === '' ? Infinity : Number(input.max);
+  const by = Number(input.step) || 1;
+
+  let now = input.value.trim() === '' ? NaN : Number(input.value);
+  if (!Number.isFinite(now)) now = Number(input.placeholder);
+  if (!Number.isFinite(now)) now = Number.isFinite(min) ? min : 0;
+
+  let next = now + dir * by;
+  if (next < min) next = min;
+  if (next > max) next = max;
+  input.value = String(next);
+  refreshSteppers();
+}
+
+// refreshSteppers greys the minus at the minimum and the plus at the maximum.
+function refreshSteppers() {
+  document.querySelectorAll('.num').forEach((wrap) => {
+    const input = wrap.querySelector('input[type=number]');
+    const buttons = wrap.querySelectorAll('.step');
+    if (!input || buttons.length !== 2) return;
+
+    const min = input.min === '' ? -Infinity : Number(input.min);
+    const max = input.max === '' ? Infinity : Number(input.max);
+    const now = Number(input.value.trim() === '' ? input.placeholder : input.value);
+
+    buttons[0].disabled = Number.isFinite(now) && now <= min;
+    buttons[1].disabled = Number.isFinite(now) && now >= max;
+  });
+}
+
 
 // Pin the panel to one job. The previous job's text is dropped at once, so a
 // second click can never leave the two runs' output in one box.
@@ -1113,6 +1188,7 @@ $('btn-prune').onclick = async () => {
   } catch (e) { toast(e.message, true); }
 };
 
+addSteppers();
 refresh();
 setInterval(refresh, 2000);
 setInterval(tickDurations, 1000);
