@@ -806,6 +806,18 @@ func (b *Backup) HasSystemTablespace(dir string) bool {
 	return false
 }
 
+// isPrepared says whether this entry already absorbed its increments, by the
+// flag this tool records and by the marker xtrabackup writes.
+func isPrepared(entry *Entry) bool {
+	if entry == nil {
+		return false
+	}
+	if value, ok := entry.Meta["prepared"].(bool); ok && value {
+		return true
+	}
+	return strings.Contains(entry.Checkpoints["backup_type"], "prepared")
+}
+
 // Verify checks a backup and the chain it depends on.
 func (b *Backup) Verify(name string) (int, error) {
 	if name == "" {
@@ -830,7 +842,13 @@ func (b *Backup) Verify(name string) (int, error) {
 	}
 
 	var problems []string
-	last := chain[0].Checkpoints["to_lsn"]
+	base := chain[0]
+	// A prepared base has already absorbed its increments, so its to_lsn moved
+	// past the from_lsn they recorded. Comparing the two would call a chain that
+	// restores fine broken, so a prepared base is checked against the newest
+	// increment instead.
+	prepared := isPrepared(base)
+	last := base.Checkpoints["to_lsn"]
 
 	for _, item := range chain {
 		checkpoints := item.Checkpoints
@@ -843,7 +861,7 @@ func (b *Backup) Verify(name string) (int, error) {
 				problems = append(problems, fmt.Sprintf("%s: checkpoints have no %s", item.Name, key))
 			}
 		}
-		if item.Type == "inc" && last != "" && checkpoints["from_lsn"] != "" &&
+		if !prepared && item.Type == "inc" && last != "" && checkpoints["from_lsn"] != "" &&
 			checkpoints["from_lsn"] != last {
 			problems = append(problems, fmt.Sprintf(
 				"%s: from_lsn %s does not continue the previous to_lsn %s",
@@ -863,13 +881,24 @@ func (b *Backup) Verify(name string) (int, error) {
 		}
 	}
 
+	// The other half of the check: when the base is prepared, its to_lsn must be
+	// the end of the chain, or an increment was prepared somewhere else.
+	if prepared && len(chain) > 1 {
+		newest := chain[len(chain)-1]
+		if got, want := base.Checkpoints["to_lsn"], newest.Checkpoints["to_lsn"]; got != "" && want != "" && got != want {
+			problems = append(problems, fmt.Sprintf(
+				"%s is prepared to %s but %s ends at %s: an increment was not applied",
+				base.Name, got, newest.Name, want))
+		}
+	}
+
 	if len(problems) == 0 {
 		b.Log.Infof("%s and its chain look consistent (%d backups)", name, len(chain))
-		prepared := "no"
-		if value, ok := chain[0].Meta["prepared"].(bool); ok && value {
-			prepared = "yes"
+		shown := "no"
+		if prepared {
+			shown = "yes"
 		}
-		b.Log.Infof("prepared: %s", prepared)
+		b.Log.Infof("prepared: %s", shown)
 		return 0, nil
 	}
 

@@ -47,17 +47,18 @@ type options struct {
 }
 
 var commands = map[string]string{
-	"full":    "take a full backup",
-	"inc":     "take an incremental backup from the newest backup",
-	"prepare": "prepare a backup chain for restore",
-	"verify":  "check a backup and its chain",
-	"restore": "copy a prepared backup back into a datadir",
-	"list":    "list backups",
-	"status":  "show the newest backup",
-	"prune":   "delete old backup chains",
-	"gui":     "start the web UI and scheduler",
-	"serve":   "start the web UI and scheduler",
-	"passwd":  "set the web UI login password",
+	"full":     "take a full backup",
+	"inc":      "take an incremental backup from the newest backup",
+	"prepare":  "prepare a backup chain for restore",
+	"verify":   "check a backup and its chain",
+	"validate": "stage a copy of a chain, prepare it and prove it restores",
+	"restore":  "copy a prepared backup back into a datadir",
+	"list":     "list backups",
+	"status":   "show the newest backup",
+	"prune":    "delete old backup chains",
+	"gui":      "start the web UI and scheduler",
+	"serve":    "start the web UI and scheduler",
+	"passwd":   "set the web UI login password",
 }
 
 func main() {
@@ -138,6 +139,9 @@ func Run(args []string) int {
 		return finish(rc, err)
 	case "verify":
 		rc, err := worker.Verify(opt.backup)
+		return finish(rc, err)
+	case "validate":
+		rc, err := worker.Validate(opt.backup)
 		return finish(rc, err)
 	case "restore":
 		rc, err := worker.Restore(backup.RestoreOptions{
@@ -463,6 +467,7 @@ Commands:
   inc               Take an incremental backup based on the newest backup
   prepare           Apply the log of a chain (default: newest backup)
   verify            Check a backup and the chain it depends on
+  validate          Stage a copy of the chain, prepare it, prove it restores
   restore           Copy a prepared backup back into a datadir
   list              List backups under backup_root
   status            Show the newest backup
@@ -497,6 +502,7 @@ Typical use:
   %s inc                        # incremental since the newest backup
   %s prepare --backup=20261204-020000-full
   %s verify
+  %s validate                   # prove the newest chain restores, without touching it
   %s restore --backup=20261204-020000-full --datadir=/var/lib/mysql
   %s restore --at '2026-12-04 20:30' --datadir=/var/lib/mysql-restore
   %s prune --keep=3 --yes
@@ -504,5 +510,5 @@ Typical use:
   %s gui                        # web UI + 15-minute scheduler
 
 xtrachain is the only command; the package installs /usr/bin/xtrachain.
-`, Prog, Version, Prog, Prog, Prog, Prog, Prog, Prog, Prog, Prog, Prog, Prog)
+`, Prog, Version, Prog, Prog, Prog, Prog, Prog, Prog, Prog, Prog, Prog, Prog, Prog)
 }

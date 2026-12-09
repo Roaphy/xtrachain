@@ -7,11 +7,11 @@ import "testing"
 // numbers for schedule.enabled and ui.auth. Every form has to load.
 func TestFlagSettingsAcceptBothForms(t *testing.T) {
 	cases := []struct {
-		name         string
-		value        any
-		wantRestore  bool
-		wantEnabled  bool
-		wantAuth     bool
+		name        string
+		value       any
+		wantRestore bool
+		wantEnabled bool
+		wantAuth    bool
 	}{
 		{"numbers on", 1, true, true, true},
 		{"numbers off", 0, false, false, false},

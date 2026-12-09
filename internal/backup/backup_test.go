@@ -266,6 +266,82 @@ func TestValidateAndRestore(t *testing.T) {
 	}
 }
 
+// TestVerifyAcceptsAPreparedChain: preparing a chain in place moves the base's
+// to_lsn past the from_lsn the increment recorded. The chain still restores, so
+// verify must not call it broken; the live drill reported exactly that.
+func TestVerifyAcceptsAPreparedChain(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, nil, false, false)
+
+	if rc, _ := worker.TakeFull(); rc != 0 {
+		t.Fatal("take full failed")
+	}
+	testutil.Tick()
+	if rc, _ := worker.TakeIncremental(); rc != 0 {
+		t.Fatal("take incremental failed")
+	}
+
+	entries := mustEntries(t, worker)
+	inc := entries[1]
+	if rc, err := worker.Verify(inc.Name); err != nil || rc != 0 {
+		t.Fatalf("verify before prepare = %d, %v, want 0", rc, err)
+	}
+
+	if rc, err := worker.Prepare(inc.Name); err != nil || rc != 0 {
+		t.Fatalf("prepare = %d, %v", rc, err)
+	}
+
+	entries = mustEntries(t, worker)
+	full := entries[0]
+	if full.Checkpoints["to_lsn"] != inc.Checkpoints["to_lsn"] {
+		t.Fatalf("prepared base ends at %q, want the increment's %q",
+			full.Checkpoints["to_lsn"], inc.Checkpoints["to_lsn"])
+	}
+	if full.Checkpoints["to_lsn"] == inc.Checkpoints["from_lsn"] {
+		t.Fatal("the prepared base should have moved past the increment's from_lsn")
+	}
+
+	if rc, err := worker.Verify(inc.Name); err != nil || rc != 0 {
+		t.Fatalf("verify after prepare = %d, %v, want 0 on a chain that still restores", rc, err)
+	}
+}
+
+// TestVerifyReportsAnUnappliedIncrement: a prepared base that does not end
+// where the newest increment ends is a real problem, and must still be found.
+func TestVerifyReportsAnUnappliedIncrement(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, nil, false, false)
+
+	if rc, _ := worker.TakeFull(); rc != 0 {
+		t.Fatal("take full failed")
+	}
+	testutil.Tick()
+	if rc, _ := worker.TakeIncremental(); rc != 0 {
+		t.Fatal("take incremental failed")
+	}
+	entries := mustEntries(t, worker)
+	inc := entries[1]
+	if rc, err := worker.Prepare(inc.Name); err != nil || rc != 0 {
+		t.Fatalf("prepare = %d, %v", rc, err)
+	}
+
+	// Rewind the prepared base, as a half-applied chain would leave it.
+	entries = mustEntries(t, worker)
+	full := entries[0]
+	checkpointFile := filepath.Join(full.Dir, "xtrabackup_checkpoints")
+	body := testutil.Slurp(t, checkpointFile)
+	body = strings.ReplaceAll(body, "to_lsn = "+inc.Checkpoints["to_lsn"], "to_lsn = "+inc.Checkpoints["from_lsn"])
+	if err := os.WriteFile(checkpointFile, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if rc, _ := worker.Verify(inc.Name); rc == 0 {
+		t.Error("a prepared base that stopped short of the increment must not verify")
+	}
+}
+
 // TestRestoreRefusesAnExistingDatadir: --force is needed to overwrite data.
 func TestRestoreRefusesAnExistingDatadir(t *testing.T) {
 	requireUnix(t)

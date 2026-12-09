@@ -56,6 +56,22 @@ func TestVersionHelpAndUnknownCommand(t *testing.T) {
 	}
 }
 
+// TestValidateIsACommand: the port kept validate in the package and the API but
+// dropped it from the CLI, so `xtrachain validate` printed the help text.
+func TestValidateIsACommand(t *testing.T) {
+	if _, ok := commands["validate"]; !ok {
+		t.Fatal("validate must be a listed command")
+	}
+
+	dir := testutil.Workspace(t)
+	configPath := testutil.WriteConfig(t, dir, nil)
+
+	// No backups yet: a real answer (exit 1), not a usage error (exit 2).
+	if code := Run([]string{"-c", configPath, "validate"}); code != 1 {
+		t.Errorf("validate with no backups = %d, want 1", code)
+	}
+}
+
 // withStdin points os.Stdin at a pipe holding the given text.
 func withStdin(t *testing.T, text string) {
 	t.Helper()
