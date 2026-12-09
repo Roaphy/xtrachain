@@ -733,6 +733,23 @@ func (s *Server) apiPassword(w http.ResponseWriter, r *http.Request, jsonBody ma
 		return
 	}
 
+	// A password that is already set may only be replaced by someone who knows
+	// it. Without this, a signed-in tab left open, or a stolen session cookie,
+	// could lock the real admin out with one request. The first sign-in still
+	// needs no current password: the default one is the reason for the form.
+	if !s.MustChange() {
+		current, _ := jsonBody["current"].(string)
+		if strings.TrimSpace(current) == "" {
+			s.respondJSON(w, 403, map[string]any{"error": "enter the current password to change it"})
+			return
+		}
+		if !s.CheckPassword(s.authUser(r), current) {
+			s.Log.Warn("a password change was refused: the current password is wrong")
+			s.respondJSON(w, 403, map[string]any{"error": "the current password is wrong"})
+			return
+		}
+	}
+
 	record := s.Credentials()
 	user := ui.User
 	if record != nil && record.User != "" {

@@ -360,6 +360,51 @@ func TestPasswordPolicyIsEnforced(t *testing.T) {
 	}
 }
 
+// TestPasswordChangeNeedsTheCurrentOne: a password that is already set may only
+// be replaced with the current one. Without this, a signed-in tab left open, or
+// a stolen session cookie, could lock the real admin out with one request.
+func TestPasswordChangeNeedsTheCurrentOne(t *testing.T) {
+	f := newFixture(t)
+	cookie := f.signIn(t)
+
+	headers := map[string]string{"Cookie": cookie, "X-Requested-With": "xtrachain"}
+
+	response := f.do(t, "POST", "/password", `{"new":"Other-pass-2027","confirm":"Other-pass-2027"}`, headers)
+	if response.StatusCode != 403 {
+		t.Errorf("a change without the current password = %d, want 403", response.StatusCode)
+	}
+	bodyOf(t, response)
+
+	response = f.do(t, "POST", "/password", `{"current":"not-it","new":"Other-pass-2027","confirm":"Other-pass-2027"}`, headers)
+	if response.StatusCode != 403 {
+		t.Errorf("a change with a wrong current password = %d, want 403", response.StatusCode)
+	}
+	bodyOf(t, response)
+
+	// The password is unchanged, so the old one still signs in.
+	response = f.do(t, "POST", "/login", `{"user":"admin","password":"Xtra-backup-2026"}`, map[string]string{
+		"X-Requested-With": "xtrachain",
+	})
+	if response.StatusCode != 200 {
+		t.Fatalf("the refused changes must leave the password alone: login = %d", response.StatusCode)
+	}
+	bodyOf(t, response)
+
+	response = f.do(t, "POST", "/password", `{"current":"Xtra-backup-2026","new":"Other-pass-2027","confirm":"Other-pass-2027"}`, headers)
+	if response.StatusCode != 200 {
+		t.Fatalf("a change with the current password = %d, want 200: %s", response.StatusCode, bodyOf(t, response))
+	}
+	bodyOf(t, response)
+
+	response = f.do(t, "POST", "/login", `{"user":"admin","password":"Other-pass-2027"}`, map[string]string{
+		"X-Requested-With": "xtrachain",
+	})
+	if response.StatusCode != 200 {
+		t.Errorf("the new password should sign in: login = %d", response.StatusCode)
+	}
+	bodyOf(t, response)
+}
+
 // TestConfigSaveRefusesABadBackupRoot: the API answers 422 with the command that
 // fixes the path, instead of failing later inside a job.
 func TestConfigSaveRefusesABadBackupRoot(t *testing.T) {
