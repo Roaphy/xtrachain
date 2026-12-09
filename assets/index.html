@@ -11,6 +11,8 @@
     --warn: #d29922; --bad: #f85149; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
+  /* hidden must win over the display of a card, a button or a link */
+  [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--text);
          font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
@@ -112,7 +114,16 @@
            font-size: 12.5px; display: flex; gap: 7px; flex-wrap: wrap; }
   footer .sep { opacity: .45; }
   footer .mono { font-size: 12.5px; }
-  #sched-info { display: grid; gap: 4px; }
+  #sched-info, #sched-top { display: grid; gap: 4px; }
+  /* Two tabs: the configuration form has a page of its own, the rest stays here. */
+  .tabs { display: flex; gap: 4px; margin: 2px 0 0; border-bottom: 1px solid var(--line); }
+  /* The panel carries the same gap as main, so the cards keep their space. */
+  .tab-panel { display: grid; gap: 18px; }
+  .tabs .tab { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+               color: var(--muted); padding: 9px 14px 8px; font-size: 13.5px; cursor: pointer; }
+  .tabs .tab:hover { color: var(--text); background: none; }
+  .tabs .tab.on { color: var(--text); border-bottom-color: var(--accent); }
+  #panel-config > .card { max-width: 760px; }
   .sched-line { display: flex; gap: 14px; flex-wrap: wrap; }
   input:focus, select:focus { outline: none; border-color: var(--accent-dim); }
   .field { margin-bottom: 11px; }
@@ -147,9 +158,18 @@
   .restore-head strong { font-family: var(--mono); font-size: 14px; }
   .kv { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-bottom: 12px; }
   .kv b { color: var(--text); font-weight: 500; font-family: var(--mono); }
-  .pitr-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 10px; font-size: 13.5px; }
-  .pitr-head strong { color: var(--accent); font-family: var(--mono); }
-  #pitr-result { max-height: 300px; overflow-y: auto; margin-bottom: 14px; }
+  .pitr-controls { display: flex; gap: 10px; align-items: flex-end; }
+  .pitr-controls .field { flex: 1 1 auto; margin-bottom: 0; }
+  .pitr-controls button { flex: 0 0 auto; height: 34px; }
+  #pitr-result { margin-top: 14px; }
+  .pitr-found { display: grid; grid-template-columns: 1fr auto; gap: 3px 14px; align-items: center;
+                background: #0d1117; border: 1px solid var(--line); border-left: 3px solid var(--accent);
+                border-radius: 8px; padding: 12px 14px; }
+  .pitr-found .pitr-label { grid-column: 1; font-size: 11.5px; text-transform: uppercase;
+                            letter-spacing: .07em; color: var(--muted); }
+  .pitr-found .pitr-name { grid-column: 1; font-family: var(--mono); font-size: 14px; color: var(--accent); }
+  .pitr-found .pitr-meta { grid-column: 1; font-size: 12.5px; color: var(--muted); }
+  .pitr-found button { grid-column: 2; grid-row: 1 / span 3; }
   tr.nearest td { background: #12241a; }
   tr.nearest td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
   td.dist-before { color: var(--muted); }
@@ -185,6 +205,22 @@
     </div>
   </section>
 
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <button class="tab on" id="tab-backups" role="tab" aria-selected="true"
+            aria-controls="panel-backups" data-tab="backups">Backups</button>
+    <button class="tab" id="tab-config" role="tab" aria-selected="false"
+            aria-controls="panel-config" data-tab="config">Configuration</button>
+  </nav>
+
+  <div class="tab-panel" id="panel-backups">
+  <section class="card" id="sched-card">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+      <h2 style="margin:0">Schedule <span class="hint" id="sched-state"></span></h2>
+      <button class="small ghost" id="btn-open-schedule" type="button" style="margin-left:auto">Change</button>
+    </div>
+    <div class="kv" id="sched-top"></div>
+  </section>
+
   <section class="card">
     <h2>Backups <span class="hint" id="chain-info"></span></h2>
     <div id="backups"><div class="empty">loading…</div></div>
@@ -192,14 +228,17 @@
 
   <section class="card" id="pitr-card">
     <h2>Restore point in time <span class="hint">the backup closest to your moment</span></h2>
-    <div class="field">
-      <label for="pitr-at">Date and time</label>
-      <input type="datetime-local" id="pitr-at">
+    <p class="muted" style="font-size:12.5px;margin:-4px 0 14px">
+      Pick a date and time. The nearest backup is found as soon as you finish; then restore it to go back to that moment.
+    </p>
+    <div class="pitr-controls">
+      <div class="field">
+        <label for="pitr-at">Date and time</label>
+        <input type="datetime-local" id="pitr-at">
+      </div>
+      <button class="small" id="btn-pitr" type="button">Search</button>
     </div>
-    <div style="display:flex;margin:-4px 0 12px">
-      <button class="small" id="btn-pitr" type="button" style="margin-left:auto">Search</button>
-    </div>
-    <div id="pitr-result" class="empty">Enter a date and time: the nearest backup is shown with how far it is from your moment. On a tie the earlier backup wins.</div>
+    <div id="pitr-result" class="empty">No moment picked yet.</div>
   </section>
 
   <section class="card" id="restore-card" hidden>
@@ -230,7 +269,16 @@
     <button class="accent" id="restore-go">Restore now</button>
   </section>
 
-  <div class="grid2">
+  <section class="card">
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
+      <h2 style="margin:0">Job log <span class="hint" id="log-name"></span></h2>
+      <a class="btn" id="log-download" href="#" download style="margin-left:auto" hidden>Download log</a>
+    </div>
+    <pre class="log" id="log">no job output yet</pre>
+  </section>
+  </div>
+
+  <div class="tab-panel" id="panel-config" hidden>
     <section class="card">
       <h2>Configuration</h2>
       <div class="field"><label for="c-backup_root">Backup root</label>
@@ -329,14 +377,6 @@
         <button class="danger" id="btn-prune">Prune old chains</button>
       </div>
     </section>
-
-    <section class="card">
-      <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
-        <h2 style="margin:0">Job log <span class="hint" id="log-name"></span></h2>
-        <a class="btn" id="log-download" href="#" download style="margin-left:auto" hidden>Download log</a>
-      </div>
-      <pre class="log" id="log">no job output yet</pre>
-    </section>
   </div>
 </main>
 
@@ -387,8 +427,9 @@ function toast(message, bad, detail) {
   close.onclick = () => el.remove();
 
   el.append(dot, body, close);
-  box.appendChild(el);
-  while (box.children.length > 5) box.firstChild.remove();
+  // Newest first, so a result lands on top of the "started" line it answers.
+  box.prepend(el);
+  while (box.children.length > 5) box.lastChild.remove();
 
   // It clears itself: four seconds is enough to read one good line, a failure
   // stays long enough to be acted on.
@@ -487,35 +528,10 @@ function render() {
   }
 
   const s = state.schedule;
-  const when = (ts) => ts ? new Date(ts * 1000).toLocaleString() : 'never';
-  $('sched-info').textContent = '';
-  // Two lines: what happened, then what is coming.
-  const lines = [
-    [['last full', when(s.last_full)], ['last inc', when(s.last_inc)]],
-    [['next full', s.enabled ? until(s.next_full_at) : 'paused'],
-     ['next inc', s.enabled ? until(s.next_inc_at) : 'paused']]
-  ];
-  for (const line of lines) {
-    const row = document.createElement('div');
-    row.className = 'sched-line';
-    for (const [k, v] of line) {
-      const span = document.createElement('span');
-      span.textContent = k + ' ';
-      const b = document.createElement('b');
-      b.textContent = v;
-      span.appendChild(b);
-      row.appendChild(span);
-    }
-    $('sched-info').appendChild(row);
-  }
-
-  if (s.full_required) {
-    const reset = document.createElement('div');
-    reset.className = 'sched-line';
-    reset.style.color = 'var(--warn)';
-    reset.textContent = 'chain reset (' + s.full_required + ') — the next backup will be a full one';
-    $('sched-info').appendChild(reset);
-  }
+  // The same lines twice: on the main page and in the configuration form.
+  renderSchedule($('sched-top'), s);
+  renderSchedule($('sched-info'), s);
+  $('sched-state').textContent = s.enabled ? 'running' : 'paused';
 
   renderBackups();
   if (!formFilled) fillForm();
@@ -758,6 +774,41 @@ function renderBackups() {
     pager.appendChild(label);
 
     host.appendChild(pager);
+  }
+}
+
+// renderSchedule writes what happened and what comes next into one host.
+function renderSchedule(host, s) {
+  if (!host) return;
+  host.textContent = '';
+
+  const when = (ts) => ts ? new Date(ts * 1000).toLocaleString() : 'never';
+  // Two lines: what happened, then what is coming.
+  const lines = [
+    [['last full', when(s.last_full)], ['last inc', when(s.last_inc)]],
+    [['next full', s.enabled ? until(s.next_full_at) : 'paused'],
+     ['next inc', s.enabled ? until(s.next_inc_at) : 'paused']]
+  ];
+  for (const line of lines) {
+    const row = document.createElement('div');
+    row.className = 'sched-line';
+    for (const [k, v] of line) {
+      const span = document.createElement('span');
+      span.textContent = k + ' ';
+      const b = document.createElement('b');
+      b.textContent = v;
+      span.appendChild(b);
+      row.appendChild(span);
+    }
+    host.appendChild(row);
+  }
+
+  if (s.full_required) {
+    const reset = document.createElement('div');
+    reset.className = 'sched-line';
+    reset.style.color = 'var(--warn)';
+    reset.textContent = 'chain reset (' + s.full_required + ') — the next backup will be a full one';
+    host.appendChild(reset);
   }
 }
 
@@ -1061,6 +1112,15 @@ async function searchPointInTime() {
   }
 }
 
+// gap says how far a moment is from another in words a person reads fast.
+function gapWords(seconds) {
+  const s = Math.abs(seconds);
+  if (s < 90) return Math.round(s) + ' seconds';
+  if (s < 5400) return Math.round(s / 60) + ' minutes';
+  if (s < 172800) return Math.round(s / 3600) + ' hours';
+  return (s / 86400).toFixed(1) + ' days';
+}
+
 function renderPitr(r) {
   const host = $('pitr-result');
   host.className = '';
@@ -1069,34 +1129,66 @@ function renderPitr(r) {
   const nearest = r.backups.find(b => b.name === r.nearest) || { name: r.nearest };
 
   // Only the nearest backup is offered: the rest are not what was asked for.
-  const head = document.createElement('div');
-  head.className = 'pitr-head';
-  const label = document.createElement('span');
-  label.textContent = 'Nearest to ' + new Date(r.at * 1000).toLocaleString() + ':';
-  const name = document.createElement('strong');
+  const found = document.createElement('div');
+  found.className = 'pitr-found';
+
+  const label = document.createElement('div');
+  label.className = 'pitr-label';
+  label.textContent = 'Nearest to ' + new Date(r.at * 1000).toLocaleString();
+
+  const name = document.createElement('div');
+  name.className = 'pitr-name';
   name.textContent = r.nearest;
-  const detail = document.createElement('span');
-  detail.className = 'muted';
-  detail.textContent = (nearest.time
-      ? ' · ' + new Date(nearest.time * 1000).toLocaleString()
-      : '')
-    + ' · ' + r.nearest_delta_human
-    + ' · LSN ' + (nearest.to_lsn || '?');
+
+  const detail = document.createElement('div');
+  detail.className = 'pitr-meta';
+  const parts = [];
+  if (nearest.time) {
+    parts.push('Taken ' + new Date(nearest.time * 1000).toLocaleString());
+    const diff = nearest.time - r.at;
+    parts.push(gapWords(diff) + (diff < 0 ? ' before' : ' after') + ' your moment');
+  } else {
+    parts.push(r.nearest_delta_human);
+  }
+  parts.push('LSN ' + (nearest.to_lsn || '?'));
+  detail.textContent = parts.join(' · ');
+
   const go = document.createElement('button');
   go.className = 'small accent';
-  go.style.marginLeft = 'auto';
-  go.textContent = 'Restore this…';
+  go.textContent = 'Restore this';
   go.onclick = () => {
     const entry = (state.backups || []).find(b => b.name === r.nearest) || nearest
                || { name: r.nearest, type: '—' };
     openRestore(entry, true);
   };
-  head.append(label, name, detail, go);
-  host.appendChild(head);
+
+  found.append(label, name, detail, go);
+  host.appendChild(found);
 }
 
 $('btn-pitr').onclick = searchPointInTime;
-$('pitr-at').addEventListener('keydown', e => { if (e.key === 'Enter') searchPointInTime(); });
+
+// The picker closes as soon as a moment is chosen: the change event is the
+// moment it commits, so blur the field (which closes the popup) and search at
+// once, instead of waiting for a second click on Search.
+let pitrTimer = null;
+$('pitr-at').addEventListener('change', () => {
+  $('pitr-at').blur();
+  if ($('pitr-at').value) searchPointInTime();
+});
+$('pitr-at').addEventListener('input', () => {
+  clearTimeout(pitrTimer);
+  if (!$('pitr-at').value) return;
+  // A short pause means the picking is done: close the popup and search, so
+  // nobody has to press Search after the calendar.
+  pitrTimer = setTimeout(() => {
+    $('pitr-at').blur();
+    searchPointInTime();
+  }, 900);
+});
+$('pitr-at').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); $('pitr-at').blur(); searchPointInTime(); }
+});
 
 $('restore-go').onclick = async () => {
   const datadir = $('restore-datadir').value.trim();
@@ -1188,7 +1280,33 @@ $('btn-prune').onclick = async () => {
   } catch (e) { toast(e.message, true); }
 };
 
+// Two tabs: one panel at a time, and the choice is kept in the address hash.
+function showTab(name) {
+  const wanted = name === 'config' ? 'config' : 'backups';
+
+  document.querySelectorAll('.tabs .tab').forEach((tab) => {
+    const on = tab.dataset.tab === wanted;
+    tab.classList.toggle('on', on);
+    tab.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  document.querySelectorAll('.tab-panel').forEach((panel) => {
+    panel.hidden = panel.id !== 'panel-' + wanted;
+  });
+  if (location.hash !== '#' + wanted) {
+    history.replaceState(null, '', '#' + wanted);
+  }
+}
+
+document.querySelectorAll('.tabs .tab').forEach((tab) => {
+  tab.onclick = () => showTab(tab.dataset.tab);
+});
+$('btn-open-schedule').onclick = () => {
+  showTab('config');
+  $('sched-info').scrollIntoView({ block: 'center' });
+};
+
 addSteppers();
+showTab((location.hash || '').replace('#', '') || 'backups');
 refresh();
 setInterval(refresh, 2000);
 setInterval(tickDurations, 1000);

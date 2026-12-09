@@ -25,6 +25,17 @@
           font-family: var(--mono); color: var(--text); background: #0d1117;
           border: 1px solid var(--line); border-radius: 7px; }
   input:focus { outline: none; border-color: var(--accent-dim); }
+  /* The browser's own reveal eye comes and goes while typing, and is dark on
+     this field: hide it and keep the white one below, always in place. */
+  input[type=password]::-ms-reveal, input[type=password]::-ms-clear { display: none; }
+  .pw { display: flex; gap: 6px; }
+  .pw input { flex: 1 1 auto; }
+  .pw button { flex: 0 0 auto; width: 40px; margin-top: 5px; padding: 0;
+               display: inline-flex; align-items: center; justify-content: center;
+               color: #e6edf3; background: #21262d; border: 1px solid var(--line);
+               border-radius: 7px; }
+  .pw button svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+  .pw button.on { color: var(--accent); border-color: var(--accent-dim); }
   button { font: inherit; font-size: 14px; padding: 8px 16px; border-radius: 7px; cursor: pointer;
            background: var(--accent-dim); border: 1px solid var(--accent-dim); color: #eaffef; }
   button:hover:not(:disabled) { background: #26803c; }
@@ -45,7 +56,13 @@
         <input id="user" type="text" value="admin" autocomplete="username" required>
       </label>
       <label>Password
-        <input id="password" type="password" autocomplete="current-password" required>
+        <span class="pw">
+          <input id="password" type="password" autocomplete="current-password" required>
+          <button id="btn-eye" type="button" title="Show the password"
+                  aria-label="Show the password">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1.8 12S5.4 5.5 12 5.5 22.2 12 22.2 12 18.6 18.5 12 18.5 1.8 12 1.8 12Z"/><circle cx="12" cy="12" r="3.2"/></svg>
+          </button>
+        </span>
       </label>
       <button id="signin" type="submit">Sign in</button>
       <div id="msg" class="msg"></div>
@@ -62,6 +79,16 @@
   var form = document.getElementById('form');
   var msg = document.getElementById('msg');
   var button = document.getElementById('signin');
+  var eye = document.getElementById('btn-eye');
+  var passwordInput = document.getElementById('password');
+
+  // The eye only switches masking: it never clears or changes the typed value.
+  eye.addEventListener('click', function () {
+    var shown = passwordInput.type === 'text';
+    passwordInput.type = shown ? 'password' : 'text';
+    eye.classList.toggle('on', !shown);
+    eye.title = shown ? 'Show the password' : 'Hide the password';
+  });
 
   function show(text, cls) {
     msg.textContent = text;
