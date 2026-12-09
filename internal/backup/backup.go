@@ -1178,14 +1178,24 @@ func (b *Backup) Validate(name string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	if rc, err := b.PrepareDirs(staged.Chain[0], staged.Chain); err != nil || rc != 0 {
-		b.Log.Error("validation FAILED: the chain did not prepare")
-		b.Log.Errorf("staged copy kept for inspection: %s", staged.Root)
-		return 1, err
-	}
 
 	base := staged.Chain[0]
 	checkpoints := b.ReadCheckpoints(base.Dir)
+	// A base that prepare already touched cannot be prepared again: xtrabackup
+	// refuses it, and a chain that was prepared in place is exactly what the
+	// operator wants to check after a prepare or a restore. Its marker and LSN
+	// still prove the chain.
+	if strings.Contains(checkpoints["backup_type"], "prepared") {
+		b.Log.Infof("%s is already prepared; the staged copy needs no prepare", base.Name)
+	} else {
+		if rc, err := b.PrepareDirs(base, staged.Chain); err != nil || rc != 0 {
+			b.Log.Error("validation FAILED: the chain did not prepare")
+			b.Log.Errorf("staged copy kept for inspection: %s", staged.Root)
+			return 1, err
+		}
+		checkpoints = b.ReadCheckpoints(base.Dir)
+	}
+
 	if !strings.Contains(checkpoints["backup_type"], "prepared") {
 		b.Log.Error("validation FAILED: after prepare the base is not marked prepared")
 		b.Log.Errorf("staged copy kept for inspection: %s", staged.Root)

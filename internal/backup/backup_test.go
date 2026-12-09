@@ -402,6 +402,35 @@ func TestValidateProvesThePreparedCopyEndsAtTheTip(t *testing.T) {
 	}
 }
 
+// TestValidateAcceptsAnAlreadyPreparedChain: a prepare in place leaves the base
+// prepared, and xtrabackup refuses a second prepare. The chain is still
+// restorable, so validate must prove it without preparing it again.
+func TestValidateAcceptsAnAlreadyPreparedChain(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, nil, false, false)
+
+	if rc, _ := worker.TakeFull(); rc != 0 {
+		t.Fatal("take full failed")
+	}
+	testutil.Tick()
+	if rc, _ := worker.TakeIncremental(); rc != 0 {
+		t.Fatal("take incremental failed")
+	}
+	inc := mustEntries(t, worker)[1]
+
+	if rc, err := worker.Prepare(inc.Name); err != nil || rc != 0 {
+		t.Fatalf("prepare = %d, %v", rc, err)
+	}
+
+	if rc, err := worker.Validate(inc.Name); err != nil || rc != 0 {
+		t.Fatalf("validate of a prepared chain = %d, %v, want 0", rc, err)
+	}
+	if staged := stagedDirs(t, dir); len(staged) != 0 {
+		t.Errorf("staged copies = %v, want none after a pass", staged)
+	}
+}
+
 // TestValidateFailsWhenAnIncrementIsNotApplied: a staged prepare that skips an
 // increment must fail the validation and keep the copy for inspection.
 func TestValidateFailsWhenAnIncrementIsNotApplied(t *testing.T) {
