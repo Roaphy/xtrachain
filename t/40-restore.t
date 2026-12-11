@@ -246,57 +246,67 @@ if ($^O =~ /MSWin32|cygwin|msys/i) {
 
     # Now the restore path: a datadir whose parent this account cannot write to
     # cannot be renamed, so the helper has to be used.
-    my $locked = File::Spec->catdir($ws, 'locked');
-    mkdir $locked or die "cannot create $locked: $!\n";
-    my $kept_dir = File::Spec->catdir($locked, 'mysql');
-    mkdir $kept_dir or die "cannot create $kept_dir: $!\n";
-    open my $old, '>', File::Spec->catfile($kept_dir, 'ibdata1')
-        or die "cannot write the fake datadir: $!\n";
-    print {$old} "old pages\n";
-    close $old;
-    chmod 0555, $locked or die "cannot lock $locked: $!\n";
+    # Root may rename a directory inside a read-only parent, so the branch
+    # this block tests -- the helper does the move -- never runs for uid 0.
+    # The packaged service runs as a normal account, and there it runs.
+    SKIP: {
+        skip 'as root the rename never fails, so the helper is never used', 6
+            if $> == 0;
 
-    # A stand-in for the packaged helper: only root could really move a datadir
-    # out of a root-owned parent, so the double reports where it put it and the
-    # test checks that the restore asked it and used its answer.
-    my $aside  = File::Spec->catdir($ws, 'aside');
-    my $marker = File::Spec->catfile($ws, 'helper-was-called');
-    my $double = File::Spec->catfile($ws, 'datadir-helper-double.sh');
-    open my $dh, '>', $double or die "cannot write $double: $!\n";
-    print {$dh} "#!/bin/sh\n",
-        "set -eu\n",
-        "[ \"\$1\" = 'move-aside' ] || exit 2\n",
-        ": > '$marker'\n",
-        "mkdir -p '$aside'\n",
-        "printf '%s\\n' '$aside'\n";
-    close $dh;
-    chmod 0755, $double or die "cannot make $double executable: $!\n";
+        my $locked = File::Spec->catdir($ws, 'locked');
+        mkdir $locked or die "cannot create $locked: $!\n";
+        my $kept_dir = File::Spec->catdir($locked, 'mysql');
+        mkdir $kept_dir or die "cannot create $kept_dir: $!\n";
+        open my $old, '>', File::Spec->catfile($kept_dir, 'ibdata1')
+            or die "cannot write the fake datadir: $!\n";
+        print {$old} "old pages\n";
+        close $old;
+        chmod 0555, $locked or die "cannot lock $locked: $!\n";
 
-    local $ENV{XTRACHAIN_DATADIR_HELPER} = $double;
-    local $ENV{XTRACHAIN_SUDO} = '';
+        # A stand-in for the packaged helper: only root could really move a datadir
+        # out of a root-owned parent, so the double reports where it put it and the
+        # test checks that the restore asked it and used its answer.
+        my $aside  = File::Spec->catdir($ws, 'aside');
+        my $marker = File::Spec->catfile($ws, 'helper-was-called');
+        my $double = File::Spec->catfile($ws, 'datadir-helper-double.sh');
+        open my $dh, '>', $double or die "cannot write $double: $!\n";
+        print {$dh} "#!/bin/sh\n",
+            "set -eu\n",
+            "[ \"\$1\" = 'move-aside' ] || exit 2\n",
+            ": > '$marker'\n",
+            "mkdir -p '$aside'\n",
+            "printf '%s\\n' '$aside'\n";
+        close $dh;
+        chmod 0755, $double or die "cannot make $double executable: $!\n";
 
-    my $swapping = new_backup($ws, force => 1);
-    my $swapped = eval { $swapping->preserve_datadir($kept_dir) };
-    is($@, '', 'a datadir this account cannot rename does not stop the restore')
-        or diag $@;
-    is($swapped, $aside, 'the restore uses the path the helper reported');
-    ok(-e $marker, 'and the helper really was called');
-    ok(-d $kept_dir, 'the datadir itself is left for the helper to deal with');
+        local $ENV{XTRACHAIN_DATADIR_HELPER} = $double;
+        local $ENV{XTRACHAIN_SUDO} = '';
 
-    # Without a helper there is nothing to pretend: say so, and say what to do.
-    open my $again, '>', File::Spec->catfile($kept_dir, 'ibdata1')
-        or die "cannot fill the fake datadir: $!\n";
-    print {$again} "new pages\n";
-    close $again;
-    unlink $marker;
-    local $ENV{XTRACHAIN_DATADIR_HELPER} = File::Spec->catfile($ws, 'no-such-helper');
-    my $stuck = eval { $swapping->preserve_datadir($kept_dir); 1 };
-    ok(!$stuck, 'without the helper the restore refuses to go on');
-    like($@, qr/sudoers\.d\/xtrachain/, 'and names the sudoers file to fix');
-    like($@, qr/move it yourself/, 'and how to finish by hand');
-    like($@, qr{/no-such-helper}, 'and the helper path it looked for');
+        my $swapping = new_backup($ws, force => 1);
+        my $swapped = eval { $swapping->preserve_datadir($kept_dir) };
+        is($@, '', 'a datadir this account cannot rename does not stop the restore')
+            or diag $@;
+        is($swapped, $aside, 'the restore uses the path the helper reported');
+        ok(-e $marker, 'and the helper really was called');
+        ok(-d $kept_dir, 'the datadir itself is left for the helper to deal with');
 
-    chmod 0755, $locked;
+        # Without a helper there is nothing to pretend: say so, and say what to do.
+        open my $again, '>', File::Spec->catfile($kept_dir, 'ibdata1')
+            or die "cannot fill the fake datadir: $!\n";
+        print {$again} "new pages\n";
+        close $again;
+        unlink $marker;
+        local $ENV{XTRACHAIN_DATADIR_HELPER} = File::Spec->catfile($ws, 'no-such-helper');
+        my $stuck = eval { $swapping->preserve_datadir($kept_dir); 1 };
+        ok(!$stuck, 'without the helper the restore refuses to go on');
+        like($@, qr/sudoers\.d\/xtrachain/, 'and names the sudoers file to fix');
+        like($@, qr/move it yourself/, 'and how to finish by hand');
+        like($@, qr{/no-such-helper}, 'and the helper path it looked for');
+
+        chmod 0755, $locked;
+    }
+
 }
 
 done_testing();
+
