@@ -94,15 +94,25 @@ tick();
     is($last->take_full, 1, 'a failing full backup reports failure');
 }
 tick();
-is($last->take_incremental, 0, 'an incremental still runs after a failed full');
+my $error = '';
+eval { $last->take_incremental; 1 } or $error = $@;
+like($error, qr/a full backup must come first/,
+    'an increment after a failed full is refused');
+
+# A full that finishes after the failure starts a clean chain.
+tick();
+is($last->take_full, 0, 'the next full backup succeeds');
+tick();
+is($last->take_incremental, 0, 'an increment runs again after it');
 
 my $all = $last->entries;
-is(scalar @$all, 3, 'two fulls and one increment exist');
-is($all->[2]{meta}{basedir}, $all->[0]{name}, 'the increment built on the finished full');
+is(scalar @$all, 4, 'two fulls, the failed one and one increment exist');
+is($all->[3]{meta}{basedir}, $all->[2]{name},
+    'the increment built on the full that finished after the failure');
 
-my $chain = $last->chain_for($all->[2]{name});
-is(scalar @$chain, 2, 'the chain starts at the last finished full');
-is($chain->[0]{name}, $all->[0]{name}, 'and not at the failed one');
-is($last->verify($all->[2]{name}), 0, 'so the chain verifies');
+my $chain = $last->chain_for($all->[3]{name});
+is(scalar @$chain, 2, 'the chain starts at that full');
+is($chain->[0]{name}, $all->[2]{name}, 'and not at the failed one');
+is($last->verify($all->[3]{name}), 0, 'so the chain verifies');
 
 done_testing();

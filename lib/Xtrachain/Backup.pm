@@ -383,6 +383,13 @@ sub take_full {
             started => $stamp, finished => strftime('%Y%m%d-%H%M%S', localtime),
         });
         $self->log->error("xtrabackup exited $rc; partial backup left in $dir");
+        # A full backup that did not finish never becomes a base: the next run
+        # must be a full again, not an increment on an older chain, or the list
+        # would show increments that belong to a base the operator thought was
+        # replaced.
+        eval { $self->chain_state->require_full("the full backup $name failed"); 1 }
+            or $self->log->warn(
+                'could not record that a full backup is needed: ' . ($@ || 'unknown error'));
         return 1;
     }
 
@@ -399,7 +406,8 @@ sub take_incremental {
     my $cfg = $self->config;
 
     if (my $why = $self->chain_state->full_required) {
-        die "the chain was reset by a restore ($why); take a full backup first\n";
+        die "a full backup must come first ($why); the chain was reset or its"
+            . " full backup failed — take a full backup first (`xtrachain full`)\n";
     }
 
     my $tip = $self->chain_tip
@@ -794,20 +802,10 @@ sub delete_backup {
     }
 
     my $entries = $self->entries;
-    my $after_this = 0;
-    my @dependent;
-    for my $item (@$entries) {
-        if ($after_this) {
-            last if $item->{type} eq 'full';
-            push @dependent, $item->{name};
-        } elsif ($item->{name} eq $name) {
-            $after_this = 1;
-        }
-    }
-
+    my @dependent = $self->_dependents($name, $entries);
     if (@dependent) {
         $self->log->error("$name is the base of " . join(', ', @dependent)
-            . '; delete those incrementals first, or the chain has no base');
+            . '; delete those backups first, or the chain has no base');
         return 1;
     }
 
@@ -822,6 +820,43 @@ sub delete_backup {
 
     $self->log->info("deleted $name");
     return 0;
+}
+
+# The backups that cannot open without $name: the ones whose chain link leads
+# back to it. The link is basedir in the entry metadata; an increment from before
+# that field was recorded is tied to the full in front of it, which is what the
+# name order says.
+#
+# A failed full backup has no links, so it is not the base of anything and can be
+# deleted even when increments taken later sit in the list.
+sub _dependents {
+    my ($self, $name, $entries) = @_;
+
+    my %children;
+    my $current_full = '';
+    for my $entry (@$entries) {
+        my $base = $entry->{meta}{basedir};
+        $base = undef if defined $base && !length $base;
+        $base = $current_full
+            if !defined $base && $entry->{type} eq 'inc';
+        push @{ $children{$base} }, $entry->{name}
+            if defined $base && length $base;
+        $current_full = $entry->{name} if $entry->{type} eq 'full';
+    }
+
+    my @out;
+    my %seen = ($name => 1);
+    my @queue = ($name);
+    while (@queue) {
+        my $current = shift @queue;
+        for my $child (@{ $children{$current} || [] }) {
+            next if $seen{$child};
+            $seen{$child} = 1;
+            push @out, $child;
+            push @queue, $child;
+        }
+    }
+    return sort @out;
 }
 
 # ------------------------------------------------------- staging & restore --

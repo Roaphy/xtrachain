@@ -28,6 +28,10 @@ that GitHub release, with the packages attached there. Older releases are on the
   run is a full again, and an increment is refused until one finishes, so
   increments can no longer hang off an older base the operator thought was
   replaced.
+- **The same two fixes in the Perl program.** A failed full now asks for a new
+  full there too, and `delete` follows the chain record (`basedir`) instead of
+  the order of the names, so a failed full can be removed while a real base
+  cannot. `t/93-chain.t` covers both.
 - **Delete follows the chain, not the name order.** A backup is refused only
   when another backup really starts at it (`basedir`), and a failed full, which
   no chain uses, can be deleted even when later backups sit in the list.
