@@ -22,6 +22,16 @@ that GitHub release, with the packages attached there. Older releases are on the
   way there, so the old build and the Go build share one config file while
   both are on the machine, and `t/92-replica.t` covers it.
 
+### Fixed
+
+- **A full backup that fails no longer leaves the chain half-open.** The next
+  run is a full again, and an increment is refused until one finishes, so
+  increments can no longer hang off an older base the operator thought was
+  replaced.
+- **Delete follows the chain, not the name order.** A backup is refused only
+  when another backup really starts at it (`basedir`), and a failed full, which
+  no chain uses, can be deleted even when later backups sit in the list.
+
 ## 0.4.0 — 2026-12-09
 
 ### Added

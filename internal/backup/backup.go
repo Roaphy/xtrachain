@@ -456,6 +456,13 @@ func (b *Backup) TakeFull() (int, error) {
 			"started": stamp, "finished": time.Now().Format("20060102-150405"),
 		})
 		b.Log.Errorf("xtrabackup exited %d; partial backup left in %s", rc, dir)
+		// A full backup that did not finish never becomes a base: the next run
+		// must be a full again, not an increment on an older chain, or the list
+		// would show increments that belong to a base the operator thought was
+		// replaced.
+		if err := b.ChainState().RequireFull("the full backup " + name + " failed"); err != nil {
+			b.Log.Warnf("could not record that a full backup is needed: %v", err)
+		}
 		return 1, nil
 	}
 
@@ -475,7 +482,7 @@ func (b *Backup) TakeIncremental() (int, error) {
 	cfg := b.Config
 
 	if why := b.ChainState().FullRequired(); why != "" {
-		return 1, fmt.Errorf("the chain was reset by a restore (%s); take a full backup first", why)
+		return 1, fmt.Errorf("a full backup must come first (%s); the chain was reset or its full backup failed — run `xtrachain full`", why)
 	}
 
 	tip := b.ChainTip()
@@ -1026,21 +1033,8 @@ func (b *Backup) DeleteBackup(name string) (int, error) {
 		return 1, err
 	}
 
-	afterThis := false
-	var dependent []string
-	for _, item := range entries {
-		if afterThis {
-			if item.Type == "full" {
-				break
-			}
-			dependent = append(dependent, item.Name)
-		} else if item.Name == name {
-			afterThis = true
-		}
-	}
-
-	if len(dependent) > 0 {
-		b.Log.Errorf("%s is the base of %s; delete those incrementals first, or the chain has no base",
+	if dependent := dependentsOf(name, entries); len(dependent) > 0 {
+		b.Log.Errorf("%s is the base of %s; delete those backups first, or the chain has no base",
 			name, strings.Join(dependent, ", "))
 		return 1, nil
 	}
@@ -1052,6 +1046,56 @@ func (b *Backup) DeleteBackup(name string) (int, error) {
 
 	b.Log.Infof("deleted %s", name)
 	return 0, nil
+}
+
+// dependentsOf lists the backups that cannot open without name: the ones whose
+// chain link leads back to it. The link is basedir in manager.json; an increment
+// from before that field was recorded is tied to the full in front of it, which
+// is what the name order says.
+//
+// A failed full backup has no links, so it is not the base of anything and can
+// be deleted even when increments taken later sit in the list.
+func dependentsOf(name string, entries []*Entry) []string {
+	byName := make(map[string]*Entry, len(entries))
+	order := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		byName[entry.Name] = entry
+		order = append(order, entry.Name)
+	}
+
+	children := map[string][]string{}
+	currentFull := ""
+	for _, item := range order {
+		entry := byName[item]
+		base, _ := entry.Meta["basedir"].(string)
+		if base == "" && entry.Type == "inc" {
+			base = currentFull
+		}
+		if base != "" {
+			children[base] = append(children[base], item)
+		}
+		if entry.Type == "full" {
+			currentFull = item
+		}
+	}
+
+	var out []string
+	seen := map[string]bool{name: true}
+	queue := []string{name}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		for _, child := range children[current] {
+			if seen[child] {
+				continue
+			}
+			seen[child] = true
+			out = append(out, child)
+			queue = append(queue, child)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // --------------------------------------------------------- staging & restore --
