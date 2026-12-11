@@ -4,6 +4,21 @@ What changed in each release, newest first. Every section is also the text of
 that GitHub release, with the packages attached there. Older releases are on the
 [releases page](https://github.com/Roaphy/xtrachain/releases).
 
+## Unreleased
+
+### Added
+
+- **Replica backups.** On a host that copies from another MySQL server the
+  backup now gets `--slave-info --safe-slave-backup`, so it records the source
+  position and can follow a new primary after a restore. XtraBackup 8.0 asks
+  for the safe flag whenever GTID is off and the SQL thread has workers; it
+  stops that thread for the copy, and replication catches up afterwards.
+  `replica` is `auto` by default: the manager asks `SHOW REPLICA STATUS`,
+  falls back to `SHOW SLAVE STATUS`, then looks for a relay log in the
+  datadir. Set it to `on` or `off` to decide for the host yourself. The header
+  of the UI marks a replica, and the configuration form shows what the check
+  found.
+
 ## 0.4.0 — 2026-12-09
 
 ### Added

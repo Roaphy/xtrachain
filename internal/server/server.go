@@ -64,6 +64,12 @@ type Server struct {
 
 	authStamp string
 	authCache map[string]bool
+
+	// The replica question costs a MySQL client call, so its answer is kept for
+	// a minute: the page polls the status far more often than a host changes.
+	replicaMu sync.Mutex
+	replica   backup.Replica
+	replicaAt time.Time
 }
 
 // New builds the server, creating the state directory and loading its jobs.
@@ -75,7 +81,7 @@ func New(cfg *config.Config, logger *log.Logger, assets, version, bind string, p
 	_ = os.Chmod(state, 0o700) // schedule state, job logs and the UI token live here
 
 	if version == "" {
-		version = "0.4.0"
+		version = "0.3.2"
 	}
 
 	s := &Server{
@@ -93,6 +99,22 @@ func New(cfg *config.Config, logger *log.Logger, assets, version, bind string, p
 	s.schedule = schedule.New(filepath.Join(state, "schedule.json"))
 	s.historySeen = len(s.jobs.HistoryList())
 	return s
+}
+
+// ReplicaInfo says whether this host is a replica, and why. The answer is
+// cached for a minute so the polling status does not run the client each time.
+func (s *Server) ReplicaInfo() backup.Replica {
+	s.replicaMu.Lock()
+	defer s.replicaMu.Unlock()
+
+	if !s.replicaAt.IsZero() && time.Since(s.replicaAt) < time.Minute {
+		return s.replica
+	}
+
+	worker := backup.New(s.Config, s.Log, nil)
+	s.replica = worker.ReplicaInfo()
+	s.replicaAt = time.Now()
+	return s.replica
 }
 
 // Jobs is the job manager, for tests and the CLI.
@@ -1084,7 +1106,7 @@ func (s *Server) apiConfig(w http.ResponseWriter, jsonBody map[string]any) {
 
 	for _, key := range []string{"backup_root", "datadir", "defaults_file", "socket", "user",
 		"log_file", "xtrabackup_bin", "compress", "encrypt", "encrypt_key_file", "stage_root",
-		"state_dir", "datadir_owner"} {
+		"state_dir", "datadir_owner", "replica"} {
 		if value, ok := jsonBody[key]; ok {
 			raw[key] = value
 		}
@@ -1402,6 +1424,7 @@ func (s *Server) state() map[string]any {
 		"compress":         cfg.Compress(),
 		"encrypt":          cfg.Encrypt(),
 		"encrypt_key_file": cfg.EncryptKeyFile(),
+		"replica":          cfg.ReplicaMode(),
 		"extra_args":       append([]string{}, cfg.ExtraArgs()...),
 		"retention": map[string]any{
 			"full_backups": cfg.KeepFull(),
@@ -1427,8 +1450,15 @@ func (s *Server) state() map[string]any {
 		},
 	}
 
+	replica := s.ReplicaInfo()
+
 	return map[string]any{
-		"version":              s.Version,
+		"version": s.Version,
+		"replica": map[string]any{
+			"mode": cfg.ReplicaMode(),
+			"on":   boolInt(replica.On),
+			"why":  replica.Why,
+		},
 		"config_path":          cfg.Path(),
 		"now":                  now,
 		"password_set":         boolInt(cfg.PasswordSet()),

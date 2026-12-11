@@ -541,6 +541,7 @@ sudo XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 | `encrypt` | `none` | `none`, `AES128`, `AES192`, `AES256` |
 | `encrypt_key_file` | `xtrachain-backup.key` beside the config | raw key, one line, mode `600` |
 | `extra_args` | `[]` | extra xtrabackup arguments |
+| `replica` | `auto` | `auto`, `on`, `off`: `--slave-info` on the backup of a replica |
 | `stage_root` | `backup_root/.stage` | staging copies for validate and restore; follows `backup_root` unless set |
 | `state_dir` | `backup_root/.xtrachain` | schedule, job history, logs, UI password; moves with `backup_root` |
 | `schedule.enabled` | `true` | run backups automatically |

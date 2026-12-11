@@ -162,6 +162,20 @@ func New(data map[string]any, path string) (*Config, error) {
 	}
 	data["encrypt"] = algorithm
 
+	// When this host is a replica, xtrabackup must be told --slave-info, or the
+	// backup cannot be pointed at a new primary. The default is to look, not to
+	// trust: a machine that stops being a replica must stop passing the flag.
+	replica := strings.ToLower(cfg.str("replica"))
+	if replica == "" {
+		replica = "auto"
+	}
+	switch replica {
+	case "auto", "on", "off":
+	default:
+		return nil, errors.New("replica must be one of auto, on or off")
+	}
+	data["replica"] = replica
+
 	if err := stringList(data, "extra_args"); err != nil {
 		return nil, err
 	}
@@ -381,6 +395,16 @@ func (c *Config) Encrypt() string       { return c.str("encrypt") }
 // DatadirOwner is the ownership handed to the restored datadir, e.g.
 // "mysql:mysql".
 func (c *Config) DatadirOwner() string { return c.str("datadir_owner") }
+
+// ReplicaMode is when to pass --slave-info: "auto" (the default) looks for a
+// replica channel on this host, "on" always passes it and "off" never does.
+func (c *Config) ReplicaMode() string {
+	switch mode := strings.ToLower(c.str("replica")); mode {
+	case "on", "off":
+		return mode
+	}
+	return "auto"
+}
 
 // MysqlRestartCommand is how the manager may restart the database after a
 // restore: an argv list, never a shell string.

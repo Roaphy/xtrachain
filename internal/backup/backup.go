@@ -70,6 +70,10 @@ type Backup struct {
 
 	defaultsArgv []string
 	tempDefaults string
+
+	// slaveInfo is true when this backup was given --slave-info, so manager.json
+	// says what the backup holds.
+	slaveInfo bool
 }
 
 // New builds a Backup.
@@ -431,6 +435,7 @@ func (b *Backup) TakeFull() (int, error) {
 	}
 	argv := append([]string{cfg.XtrabackupBin()}, defaults...)
 	argv = append(argv, "--backup", "--target-dir="+dir)
+	argv = append(argv, b.SlaveInfoArgs()...)
 	tuning, err := b.TuningArgs()
 	if err != nil {
 		b.CleanupDefaults()
@@ -454,7 +459,8 @@ func (b *Backup) TakeFull() (int, error) {
 		return 1, nil
 	}
 
-	b.Record(name, dir, "full", started, "")
+	meta := b.Record(name, dir, "full", started, "")
+	b.noteSlaveInfo(dir, meta)
 	b.ChainState().ClearFullRequired() // a full backup starts a new chain
 	return 0, nil
 }
@@ -503,6 +509,7 @@ func (b *Backup) TakeIncremental() (int, error) {
 	}
 	argv := append([]string{cfg.XtrabackupBin()}, defaults...)
 	argv = append(argv, "--backup", "--target-dir="+dir, "--incremental-basedir="+tip.Dir)
+	argv = append(argv, b.SlaveInfoArgs()...)
 	tuning, err := b.TuningArgs()
 	if err != nil {
 		b.CleanupDefaults()
@@ -527,7 +534,8 @@ func (b *Backup) TakeIncremental() (int, error) {
 		return 1, nil
 	}
 
-	b.Record(name, dir, "inc", started, tip.Name)
+	meta := b.Record(name, dir, "inc", started, tip.Name)
+	b.noteSlaveInfo(dir, meta)
 
 	expected := tip.Checkpoints["to_lsn"]
 	actual := b.ReadCheckpoints(dir)["from_lsn"]
