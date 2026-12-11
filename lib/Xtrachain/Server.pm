@@ -1099,7 +1099,7 @@ sub api_config {
 
     for my $key (qw(backup_root datadir defaults_file socket user log_file
                     xtrabackup_bin compress encrypt encrypt_key_file stage_root
-                    state_dir datadir_owner)) {
+                    state_dir datadir_owner replica)) {
         next unless exists $json->{$key};
         $raw{$key} = $json->{$key};
     }
@@ -1218,6 +1218,8 @@ sub api_config {
     }
 
     $self->{config} = $new;
+    delete $self->{replica_cache};    # replica may have changed
+    delete $self->{replica_at};
     if ($state_moved) {
         # The config on disk now names the new directory, so the old copy is
         # only litter; a failure to remove it is logged, not answered with a 500.
@@ -1241,6 +1243,33 @@ sub api_config {
 }
 
 # ------------------------------------------------------------------- state ---
+
+# Does this host need --slave-info? The check costs a MySQL client call, so the
+# answer is kept for a minute; saving the configuration drops it.
+sub replica_info {
+    my ($self) = @_;
+    my $now = time;
+    if ($self->{replica_at} && $now - $self->{replica_at} < 60) {
+        return $self->{replica_cache};
+    }
+
+    my $backup = Xtrachain::Backup->new(
+        config => $self->config,
+        log    => $self->log,
+        run    => Xtrachain::Run->new(log => $self->log),
+    );
+
+    my $info = eval { $backup->replica_info };
+    if (!$info || ref $info ne 'HASH') {
+        my $error = $@ || 'unknown error';
+        $error =~ s/\s+\z//;
+        $info = { on => 0, why => 'the replica check failed: ' . $error };
+    }
+
+    $self->{replica_cache} = $info;
+    $self->{replica_at}    = $now;
+    return $info;
+}
 
 sub state {
     my $self   = shift;
@@ -1312,6 +1341,7 @@ sub state {
 
     return {
         version     => $self->{version},
+        replica     => $self->replica_info,
         config_path => $config->path,
         now         => $now,
         password_set      => $config->password_set ? 1 : 0,
@@ -1336,6 +1366,7 @@ sub state {
             # the path only: the key itself never leaves the server
             encrypt        => $config->encrypt,
             encrypt_key_file => $config->encrypt_key_file,
+            replica        => $config->replica_mode,
             extra_args     => [ $config->extra_args ],
             # the effective policy, defaults included: the form shows what
             # pruning will actually do, not an empty field

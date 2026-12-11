@@ -260,6 +260,98 @@ sub _backup_name {
     return strftime('%Y%m%d-%H%M%S', localtime) . "-$kind";
 }
 
+# ----------------------------------------------------------------- replica --
+
+# Does this host need --slave-info? "auto" asks MySQL first, then looks for a
+# relay log in the datadir, which only a replica keeps.
+sub replica_info {
+    my ($self) = @_;
+    my $mode = $self->config->replica_mode;
+    return { on => 1, why => 'set in the configuration' } if $mode eq 'on';
+    return { on => 0, why => 'set to off in the configuration' } if $mode eq 'off';
+
+    if (my $status = $self->_replica_from_status) {
+        return $status;
+    }
+    if (my $why = $self->_replica_from_relay_log) {
+        return { on => 1, why => $why };
+    }
+    return { on => 0, why => 'no replica channel and no relay log in the datadir' };
+}
+
+# The client reads the same option file as xtrabackup, so a stored password and
+# the socket are honoured. SHOW REPLICA STATUS needs MySQL 8.0.22 or newer;
+# SHOW SLAVE STATUS covers the rest. Undef means the client is missing or could
+# not run, so the caller falls back to the datadir.
+sub _replica_from_status {
+    my ($self) = @_;
+    my $client = _find_program('mysql') or return undef;
+
+    $self->apply_password_env;
+    my @defaults = $self->defaults_args;
+    for my $query ('SHOW REPLICA STATUS', 'SHOW SLAVE STATUS') {
+        my ($lines, $rc) = $self->run->capture(
+            $client, @defaults, '--batch', '--skip-column-names', '-e', $query);
+        next unless defined $rc && $rc == 0;
+        for my $line (@{ $lines || [] }) {
+            return { on => 1, why => 'this server has a replica channel' }
+                if defined $line && $line =~ /\S/;
+        }
+        return { on => 0, why => 'the server has no replica channel' };
+    }
+    return undef;
+}
+
+sub _replica_from_relay_log {
+    my ($self) = @_;
+    my $datadir = $self->config->datadir;
+    return undef unless length $datadir && -d $datadir;
+
+    opendir my $dh, $datadir or return undef;
+    my @names = sort readdir $dh;
+    closedir $dh;
+    for my $name (@names) {
+        next unless $name =~ /(?:^|-)relay(?:-bin)?\.(?:index|\d+)\z/;
+        return "the datadir holds a relay log ($name)";
+    }
+    return undef;
+}
+
+sub _find_program {
+    my $name = shift;
+    for my $dir (split /:/, $ENV{PATH} || '') {
+        next unless length $dir;
+        my $path = File::Spec->catfile($dir, $name);
+        return $path if -f $path && -x _;
+    }
+    return undef;
+}
+
+# --safe-slave-backup goes with --slave-info: xtrabackup 8.0 refuses the flag
+# alone when GTID is off and the SQL thread has workers (the default). An
+# operator who typed their own version keeps it, timeout and all.
+sub slave_info_args {
+    my ($self) = @_;
+    my $info = $self->replica_info;
+    return () unless $info->{on};
+
+    $self->log->info("replica ($info->{why}): adding --slave-info");
+    $self->{slave_info} = 1;
+    my @args = ('--slave-info');
+    push @args, '--safe-slave-backup'
+        unless grep { /\A--safe-slave-backup/ } $self->config->extra_args;
+    return @args;
+}
+
+# Put the flag in manager.json, so the backup says what it holds.
+sub note_slave_info {
+    my ($self, $dir, $meta) = @_;
+    return unless $self->{slave_info};
+    $meta->{slave_info} = 1;
+    $self->write_meta($dir, $meta);
+    return 1;
+}
+
 sub take_full {
     my ($self) = @_;
     $self->apply_password_env;
@@ -278,6 +370,7 @@ sub take_full {
         $self->defaults_args,
         '--backup',
         '--target-dir=' . $dir,
+        $self->slave_info_args,
         $self->tuning_args,
     );
     $self->cleanup_defaults;
@@ -293,7 +386,8 @@ sub take_full {
         return 1;
     }
 
-    $self->record($name, $dir, 'full', $started, undef);
+    my $full_meta = $self->record($name, $dir, 'full', $started, undef);
+    $self->note_slave_info($dir, $full_meta);
     $self->chain_state->clear_full_required;    # a full backup starts a new chain
     return 0;
 }
@@ -327,6 +421,7 @@ sub take_incremental {
         '--backup',
         '--target-dir=' . $dir,
         '--incremental-basedir=' . $tip->{dir},
+        $self->slave_info_args,
         $self->tuning_args,
     );
     $self->cleanup_defaults;
@@ -344,6 +439,7 @@ sub take_incremental {
     }
 
     my $meta = $self->record($name, $dir, 'inc', $started, $tip->{name});
+    $self->note_slave_info($dir, $meta);
 
     my $expected = $tip->{checkpoints}{to_lsn};
     my $actual   = $self->read_checkpoints($dir)->{from_lsn};

@@ -99,6 +99,16 @@ sub new {
         $data->{extra_args} = [];
     }
 
+    # When this host copies from another MySQL server, xtrabackup must be told
+    # --slave-info, or the backup cannot be pointed at a new primary. "auto"
+    # looks on this host; "on" and "off" decide for it.
+    my $replica = defined $data->{replica} ? lc $data->{replica} : '';
+    die "replica must be one of auto, on or off\n" if ref $replica;
+    $replica = 'auto' if $replica eq '';
+    die "replica must be one of auto, on or off\n"
+        unless $replica eq 'auto' || $replica eq 'on' || $replica eq 'off';
+    $data->{replica} = $replica;
+
     my $restart = $data->{mysql_restart_command};
     if (defined $restart) {
         die "mysql_restart_command must be a list of strings\n"
@@ -231,6 +241,10 @@ sub restore_roots {
 sub log_file           { $_[0]{log_file} }
 sub parallel           { $_[0]{parallel} }
 sub compress           { $_[0]{compress} }
+
+# When to pass --slave-info: "auto" (the default) looks for a replica channel
+# on this host, "on" always passes it and "off" never does.
+sub replica_mode       { $_[0]{replica} || 'auto' }
 sub encrypt            { $_[0]{encrypt} }
 sub extra_args         { @{ $_[0]{extra_args} } }
 sub retention          { $_[0]{retention} || {} }

@@ -18,6 +18,9 @@ that GitHub release, with the packages attached there. Older releases are on the
   datadir. Set it to `on` or `off` to decide for the host yourself. The header
   of the UI marks a replica, and the configuration form shows what the check
   found.
+- **The same replica setting in the Perl program.** `replica` is read the same
+  way there, so the old build and the Go build share one config file while
+  both are on the machine, and `t/92-replica.t` covers it.
 
 ## 0.4.0 — 2026-12-09
 
