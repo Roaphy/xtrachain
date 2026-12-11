@@ -117,6 +117,14 @@ func (s *Server) ReplicaInfo() backup.Replica {
 	return s.replica
 }
 
+// ClearReplicaCache forgets the last replica answer, so the next state shows the
+// effect of a new config without waiting out the minute it is kept.
+func (s *Server) ClearReplicaCache() {
+	s.replicaMu.Lock()
+	s.replicaAt = time.Time{}
+	s.replicaMu.Unlock()
+}
+
 // Jobs is the job manager, for tests and the CLI.
 func (s *Server) Jobs() *jobs.Manager { return s.jobs }
 
@@ -1232,6 +1240,7 @@ func (s *Server) apiConfig(w http.ResponseWriter, jsonBody map[string]any) {
 	s.xtrabackupVersion = nil // the binary or its path may have changed
 	s.authStamp = ""
 	s.mu.Unlock()
+	s.ClearReplicaCache() // replica may have changed, and its reason with it
 
 	s.Log.Info("configuration saved from the UI")
 	state := s.state()

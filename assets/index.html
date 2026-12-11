@@ -351,13 +351,12 @@
           <input type="text" id="c-encrypt_key_file"
                  placeholder="(default: xtrachain-backup.key beside the config)"></div>
       </div>
-      <div class="field"><label for="c-replica">Replica backups (xtrabackup --slave-info)</label>
-        <select id="c-replica">
-          <option value="auto">auto — detect on this host</option>
-          <option value="on">on — always pass --slave-info</option>
-          <option value="off">off — never pass it</option>
-        </select>
-        <div class="muted" id="replica-state" style="font-size:11.5px;margin-top:3px"></div></div>
+      <div class="check">
+        <input type="checkbox" id="c-replica">
+        <label for="c-replica" style="margin:0">Replica backups: always pass
+          <span class="mono">--slave-info</span></label>
+        <span class="muted" id="replica-state" style="font-size:11.5px;margin-left:auto"></span>
+      </div>
       <div class="field"><label for="c-extra_args">Extra xtrabackup args (comma separated)</label>
         <input type="text" id="c-extra_args" placeholder="--no-version-check"></div>
       <div class="row">
@@ -521,8 +520,20 @@ function render() {
     '), so every backup gets --slave-info.';
   const replicaNote = $('replica-state');
   if (replicaNote) {
-    replicaNote.textContent = 'on this host: ' + (replica.on ? 'replica' : 'not a replica') +
-      ' — ' + (replica.why || 'not checked yet');
+    // The tick forces the flag on; unticked is the default, which looks on
+    // this host. A config that still says "off" is shown as it is.
+    const mode = (state.config && state.config.replica) || 'auto';
+    if (mode === 'on') {
+      replicaNote.textContent = 'forced on';
+    } else if (mode === 'off') {
+      replicaNote.textContent = 'off';
+    } else {
+      replicaNote.textContent = 'auto: ' + (replica.on ? 'replica' : 'not a replica');
+    }
+    // The full reason stays in the tooltip: the line has to stay one line.
+    replicaNote.title = mode === 'on'
+      ? 'Every backup gets --slave-info --safe-slave-backup.'
+      : 'Detected here: ' + (replica.why || 'not checked yet');
   }
 
   if (state.job) {
@@ -858,7 +869,7 @@ function fillForm() {
   // the hint, which reads like a path the tool would really use.
   $('c-stage_root').placeholder = c.backup_root
     ? c.backup_root.replace(/\/+$/, '') + '/.stage' : '(default: backup_root/.stage)';
-  $('c-replica').value = c.replica || 'auto';
+  $('c-replica').checked = c.replica === 'on';
   $('c-extra_args').value = (c.extra_args || []).join(', ');
   $('c-full_backups').value = c.retention.full_backups ?? '';
   $('c-max_age_days').value = c.retention.max_age_days ?? '';
@@ -1267,7 +1278,7 @@ $('btn-save').onclick = async () => {
     datadir_owner: $('c-datadir_owner').value.trim(),
     mysql_restart_command: $('c-mysql_restart_command').value.trim(),
     extra_args: $('c-extra_args').value,
-    replica: $('c-replica').value,
+    replica: $('c-replica').checked ? 'on' : 'auto',
     parallel: $('c-parallel').value ? Number($('c-parallel').value) : null,
     retention: {},
     schedule: {
