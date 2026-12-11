@@ -351,14 +351,14 @@
           <input type="text" id="c-encrypt_key_file"
                  placeholder="(default: xtrachain-backup.key beside the config)"></div>
       </div>
+      <div class="field"><label for="c-extra_args">Extra xtrabackup args (comma separated)</label>
+        <input type="text" id="c-extra_args" placeholder="--no-version-check"></div>
       <div class="check">
         <input type="checkbox" id="c-replica">
         <label for="c-replica" style="margin:0">Replica backups: always pass
           <span class="mono">--slave-info</span></label>
         <span class="muted" id="replica-state" style="font-size:11.5px;margin-left:auto"></span>
       </div>
-      <div class="field"><label for="c-extra_args">Extra xtrabackup args (comma separated)</label>
-        <input type="text" id="c-extra_args" placeholder="--no-version-check"></div>
       <div class="row">
         <div class="field"><label for="c-full_backups">Keep full chains</label>
           <input type="number" id="c-full_backups" min="1" max="999" placeholder="7">
