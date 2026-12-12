@@ -35,6 +35,8 @@ that GitHub release, with the packages attached there. Older releases are on the
   belongs to the older chain. The chain, verify, prepare and delete now follow
   the base each backup recorded.
 - **The same rules in the Perl program**, with `t/93-chain.t` to cover them.
+- **`validate` on the Perl command line**, so both programs offer the same
+  commands. `t/70-cli.t` runs it.
 - **Delete follows the chain, not the name order.** A backup is refused only
   when another backup really starts at it (`basedir`), and a failed full, which
   no chain uses, can be deleted even when later backups sit in the list.

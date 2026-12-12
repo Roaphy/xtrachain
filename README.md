@@ -503,6 +503,7 @@ xtrachain full                                      full backup
 xtrachain inc                                       incremental since the newest backup
 xtrachain prepare -b NAME                           prepare in place (ends the chain)
 xtrachain verify [-b NAME]                          check the chain
+xtrachain validate [-b NAME]                        staged prepare, proves the chain restores
 xtrachain restore -b NAME -d PATH                   staged prepare + copy-back
 xtrachain restore --at '2026-12-04 20:30' -d PATH   nearest backup to that time
 xtrachain list | xtrachain status

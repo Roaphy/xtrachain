@@ -86,8 +86,9 @@ my %commands = (
     full    => 'take a full backup',
     inc     => 'take an incremental backup from the newest backup',
     prepare => 'prepare a backup chain for restore',
-    verify  => 'check a backup and its chain',
-    restore => 'copy a prepared backup back into a datadir',
+    verify   => 'check a backup and its chain',
+    validate => 'prove that a chain prepares and can be restored',
+    restore  => 'copy a prepared backup back into a datadir',
     list    => 'list backups',
     status  => 'show the newest backup',
     prune   => 'delete old backup chains',
@@ -140,6 +141,7 @@ my $rc = eval {
     elsif ($command eq 'inc')  { $backup->take_incremental }
     elsif ($command eq 'prepare') { $backup->prepare($opt{backup}) }
     elsif ($command eq 'verify')  { $backup->verify($opt{backup}) }
+    elsif ($command eq 'validate') { $backup->validate($opt{backup}) }
     elsif ($command eq 'restore') { $backup->restore(%opt) }
     elsif ($command eq 'list')    { $backup->list_backups }
     elsif ($command eq 'status')  { $backup->status }
@@ -296,6 +298,7 @@ Commands:
   inc               Take an incremental backup based on the newest backup
   prepare           Apply the log of a chain (default: newest backup)
   verify            Check a backup and the chain it depends on
+  validate          Prove that a chain prepares and can be restored
   restore           Copy a prepared backup back into a datadir
   list              List backups under backup_root
   status            Show the newest backup
