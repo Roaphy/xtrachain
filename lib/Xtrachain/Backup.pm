@@ -790,19 +790,7 @@ sub prune {
         return 0;
     }
 
-    my @chains;
-    my $current;
-    for my $entry (@$entries) {
-        if ($entry->{type} eq 'full') {
-            push @chains, $current if $current;
-            $current = [$entry];
-        } elsif ($current) {
-            push @$current, $entry;
-        } else {
-            push @chains, [$entry];
-        }
-    }
-    push @chains, $current if $current;
+    my @chains = @{ $self->_prune_chains($entries) };
 
     my $keep = defined $opt{keep} ? $opt{keep} : $self->config->keep_full;
     my $apply = $self->{yes} && !$self->run->dry_run ? 1 : 0;
@@ -859,6 +847,34 @@ sub prune {
 
     $self->log->info('pass --yes to delete these backups') unless $apply;
     return 0;
+}
+
+# Group the entries into retention chains. Each increment joins the chain of the
+# full backup it recorded in basedir, as chain_for follows it: the order of the
+# names is not enough, because a full taken in the same second sorts in front of
+# an increment that belongs to an older chain. An increment with no finished full
+# of its own is a chain of one, and prune leaves it alone.
+sub _prune_chains {
+    my ($self, $entries) = @_;
+
+    my (%attached, %in_chain);
+    for my $entry (@$entries) {
+        next if $entry->{type} eq 'full';
+        my $chain = eval { $self->chain_for($entry->{name}) };
+        next if !$chain || !@$chain;
+        push @{ $attached{ $chain->[0]{name} } }, $entry;
+        $in_chain{ $entry->{name} } = 1;
+    }
+
+    my @chains;
+    for my $entry (@$entries) {
+        if ($entry->{type} eq 'full') {
+            push @chains, [$entry, @{ $attached{ $entry->{name} } || [] }];
+        } elsif (!$in_chain{ $entry->{name} }) {
+            push @chains, [$entry];
+        }
+    }
+    return \@chains;
 }
 
 # Delete one backup directory. A backup that a later incremental was taken

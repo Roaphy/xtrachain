@@ -191,6 +191,35 @@ func TestChainFollowsBasedirNotNames(t *testing.T) {
 	}
 }
 
+// TestPruneFollowsBasedirNotNames: a full taken in the same second as an
+// increment sorts in front of it, so grouping by names would put the increment
+// under the wrong full. Prune must group it under the full it was taken from.
+func TestPruneFollowsBasedirNotNames(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, nil, false, true)
+	root := worker.Config.BackupRoot()
+
+	older := "20260101-100000-full"
+	inc := "20260101-100001-inc"
+	newer := "20260101-100001-full" // same second as the increment, sorts first
+	fakeFull(t, root, older, "10")
+	fakeInc(t, root, inc, older)
+	fakeFull(t, root, newer, "20")
+
+	if rc, err := worker.Prune(1, true); err != nil || rc != 0 {
+		t.Fatalf("prune = %d, %v", rc, err)
+	}
+	for _, name := range []string{older, inc} {
+		if _, err := os.Stat(filepath.Join(root, name)); err == nil {
+			t.Errorf("%s should be pruned with its own chain", name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, newer)); err != nil {
+		t.Errorf("the newest chain should stay: %v", err)
+	}
+}
+
 // names is the names of the chain, for a failure message.
 func names(chain []*backup.Entry) []string {
 	out := make([]string, 0, len(chain))

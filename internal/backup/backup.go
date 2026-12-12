@@ -984,23 +984,7 @@ func (b *Backup) Prune(keep int64, hasKeep bool) (int, error) {
 		return 0, nil
 	}
 
-	var chains [][]*Entry
-	var current []*Entry
-	for _, entry := range entries {
-		if entry.Type == "full" {
-			if current != nil {
-				chains = append(chains, current)
-			}
-			current = []*Entry{entry}
-		} else if current != nil {
-			current = append(current, entry)
-		} else {
-			chains = append(chains, []*Entry{entry})
-		}
-	}
-	if current != nil {
-		chains = append(chains, current)
-	}
+	chains := b.pruneChains(entries)
 
 	if !hasKeep {
 		keep = b.Config.KeepFull()
@@ -1061,6 +1045,41 @@ func (b *Backup) Prune(keep int64, hasKeep bool) (int, error) {
 		b.Log.Info("pass --yes to delete these backups")
 	}
 	return 0, nil
+}
+
+// pruneChains groups the entries into retention chains. Each increment joins
+// the chain of the full backup it recorded in basedir, as ChainFor follows it:
+// the order of the names is not enough, because a full taken in the same second
+// sorts in front of an increment that belongs to an older chain. An increment
+// with no finished full of its own is a chain of one, and prune leaves it alone.
+func (b *Backup) pruneChains(entries []*Entry) [][]*Entry {
+	attached := make(map[string][]*Entry)
+	inChain := make(map[string]bool)
+	for _, entry := range entries {
+		if entry.Type == "full" {
+			continue
+		}
+		chain, err := b.ChainFor(entry.Name)
+		if err != nil || len(chain) == 0 {
+			continue
+		}
+		base := chain[0].Name
+		attached[base] = append(attached[base], entry)
+		inChain[entry.Name] = true
+	}
+
+	var chains [][]*Entry
+	for _, entry := range entries {
+		if entry.Type == "full" {
+			chains = append(chains, append([]*Entry{entry}, attached[entry.Name]...))
+			continue
+		}
+		if inChain[entry.Name] {
+			continue
+		}
+		chains = append(chains, []*Entry{entry})
+	}
+	return chains
 }
 
 // DeleteBackup deletes one backup directory. A backup a later incremental was

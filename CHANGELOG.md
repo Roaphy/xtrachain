@@ -34,6 +34,9 @@ that GitHub release, with the packages attached there. Older releases are on the
   share a second, and a new full then sorts in front of an increment that
   belongs to the older chain. The chain, verify, prepare and delete now follow
   the base each backup recorded.
+- **Prune groups the chains by `basedir` too.** Retention counts a chain by
+  the base each backup recorded, so an increment that shares a second with a
+  newer full is deleted with its own chain, not left under the newer one.
 - **The same rules in the Perl program**, with `t/93-chain.t` to cover them.
 - **`validate` on the Perl command line**, so both programs offer the same
   commands. `t/70-cli.t` runs it.

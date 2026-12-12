@@ -138,4 +138,51 @@ use XtrachainTest qw(workspace new_backup tick write_json);
         'the real base is still refused while its increments are there');
 }
 
+# ------------------------------------- prune follows the chain --------------
+
+{
+    my $ws     = workspace();
+    my $backup = new_backup($ws, yes => 1);
+    my $root   = $backup->root;
+
+    my $older = '20260101-100000-full';
+    my $inc   = '20260101-100001-inc';
+    my $newer = '20260101-100001-full';    # same second, and it sorts first
+
+    my $to_lsn = 1;
+    for my $full ($older, $newer) {
+        my $dir = File::Spec->catdir($root, $full);
+        File::Path::make_path($dir);
+        write_json(File::Spec->catfile($dir, 'manager.json'), {
+            name => $full, type => 'full', status => 'ok',
+            compress => 'none', encrypt => 'none',
+        });
+        open my $cp, '>', File::Spec->catfile($dir, 'xtrabackup_checkpoints')
+            or die "cannot write the checkpoints: $!\n";
+        print {$cp} "backup_type = full\nfrom_lsn = 0\nto_lsn = $to_lsn\n";
+        close $cp;
+        open my $ib, '>', File::Spec->catfile($dir, 'ibdata1')
+            or die "cannot write ibdata1: $!\n";
+        print {$ib} "pages\n";
+        close $ib;
+        $to_lsn++;
+    }
+
+    my $inc_dir = File::Spec->catdir($root, $inc);
+    File::Path::make_path($inc_dir);
+    write_json(File::Spec->catfile($inc_dir, 'manager.json'), {
+        name => $inc, type => 'inc', status => 'ok', basedir => $older,
+        compress => 'none', encrypt => 'none',
+    });
+    open my $fh, '>', File::Spec->catfile($inc_dir, 'xtrabackup_checkpoints')
+        or die "cannot write the checkpoints: $!\n";
+    print {$fh} "backup_type = incremental\nfrom_lsn = 1\nto_lsn = 2\n";
+    close $fh;
+
+    is($backup->prune(keep => 1), 0, 'prune runs');
+    ok(!-d File::Spec->catdir($root, $older), 'the older full goes with its chain');
+    ok(!-d $inc_dir, 'and its increment goes too, not with the newer full');
+    ok(-d File::Spec->catdir($root, $newer), 'the newest chain stays');
+}
+
 done_testing();
