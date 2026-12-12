@@ -4,6 +4,14 @@ set -e
 # On an upgrade the service is restarted by postinst, so it is only stopped when
 # the package is going away.
 case "$1" in
+    upgrade)
+        # Stop the running service before its files are replaced, so the new
+        # process can bind the port instead of failing with "address already
+        # in use" and retrying under Restart=on-failure.
+        if [ -d /run/systemd/system ]; then
+            systemctl stop xtrachain.service >/dev/null 2>&1 || true
+        fi
+        ;;
     remove|purge)
         if [ -d /run/systemd/system ]; then
             systemctl --no-reload disable --now xtrachain.service >/dev/null 2>&1 || true
