@@ -102,6 +102,13 @@ getent group xtrachain >/dev/null || groupadd -r xtrachain
 getent passwd xtrachain >/dev/null || useradd -r -g xtrachain -d /var/lib/xtrachain \
     -s /sbin/nologin -c "xtrachain backup manager" xtrachain
 usermod -aG mysql xtrachain 2>/dev/null || :
+
+# On an upgrade, stop the running service before its files are replaced, so
+# the new process can bind the port instead of failing with "address already
+# in use" and retrying under Restart=on-failure.
+if [ "${1:-0}" -ge 2 ] && [ -d /run/systemd/system ]; then
+    systemctl stop xtrachain.service >/dev/null 2>&1 || :
+fi
 exit 0
 
 %post
