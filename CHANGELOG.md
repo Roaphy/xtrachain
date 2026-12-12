@@ -24,14 +24,17 @@ that GitHub release, with the packages attached there. Older releases are on the
 
 ### Fixed
 
-- **A full backup that fails no longer leaves the chain half-open.** The next
-  run is a full again, and an increment is refused until one finishes, so
-  increments can no longer hang off an older base the operator thought was
-  replaced.
-- **The same two fixes in the Perl program.** A failed full now asks for a new
-  full there too, and `delete` follows the chain record (`basedir`) instead of
-  the order of the names, so a failed full can be removed while a real base
-  cannot. `t/93-chain.t` covers both.
+- **A failed or cancelled full backup no longer stops the chain.** The failed
+  run is never a base and not part of the chain, so the next increment goes on
+  from the last backup that finished. Before it starts, the increment checks
+  the chain (checkpoints, LSN continuity, status, `ibdata1`) and refuses only
+  when that check finds a problem. A restore still asks for a full, because
+  the datadir itself changed then.
+- **The chain follows `basedir`, not the order of the names.** Two backups can
+  share a second, and a new full then sorts in front of an increment that
+  belongs to the older chain. The chain, verify, prepare and delete now follow
+  the base each backup recorded.
+- **The same rules in the Perl program**, with `t/93-chain.t` to cover them.
 - **Delete follows the chain, not the name order.** A backup is refused only
   when another backup really starts at it (`basedir`), and a failed full, which
   no chain uses, can be deleted even when later backups sit in the list.

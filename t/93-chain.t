@@ -15,6 +15,8 @@ use XtrachainTest qw(workspace new_backup tick write_json);
     my $backup = new_backup($ws);
 
     is($backup->take_full, 0, 'the first full backup succeeds');
+    tick();
+    is($backup->take_incremental, 0, 'its increment succeeds');
 
     {
         local $ENV{XTRACHAIN_MOCK_FAIL}      = '1';
@@ -23,21 +25,40 @@ use XtrachainTest qw(workspace new_backup tick write_json);
         is($backup->take_full, 1, 'the second full backup fails');
     }
 
-    my $why = $backup->chain_state->full_required;
-    ok(defined $why && length $why, 'a failed full marks that a full is needed');
+    ok(!defined $backup->chain_state->full_required,
+        'a failed full does not ask for a full backup');
 
+    tick();
+    is($backup->take_incremental, 0, 'an increment still runs after a failed full');
+
+    my $all = $backup->entries;
+    is(scalar @$all, 4, 'two fulls, the failed one and two increments exist');
+    is($all->[3]{meta}{basedir}, $all->[1]{name},
+        'the increment goes on from the last backup that finished');
+}
+
+# ------------------------------------- a broken chain is what stops it ------
+
+{
+    my $ws     = workspace();
+    my $backup = new_backup($ws);
+
+    is($backup->take_full, 0, 'a full backup');
+    tick();
+    is($backup->take_incremental, 0, 'an increment');
+
+    my $all = $backup->entries;
+    my $tip = $all->[-1];
+    open my $fh, '>', File::Spec->catfile($tip->{dir}, 'xtrabackup_checkpoints')
+        or die "cannot write the checkpoints: $!\n";
+    print {$fh} "backup_type = incremental\nfrom_lsn = 999\nto_lsn = 1000\n";
+    close $fh;
+
+    tick();
     my $error = '';
     eval { $backup->take_incremental; 1 } or $error = $@;
-    like($error, qr/a full backup must come first/,
-        'an increment after a failed full is refused');
-
-    tick();
-    is($backup->take_full, 0, 'the recovery full succeeds');
-    ok(!defined $backup->chain_state->full_required,
-        'a finished full clears the mark');
-
-    tick();
-    is($backup->take_incremental, 0, 'an increment works again');
+    like($error, qr/is broken/, 'an increment on a broken chain is refused');
+    like($error, qr/\Q$tip->{name}\E/, 'and the refusal names the chain');
 }
 
 # ------------------------------------- delete follows the chain -------------

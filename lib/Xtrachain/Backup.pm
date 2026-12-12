@@ -226,25 +226,50 @@ sub chain_tip {
 sub chain_for {
     my ($self, $name) = @_;
     my $entries = $self->entries;
-    my $index   = -1;
-    for my $i (0 .. $#$entries) {
-        $index = $i if $entries->[$i]{name} eq $name;
-    }
-    die "no backup named $name under " . $self->root . "\n" if $index < 0;
+    my %by_name = map { $_->{name} => $_ } @$entries;
+    my $start   = $by_name{$name};
+    die "no backup named $name under " . $self->root . "\n" if !$start;
 
-    # The chain starts at the newest *finished* full backup: a failed full or
-    # increment carries no data, so it can neither be a base nor be prepared.
-    my $start = -1;
-    for my $i (reverse 0 .. $index) {
+    # The chain is followed through the basedir each backup recorded. The order
+    # of the names is not enough: two backups can share a second, and then a new
+    # full sorts in front of an increment that belongs to the older one. A backup
+    # from before basedir was recorded falls back to the newest finished full in
+    # front of it, which is what the names say.
+    my (@chain, %seen);
+    my $current = $start;
+    while ($current && !$seen{$current->{name}}) {
+        $seen{$current->{name}} = 1;
+        unshift @chain, $current;
+        last if $current->{type} eq 'full';
+        my $base = $current->{meta}{basedir};
+        if (defined $base && length $base && $by_name{$base}
+            && !$seen{$base} && $self->restorable($by_name{$base})) {
+            $current = $by_name{$base};
+            next;
+        }
+        $current = $self->_full_before($entries, $current);
+    }
+
+    die "no finished full backup before $name, so it cannot be restored\n"
+        if !@chain || $chain[0]{type} ne 'full' || !$self->restorable($chain[0]);
+
+    return \@chain;
+}
+
+# The newest finished full backup in front of $entry in the list. It is the
+# fallback for an increment that recorded no basedir.
+sub _full_before {
+    my ($self, $entries, $entry) = @_;
+    my $index = -1;
+    for my $i (0 .. $#$entries) {
+        $index = $i if $entries->[$i]{name} eq $entry->{name};
+    }
+    for my $i (reverse 0 .. $index - 1) {
         next unless $entries->[$i]{type} eq 'full';
         next unless $self->restorable($entries->[$i]);
-        $start = $i;
-        last;
+        return $entries->[$i];
     }
-    die "no finished full backup before $name, so it cannot be restored\n"
-        if $start < 0;
-
-    return [ grep { $self->restorable($_) } @$entries[ $start .. $index ] ];
+    return undef;
 }
 
 # ---------------------------------------------------------------- commands --
@@ -383,13 +408,12 @@ sub take_full {
             started => $stamp, finished => strftime('%Y%m%d-%H%M%S', localtime),
         });
         $self->log->error("xtrabackup exited $rc; partial backup left in $dir");
-        # A full backup that did not finish never becomes a base: the next run
-        # must be a full again, not an increment on an older chain, or the list
-        # would show increments that belong to a base the operator thought was
-        # replaced.
-        eval { $self->chain_state->require_full("the full backup $name failed"); 1 }
-            or $self->log->warn(
-                'could not record that a full backup is needed: ' . ($@ || 'unknown error'));
+        # A full backup that did not finish is never a base, and it is not part
+        # of the chain either: the chain still ends at the last backup that
+        # finished, so increments can go on from there. take_incremental checks
+        # that chain before it starts.
+        $self->log->warn("$name failed and is skipped; the chain still ends at the"
+            . ' last finished backup');
         return 1;
     }
 
@@ -406,14 +430,23 @@ sub take_incremental {
     my $cfg = $self->config;
 
     if (my $why = $self->chain_state->full_required) {
-        die "a full backup must come first ($why); the chain was reset or its"
-            . " full backup failed — take a full backup first (`xtrachain full`)\n";
+        die "a full backup must come first ($why); the chain was reset by that"
+            . " restore and the datadir changed, so the old chain cannot continue —"
+            . " take a full backup first (`xtrachain full`)\n";
     }
 
     my $tip = $self->chain_tip
         or die "no full backup found; run `xtrachain full` first\n";
     if (($tip->{checkpoints}{backup_type} || '') =~ /prepared/) {
         die "$tip->{name} is already prepared and cannot take more increments\n";
+    }
+
+    # The chain, not the list, decides: a failed full is skipped above, so an
+    # increment still goes on from the last backup that finished. The check reads
+    # the recorded checkpoints only and costs nothing.
+    if (my @problems = $self->_chain_problems($tip->{name})) {
+        die "the chain ending at $tip->{name} is broken ($problems[0]);"
+            . " take a full backup first (`xtrachain full`)\n";
     }
 
     my $name  = $self->_backup_name('inc');
@@ -653,13 +686,40 @@ sub verify {
         return $self->_verify_fail('no backups to verify') unless $latest;
         $name = $latest->{name};
     }
-    my @problems;
 
     my $entry = $self->find($name);
     if (!$entry) { return $self->_verify_fail("no backup named $name"); }
 
-    my $chain = $self->chain_for($name);
-    my $last  = $chain->[0]->{checkpoints}{to_lsn};
+    my @problems = $self->_chain_problems($name);
+    if (!@problems) {
+        my $chain = $self->chain_for($name);
+        $self->log->info("$name and its chain look consistent (" . scalar(@$chain) . ' backups)');
+        my $base_meta = $chain->[0]{meta} || {};
+        $self->log->info('prepared: ' . ($base_meta->{prepared} ? 'yes' : 'no'));
+        return 0;
+    }
+
+    $self->log->error("$name has " . scalar(@problems) . ' problem(s):');
+    $self->log->error("  - $_") for @problems;
+    return 1;
+}
+
+# What stops the chain that ends at $name from being trusted. It reads the
+# recorded checkpoints and the metadata only, so it costs nothing and is safe to
+# run before every increment.
+sub _chain_problems {
+    my ($self, $name) = @_;
+    my $chain = $self->chain_for($name) || [];
+    return ("no full backup before $name") unless @$chain;
+
+    my @problems;
+    my $base = $chain->[0];
+    # A prepared base has already absorbed its increments, so its to_lsn moved
+    # past the from_lsn they recorded. Comparing the two would call a chain that
+    # restores fine broken, so a prepared base is checked against the newest
+    # backup instead.
+    my $prepared = $self->_is_prepared($base);
+    my $last = $base->{checkpoints}{to_lsn};
 
     for my $item (@$chain) {
         my $cp = $item->{checkpoints};
@@ -671,7 +731,7 @@ sub verify {
             push @problems, "$item->{name}: checkpoints have no $key"
                 unless defined $cp->{$key} && length $cp->{$key};
         }
-        if ($item->{type} eq 'inc' && defined $last && defined $cp->{from_lsn}
+        if (!$prepared && $item->{type} eq 'inc' && defined $last && defined $cp->{from_lsn}
             && $cp->{from_lsn} ne $last) {
             push @problems, "$item->{name}: from_lsn $cp->{from_lsn} does not continue the previous to_lsn $last";
         }
@@ -688,16 +748,25 @@ sub verify {
         }
     }
 
-    if (!@problems) {
-        $self->log->info("$name and its chain look consistent (" . scalar(@$chain) . ' backups)');
-        my $base_meta = $chain->[0]{meta} || {};
-        $self->log->info('prepared: ' . ($base_meta->{prepared} ? 'yes' : 'no'));
-        return 0;
+    # The other half of the check: when the base is prepared, its to_lsn must be
+    # the end of the chain, or an increment was prepared somewhere else.
+    if ($prepared && @$chain > 1) {
+        my $newest = $chain->[-1];
+        my ($got, $want) = ($base->{checkpoints}{to_lsn}, $newest->{checkpoints}{to_lsn});
+        push @problems, "$base->{name} is prepared to $got but $newest->{name} ends at $want"
+            . ': an increment was not applied'
+            if defined $got && length $got && defined $want && length $want && $got ne $want;
     }
 
-    $self->log->error("$name has " . scalar(@problems) . ' problem(s):');
-    $self->log->error("  - $_") for @problems;
-    return 1;
+    return @problems;
+}
+
+# A backup that a prepare already touched, by its marker or its checkpoints.
+sub _is_prepared {
+    my ($self, $entry) = @_;
+    my $meta = $entry->{meta} || {};
+    return 1 if $meta->{prepared};
+    return ($entry->{checkpoints}{backup_type} || '') =~ /prepared/ ? 1 : 0;
 }
 
 sub _verify_fail {

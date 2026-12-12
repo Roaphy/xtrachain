@@ -350,41 +350,60 @@ func (b *Backup) ChainFor(name string) ([]*Entry, error) {
 		return nil, err
 	}
 
-	index := -1
-	for i, entry := range entries {
-		if entry.Name == name {
-			index = i
-		}
+	byName := make(map[string]*Entry, len(entries))
+	for _, entry := range entries {
+		byName[entry.Name] = entry
 	}
-	if index < 0 {
+	start := byName[name]
+	if start == nil {
 		root, _ := b.Root()
 		return nil, fmt.Errorf("no backup named %s under %s", name, root)
 	}
 
-	// The chain starts at the newest finished full backup: a failed full or
-	// increment carries no data, so it can neither be a base nor be prepared.
-	start := -1
-	for i := index; i >= 0; i-- {
-		if entries[i].Type != "full" {
+	// The chain is followed through the basedir each backup recorded. The order
+	// of the names is not enough: two backups can share a second, and then a new
+	// full sorts in front of an increment that belongs to the older one. A backup
+	// from before basedir was recorded falls back to the newest finished full in
+	// front of it, which is what the names say.
+	var chain []*Entry
+	seen := map[string]bool{}
+	for current := start; current != nil && !seen[current.Name]; {
+		seen[current.Name] = true
+		chain = append([]*Entry{current}, chain...)
+		if current.Type == "full" {
+			break
+		}
+		base := ""
+		if current.Meta != nil {
+			base, _ = metaString(current.Meta, "basedir")
+		}
+		if next, ok := byName[base]; ok && !seen[next.Name] && b.Restorable(next) {
+			current = next
 			continue
 		}
-		if !b.Restorable(entries[i]) {
-			continue
-		}
-		start = i
-		break
+		current = b.fullBefore(entries, current)
 	}
-	if start < 0 {
+	if len(chain) == 0 || chain[0].Type != "full" || !b.Restorable(chain[0]) {
 		return nil, fmt.Errorf("no finished full backup before %s, so it cannot be restored", name)
 	}
+	return chain, nil
+}
 
-	var chain []*Entry
-	for _, entry := range entries[start : index+1] {
-		if b.Restorable(entry) {
-			chain = append(chain, entry)
+// fullBefore is the newest finished full backup in front of entry in the list.
+// It is the fallback for an increment that recorded no basedir.
+func (b *Backup) fullBefore(entries []*Entry, entry *Entry) *Entry {
+	index := -1
+	for i, item := range entries {
+		if item.Name == entry.Name {
+			index = i
 		}
 	}
-	return chain, nil
+	for i := index - 1; i >= 0; i-- {
+		if entries[i].Type == "full" && b.Restorable(entries[i]) {
+			return entries[i]
+		}
+	}
+	return nil
 }
 
 // ------------------------------------------------------------------ commands --
@@ -456,13 +475,11 @@ func (b *Backup) TakeFull() (int, error) {
 			"started": stamp, "finished": time.Now().Format("20060102-150405"),
 		})
 		b.Log.Errorf("xtrabackup exited %d; partial backup left in %s", rc, dir)
-		// A full backup that did not finish never becomes a base: the next run
-		// must be a full again, not an increment on an older chain, or the list
-		// would show increments that belong to a base the operator thought was
-		// replaced.
-		if err := b.ChainState().RequireFull("the full backup " + name + " failed"); err != nil {
-			b.Log.Warnf("could not record that a full backup is needed: %v", err)
-		}
+		// A full backup that did not finish is never a base, and it is not part
+		// of the chain either: the chain still ends at the last backup that
+		// finished, so increments can go on from there. TakeIncremental checks
+		// that chain before it starts.
+		b.Log.Warnf("%s failed and is skipped; the chain still ends at the last finished backup", name)
 		return 1, nil
 	}
 
@@ -482,7 +499,7 @@ func (b *Backup) TakeIncremental() (int, error) {
 	cfg := b.Config
 
 	if why := b.ChainState().FullRequired(); why != "" {
-		return 1, fmt.Errorf("a full backup must come first (%s); the chain was reset or its full backup failed — run `xtrachain full`", why)
+		return 1, fmt.Errorf("a full backup must come first (%s); the chain was reset by that restore and the datadir changed, so the old chain cannot continue — run `xtrachain full`", why)
 	}
 
 	tip := b.ChainTip()
@@ -491,6 +508,16 @@ func (b *Backup) TakeIncremental() (int, error) {
 	}
 	if strings.Contains(tip.Checkpoints["backup_type"], "prepared") {
 		return 1, fmt.Errorf("%s is already prepared and cannot take more increments", tip.Name)
+	}
+	// The chain, not the list, decides: a failed full is skipped above, so an
+	// increment still goes on from the last backup that finished. The check
+	// reads the recorded checkpoints only and costs nothing.
+	problems, err := b.ChainProblems(tip.Name)
+	if err != nil {
+		return 1, err
+	}
+	if len(problems) > 0 {
+		return 1, fmt.Errorf("the chain ending at %s is broken (%s); run `xtrachain full`", tip.Name, problems[0])
 	}
 
 	name := b.backupName("inc")
@@ -833,27 +860,16 @@ func isPrepared(entry *Entry) bool {
 	return strings.Contains(entry.Checkpoints["backup_type"], "prepared")
 }
 
-// Verify checks a backup and the chain it depends on.
-func (b *Backup) Verify(name string) (int, error) {
-	if name == "" {
-		latest := b.LatestEntry()
-		if latest == nil {
-			b.Log.Error("no backups to verify")
-			return 1, nil
-		}
-		name = latest.Name
-	}
-
-	entry := b.Find(name)
-	if entry == nil {
-		b.Log.Errorf("no backup named %s", name)
-		return 1, nil
-	}
-
+// ChainProblems is what stops the chain that ends at name from being trusted.
+// It reads the recorded checkpoints and the metadata only, so it costs nothing
+// and is safe to run before every increment.
+func (b *Backup) ChainProblems(name string) ([]string, error) {
 	chain, err := b.ChainFor(name)
 	if err != nil {
-		b.Log.Error(err.Error())
-		return 1, nil
+		return nil, err
+	}
+	if len(chain) == 0 {
+		return []string{"no full backup before " + name}, nil
 	}
 
 	var problems []string
@@ -906,6 +922,39 @@ func (b *Backup) Verify(name string) (int, error) {
 				base.Name, got, newest.Name, want))
 		}
 	}
+
+	return problems, nil
+}
+
+// Verify checks a backup and the chain it depends on.
+func (b *Backup) Verify(name string) (int, error) {
+	if name == "" {
+		latest := b.LatestEntry()
+		if latest == nil {
+			b.Log.Error("no backups to verify")
+			return 1, nil
+		}
+		name = latest.Name
+	}
+
+	entry := b.Find(name)
+	if entry == nil {
+		b.Log.Errorf("no backup named %s", name)
+		return 1, nil
+	}
+
+	chain, err := b.ChainFor(name)
+	if err != nil {
+		b.Log.Error(err.Error())
+		return 1, nil
+	}
+
+	problems, err := b.ChainProblems(name)
+	if err != nil {
+		b.Log.Error(err.Error())
+		return 1, nil
+	}
+	prepared := isPrepared(chain[0])
 
 	if len(problems) == 0 {
 		b.Log.Infof("%s and its chain look consistent (%d backups)", name, len(chain))
