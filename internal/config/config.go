@@ -24,7 +24,7 @@ import (
 // file; the first one that exists wins, and the first is named in the error.
 var DefaultPaths = []string{"xtrabackup.json", "/etc/xtrachain/xtrachain.json"}
 
-const DefaultPort = 8765
+const DefaultPort = 8080
 
 type Config struct {
 	data map[string]any

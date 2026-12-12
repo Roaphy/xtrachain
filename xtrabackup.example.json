@@ -26,6 +26,6 @@
   "mysql_restart_command": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart", "mysqld"],
   "ui": {
     "bind": "127.0.0.1",
-    "port": 8765
+    "port": 8080
   }
 }

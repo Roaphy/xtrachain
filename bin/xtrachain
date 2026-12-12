@@ -303,7 +303,7 @@ Commands:
   list              List backups under backup_root
   status            Show the newest backup
   prune             Delete chains beyond the retention policy
-  gui               Start the web UI (http://127.0.0.1:8765) with the scheduler
+  gui               Start the web UI (http://127.0.0.1:8080) with the scheduler
   passwd            Set the web UI login password (hashed, in the state dir)
 
 Options:
@@ -320,7 +320,7 @@ Options:
                        when mysql_restart_command is configured)
       --no-restart     copy the data back and leave MySQL stopped
   -y, --yes            delete backups when pruning
-  -p, --port N         UI port for `gui` (default: 8765)
+  -p, --port N         UI port for `gui` (default: 8080)
       --bind ADDR      UI bind address for `gui` (default: 127.0.0.1)
       --user NAME      UI login name for `passwd` (default: the stored one)
       --no-schedule    run the UI without starting scheduled backups

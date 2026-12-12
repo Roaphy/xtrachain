@@ -22,6 +22,12 @@ that GitHub release, with the packages attached there. Older releases are on the
   way there, so the old build and the Go build share one config file while
   both are on the machine, and `t/92-replica.t` covers it.
 
+### Changed
+
+- **The web UI listens on port 8080 by default**, in both programs, in place of
+  8765. A config that already names `ui.port` keeps its own port, and `gui -p N`
+  still chooses another one.
+
 ### Fixed
 
 - **A failed or cancelled full backup no longer stops the chain.** The failed

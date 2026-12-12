@@ -23,7 +23,7 @@ during an outage.
 ![xtrachain web UI: the backup list with a Duration column, restore point in time, and the configuration form](docs/xtrachain-ui.png)
 
 ```bash
-xtrachain gui                              # web UI on http://127.0.0.1:8765
+xtrachain gui                              # web UI on http://127.0.0.1:8080
 xtrachain full                             # a full backup
 xtrachain restore --at '2026-12-04 20:30' -d /var/lib/mysql-restore
 ```
@@ -182,7 +182,7 @@ Edit `/etc/xtrachain/xtrachain.json`:
   "datadir_owner": "mysql:mysql",
   "restore_roots": ["/var/lib"],
   "mysql_restart_command": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart", "mysqld"],
-  "ui": { "bind": "127.0.0.1", "port": 8765 }
+  "ui": { "bind": "127.0.0.1", "port": 8080 }
 }
 ```
 
@@ -251,27 +251,27 @@ The service runs as `xtrachain` with `XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.
 
 ### 6. Log in
 
-Open `http://127.0.0.1:8765` on the server, or from your workstation through a
+Open `http://127.0.0.1:8080` on the server, or from your workstation through a
 tunnel:
 
 ```bash
-ssh -N -L 8765:127.0.0.1:8765 root@dbserver
+ssh -N -L 8080:127.0.0.1:8080 root@dbserver
 ```
 
-With `ui.bind` set to `0.0.0.0` you can open `http://<server-ip>:8765` on the
+With `ui.bind` set to `0.0.0.0` you can open `http://<server-ip>:8080` on the
 LAN. The Host header is checked: loopback, the `ui.bind` address and any name in
 `ui.hosts` are accepted, and a bare IP is accepted on a `0.0.0.0` bind.
 
-8765 is a default, not a constant: `ui.port` in `/etc/xtrachain/xtrachain.json`
+8080 is a default, not a constant: `ui.port` in `/etc/xtrachain/xtrachain.json`
 moves the UI to any free port (or `xtrachain gui -p N` for one run), and `ui.bind`
 says which address it listens on. The address is only half of it — a firewall
 still has to let the port through. On a host with firewalld enabled, open that
 one port and nothing else:
 
 ```bash
-firewall-cmd --add-port=8765/tcp --permanent   # your ui.port, if you changed it
+firewall-cmd --add-port=8080/tcp --permanent   # your ui.port, if you changed it
 firewall-cmd --reload
-firewall-cmd --list-ports                      # 8765/tcp
+firewall-cmd --list-ports                      # 8080/tcp
 ```
 
 Set the password before the port is reachable, and restart the service after
@@ -555,7 +555,7 @@ sudo XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 | `datadir_owner` | — | owner given to a restored datadir, e.g. `mysql:mysql` |
 | `mysql_restart_command` | `[]` | argv run after a restore; `[]` never restarts |
 | `ui.bind` | `127.0.0.1` | UI address; `0.0.0.0` listens everywhere |
-| `ui.port` | `8765` | UI port; any free port, or `xtrachain gui -p N` |
+| `ui.port` | `8080` | UI port; any free port, or `xtrachain gui -p N` |
 | `ui.hosts` | `[]` | DNS names the UI is served under |
 | `ui.auth` | `true` | require a login |
 | `ui.user` | `admin` | login name |
