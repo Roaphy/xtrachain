@@ -709,7 +709,14 @@ sub verify {
 # run before every increment.
 sub _chain_problems {
     my ($self, $name) = @_;
-    my $chain = $self->chain_for($name) || [];
+    # chain_for dies when there is no finished full to start from; that is a
+    # problem to report, not a crash of the caller.
+    my $chain = eval { $self->chain_for($name) };
+    if (!$chain) {
+        my $why = $@ || "no finished full backup before $name\n";
+        $why =~ s/\s+\z//;
+        return ($why);
+    }
     return ("no full backup before $name") unless @$chain;
 
     my @problems;

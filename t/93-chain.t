@@ -61,6 +61,32 @@ use XtrachainTest qw(workspace new_backup tick write_json);
     like($error, qr/\Q$tip->{name}\E/, 'and the refusal names the chain');
 }
 
+# ------------------------------------- validate after a failure ------------
+
+{
+    my $ws     = workspace();
+    my $backup = new_backup($ws);
+
+    is($backup->take_full, 0, 'a full backup to validate');
+    tick();
+    is($backup->take_incremental, 0, 'and an increment');
+
+    {
+        local $ENV{XTRACHAIN_MOCK_FAIL}      = '1';
+        local $ENV{XTRACHAIN_MOCK_FAIL_KIND} = 'full';
+        tick();
+        is($backup->take_full, 1, 'a full backup that fails');
+    }
+
+    my $all  = $backup->entries;
+    my $good = $all->[1];
+
+    is($backup->validate($good->{name}), 0,
+        'validate passes on the last good chain after a failed full');
+    isnt($backup->validate($all->[2]{name}), 0,
+        'validate refuses the failed full');
+}
+
 # ------------------------------------- delete follows the chain -------------
 
 {

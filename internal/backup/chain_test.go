@@ -200,6 +200,44 @@ func names(chain []*backup.Entry) []string {
 	return out
 }
 
+// TestValidateAfterAFailedFull: validate proves the last good chain restores
+// after a full backup failed, and it refuses the failed backup itself.
+func TestValidateAfterAFailedFull(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, nil, false, false)
+
+	if rc, err := worker.TakeFull(); err != nil || rc != 0 {
+		t.Fatalf("full = %d, %v", rc, err)
+	}
+	testutil.Tick()
+	if rc, err := worker.TakeIncremental(); err != nil || rc != 0 {
+		t.Fatalf("increment = %d, %v", rc, err)
+	}
+
+	t.Setenv("XTRACHAIN_MOCK_FAIL", "1")
+	t.Setenv("XTRACHAIN_MOCK_FAIL_KIND", "full")
+	testutil.Tick()
+	if rc, _ := worker.TakeFull(); rc == 0 {
+		t.Fatal("the second full was meant to fail")
+	}
+	os.Unsetenv("XTRACHAIN_MOCK_FAIL")
+	os.Unsetenv("XTRACHAIN_MOCK_FAIL_KIND")
+
+	entries, err := worker.Entries()
+	if err != nil {
+		t.Fatalf("entries: %v", err)
+	}
+	good, failed := entries[1], entries[2]
+
+	if rc, err := worker.Validate(good.Name); err != nil || rc != 0 {
+		t.Fatalf("validate of %s = %d, %v; want it to pass", good.Name, rc, err)
+	}
+	if rc, _ := worker.Validate(failed.Name); rc == 0 {
+		t.Fatalf("validate of the failed full %s passed; want a refusal", failed.Name)
+	}
+}
+
 // TestDeleteGuardFollowsTheChain: the refused delete names the backups whose
 // chain really starts at this one. A failed full has no chain, so it can go even
 // when increments taken after it are still in the list.
