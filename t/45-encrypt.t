@@ -114,12 +114,44 @@ is(scalar @cipher, 0, 'the restored datadir has no ciphertext');
 my @packed = glob(File::Spec->catfile($target, '*.zst'));
 is(scalar @packed, 0, 'and no compressed files');
 
+# ----------------------------------------------------------- key rotation ----
+
+my $ws_rot = workspace();
+my $rot = new_backup($ws_rot, encrypt => 'AES256');
+is($rot->take_full, 0, 'a backup before rotation');
+my $old_entry = $rot->entries->[0];
+my $old_id = $old_entry->{meta}{encrypt_key_id};
+ok(defined $old_id && $old_id =~ /\A[0-9a-f]{64}\z/, 'the backup records its key id');
+ok(defined $rot->config->stored_encrypt_key($old_id), 'and the key is in the store');
+
+my ($before, $after) = $rot->config->rotate_encrypt_key;
+is($before, $old_id, 'rotation reports the old id');
+isnt($after, $old_id, 'and writes a new one');
+ok(-f $rot->config->encrypt_key_file, 'the key file is still in place');
+
+is($rot->validate($old_entry->{name}), 0, 'the old backup still validates');
+my $rot_target = File::Spec->catdir($ws_rot, 'restored-rotated');
+is($rot->restore(backup => $old_entry->{name}, datadir => $rot_target, preserve => 0), 0,
+    'and still restores');
+ok(-f File::Spec->catfile($rot_target, 'ibdata1'), 'the old data came back in clear');
+
+tick();
+is($rot->take_full, 0, 'a new backup uses the new key');
+my $new_entry = $rot->entries->[-1];
+is($new_entry->{meta}{encrypt_key_id}, $after, 'and records the new id');
+
 # ------------------------------------------------------------- a wrong key ----
 
 my $ws_wrong = workspace();
 my $guarded  = new_backup($ws_wrong, encrypt => 'AES256');
 is($guarded->take_full, 0, 'a backup to read with the right key');
 my $guarded_entry = $guarded->entries->[0];
+
+# Remove the stored key, so the replaced file is the only one left.
+my $stored_id = $guarded_entry->{meta}{encrypt_key_id};
+my $stored = defined $stored_id ? $guarded->config->stored_encrypt_key($stored_id) : undef;
+ok(defined $stored, 'the backup was written with a key in the store');
+unlink $stored if defined $stored;
 
 my $replaced = $guarded->config->encrypt_key_file;
 open my $bad_fh, '>', $replaced or die "cannot write $replaced: $!\n";

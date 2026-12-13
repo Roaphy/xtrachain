@@ -74,6 +74,10 @@ type Backup struct {
 	// slaveInfo is true when this backup was given --slave-info, so manager.json
 	// says what the backup holds.
 	slaveInfo bool
+
+	// encryptKeyID is the key this run used, stored before xtrabackup starts so
+	// manager.json names the right key even if the file is rotated mid-run.
+	encryptKeyID string
 }
 
 // New builds a Backup.
@@ -611,6 +615,17 @@ func (b *Backup) Record(name, dir, kind string, started int64, basedir string) m
 	}
 	if b.Config.Encrypt() != "none" {
 		meta["encrypt_key_file"] = b.Config.EncryptKeyFile()
+		id := b.encryptKeyID
+		if id == "" {
+			if got, err := b.Config.EncryptKeyID(); err == nil {
+				id = got
+			} else {
+				b.Log.Warnf("cannot record the backup key id: %v", err)
+			}
+		}
+		if id != "" {
+			meta["encrypt_key_id"] = id
+		}
 	}
 	_ = b.WriteMeta(dir, meta)
 
@@ -2067,11 +2082,13 @@ func (b *Backup) TuningArgs() ([]string, error) {
 		}
 	}
 	if cfg.Encrypt() != "none" {
-		// EncryptKey creates the key file on first use and refuses one of the
-		// wrong length, so a bad key stops the backup before xtrabackup starts.
-		if _, err := cfg.EncryptKey(); err != nil {
+		// StoreEncryptKey creates and validates the key file, then keeps a copy
+		// under its id, so a later rotation cannot make this backup unreadable.
+		id, err := cfg.StoreEncryptKey()
+		if err != nil {
 			return nil, err
 		}
+		b.encryptKeyID = id
 		args = append(args, "--encrypt="+cfg.Encrypt())
 		args = append(args, "--encrypt-key-file="+cfg.EncryptKeyFile())
 	}
@@ -2087,8 +2104,14 @@ func (b *Backup) EntryEncrypt(entry *Entry) string {
 	return "none"
 }
 
-// EntryEncryptKeyFile is the key file an entry was written with.
+// EntryEncryptKeyFile is the key file an entry was written with. The stored
+// key named by the entry wins: the key file itself may have been rotated.
 func (b *Backup) EntryEncryptKeyFile(entry *Entry) string {
+	if id, ok := metaString(entry.Meta, "encrypt_key_id"); ok && id != "" {
+		if file := b.Config.StoredEncryptKey(id); file != "" {
+			return file
+		}
+	}
 	if file, ok := metaString(entry.Meta, "encrypt_key_file"); ok && file != "" {
 		return file
 	}

@@ -499,6 +499,82 @@ sub _write_encrypt_key {
     return 1;
 }
 
+# Where the keys older backups were written with are kept, named by the
+# SHA-256 id of the key. It sits beside the key file and only the service
+# account can read it.
+sub encrypt_key_store_dir {
+    my $self = shift;
+    return $self->encrypt_key_file . '.d';
+}
+
+# Copy the current key into the store and return its id. The raw file is copied
+# byte for byte, so a key with a trailing newline keeps the same bytes.
+sub store_encrypt_key {
+    my $self = shift;
+    $self->encrypt_key;    # create it on first use and check its length
+    my $file = $self->encrypt_key_file;
+    open my $fh, '<', $file
+        or die "cannot read the backup encryption key file $file: $!\n";
+    binmode $fh;
+    my $raw = do { local $/; <$fh> };
+    close $fh;
+    $raw = '' unless defined $raw;
+
+    my $id  = sha256_hex($raw);
+    my $dir = $self->encrypt_key_store_dir;
+    File::Path::make_path($dir) unless -d $dir;
+    chmod 0700, $dir or die "cannot set the backup key store $dir to 0700: $!\n";
+
+    my $target = File::Spec->catfile($dir, $id);
+    return $id if -f $target;
+    my $tmp = "$target.tmp";
+    open my $out, '>', $tmp or die "cannot write $tmp: $!\n";
+    binmode $out;
+    print {$out} $raw;
+    close $out;
+    chmod 0600, $tmp;
+    rename $tmp, $target or die "cannot replace $target: $!\n";
+    return $id;
+}
+
+# The id of the key now in the key file.
+sub encrypt_key_id {
+    my $self = shift;
+    $self->encrypt_key;
+    my $file = $self->encrypt_key_file;
+    open my $fh, '<', $file
+        or die "cannot read the backup encryption key file $file: $!\n";
+    binmode $fh;
+    my $raw = do { local $/; <$fh> };
+    close $fh;
+    $raw = '' unless defined $raw;
+    return sha256_hex($raw);
+}
+
+# The stored key for an id, or undef.
+sub stored_encrypt_key {
+    my ($self, $id) = @_;
+    return undef unless defined $id && $id =~ /\A[0-9a-fA-F]{64}\z/;
+    my $file = File::Spec->catfile($self->encrypt_key_store_dir, lc $id);
+    return -f $file ? $file : undef;
+}
+
+# Keep the old key, then write a new key of the same length. Old backups name
+# the old id, so they still open; new backups name the new id.
+sub rotate_encrypt_key {
+    my $self = shift;
+    my $algorithm = $self->encrypt;
+    die "encryption is off, so there is no backup key to rotate\n"
+        unless defined $algorithm && $algorithm ne 'none';
+
+    my $want = $self->encrypt_key_length;
+    my $old  = $self->store_encrypt_key;
+    $self->_write_encrypt_key($self->encrypt_key_file, $want);
+    delete $self->{_encrypt_key};
+    my $new = $self->store_encrypt_key;
+    return ($old, $new);
+}
+
 sub password_key_file {
     my $self = shift;
     my $file = $self->{password_key_file};

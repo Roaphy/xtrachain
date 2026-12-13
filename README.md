@@ -488,13 +488,28 @@ because a line ending makes the key the wrong size and xtrabackup refuses it. By
 default it is `xtrachain-backup.key` beside the config; point
 `encrypt_key_file` at a file you already manage to use your own key.
 
-Each backup records the algorithm and the key file it was written with, so an
+Each backup records the algorithm, the key file and the key's SHA-256 id, so an
 old chain still opens after the setting changes, and a restore decrypts before
-it decompresses. **Keep a copy of the key elsewhere**: without it the encrypted
-backups cannot be read, and `validate` says so before anything is restored.
+it decompresses. Before a backup starts, its key is also copied to
+`<encrypt_key_file>.d/<id>` (directory `0700`, files `0600`). That copy keeps
+the exact key the backup used.
+
+Rotate the key without making old backups unreadable:
+
+```bash
+sudo xtrachain rotate-key
+sudo systemctl restart xtrachain
+```
+
+The command copies the current key to the store, writes a new key of the same
+length, and prints both ids. Old backups name the old id and still restore; new
+backups use the new key. **Keep a copy of the key and its `.d` directory
+elsewhere**: without them the encrypted backups cannot be read, and `validate`
+says so before anything is restored.
 
 ```bash
 sudo cat /etc/xtrachain/xtrachain-backup.key     # store this somewhere else
+sudo cp -a /etc/xtrachain/xtrachain-backup.key.d /your/safe/place/
 ```
 
 The package requires `zstd` and `lz4` so a restore can always unpack a chain.

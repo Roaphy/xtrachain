@@ -625,6 +625,12 @@ func TestEncryptionRoundTrip(t *testing.T) {
 			if info, err := os.Stat(keyFile); err != nil || info.Mode().Perm() != 0o600 {
 				t.Errorf("the key file should be mode 0600: %v", err)
 			}
+			id, _ := entry.Meta["encrypt_key_id"].(string)
+			if id == "" {
+				t.Error("the backup should record its key id")
+			} else if stored := worker.Config.StoredEncryptKey(id); stored == "" {
+				t.Error("the key should be in the key store")
+			}
 
 			if _, err := os.Stat(filepath.Join(entry.Dir, "ibdata1.xbcrypt")); err != nil {
 				t.Error("the backup should hold ciphertext")
@@ -729,6 +735,18 @@ func TestWrongKeyFailsValidation(t *testing.T) {
 	}
 	entry := mustEntries(t, worker)[0]
 
+	// Remove the stored copy, so the replaced key file is the only one left:
+	// the chain must notice that it is wrong.
+	id, _ := entry.Meta["encrypt_key_id"].(string)
+	if id == "" {
+		t.Fatal("the backup should record its key id")
+	}
+	if stored := worker.Config.StoredEncryptKey(id); stored != "" {
+		if err := os.Remove(stored); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	keyFile := worker.Config.EncryptKeyFile()
 	if err := os.WriteFile(keyFile, []byte(strings.Repeat("x", 32)), 0o600); err != nil {
 		t.Fatal(err)
@@ -736,6 +754,69 @@ func TestWrongKeyFailsValidation(t *testing.T) {
 
 	if rc, _ := worker.Validate(entry.Name); rc == 0 {
 		t.Error("validate must fail when the key no longer matches the backup")
+	}
+}
+
+// TestKeyRotationKeepsOldBackupsReadable: after the key file is replaced, an
+// old chain still validates and restores with the key kept under its id.
+func TestKeyRotationKeepsOldBackupsReadable(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, map[string]any{"encrypt": "AES256"}, false, false)
+
+	if rc, err := worker.TakeFull(); err != nil || rc != 0 {
+		t.Fatalf("take full = %d, %v", rc, err)
+	}
+	entry := mustEntries(t, worker)[0]
+	oldID, _ := entry.Meta["encrypt_key_id"].(string)
+	if oldID == "" {
+		t.Fatal("the backup should record its key id")
+	}
+	if worker.Config.StoredEncryptKey(oldID) == "" {
+		t.Fatal("the old key should be in the key store")
+	}
+
+	oldBefore, err := os.ReadFile(worker.Config.EncryptKeyFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotOld, newID, err := worker.Config.RotateEncryptKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotOld != oldID {
+		t.Errorf("rotation old id = %q, want %q", gotOld, oldID)
+	}
+	if newID == oldID {
+		t.Fatal("rotation kept the same key")
+	}
+	newAfter, err := os.ReadFile(worker.Config.EncryptKeyFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(newAfter) == string(oldBefore) {
+		t.Error("the key file was not replaced")
+	}
+
+	if rc, err := worker.Validate(entry.Name); err != nil || rc != 0 {
+		t.Fatalf("validate after rotation = %d, %v", rc, err)
+	}
+	target := filepath.Join(dir, "restored-rotated")
+	preserve := false
+	if rc, err := worker.Restore(bk.RestoreOptions{Backup: entry.Name, Datadir: target, Preserve: &preserve}); err != nil || rc != 0 {
+		t.Fatalf("restore after rotation = %d, %v", rc, err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "ibdata1")); err != nil {
+		t.Error("the old backup should come back in clear")
+	}
+
+	if rc, err := worker.TakeFull(); err != nil || rc != 0 {
+		t.Fatalf("a new full backup = %d, %v", rc, err)
+	}
+	entries := mustEntries(t, worker)
+	newest := entries[len(entries)-1]
+	if got, _ := newest.Meta["encrypt_key_id"].(string); got != newID {
+		t.Errorf("the new backup key id = %q, want %q", got, newID)
 	}
 }
 

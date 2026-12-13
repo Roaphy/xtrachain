@@ -47,18 +47,19 @@ type options struct {
 }
 
 var commands = map[string]string{
-	"full":     "take a full backup",
-	"inc":      "take an incremental backup from the newest backup",
-	"prepare":  "prepare a backup chain for restore",
-	"verify":   "check a backup and its chain",
-	"validate": "stage a copy of a chain, prepare it and prove it restores",
-	"restore":  "copy a prepared backup back into a datadir",
-	"list":     "list backups",
-	"status":   "show the newest backup",
-	"prune":    "delete old backup chains",
-	"gui":      "start the web UI and scheduler",
-	"serve":    "start the web UI and scheduler",
-	"passwd":   "set the web UI login password",
+	"full":       "take a full backup",
+	"inc":        "take an incremental backup from the newest backup",
+	"prepare":    "prepare a backup chain for restore",
+	"verify":     "check a backup and its chain",
+	"validate":   "stage a copy of a chain, prepare it and prove it restores",
+	"restore":    "copy a prepared backup back into a datadir",
+	"list":       "list backups",
+	"status":     "show the newest backup",
+	"prune":      "delete old backup chains",
+	"gui":        "start the web UI and scheduler",
+	"serve":      "start the web UI and scheduler",
+	"passwd":     "set the web UI login password",
+	"rotate-key": "keep the old backup key and write a new one",
 }
 
 func main() {
@@ -161,6 +162,8 @@ func Run(args []string) int {
 	case "prune":
 		rc, err := worker.Prune(opt.keep, opt.hasKeep)
 		return finish(rc, err)
+	case "rotate-key":
+		return rotateBackupKey(cfg)
 	case "passwd":
 		return changePassword(cfg, opt.user)
 	case "gui", "serve":
@@ -175,6 +178,20 @@ func Run(args []string) int {
 
 	fmt.Fprintf(os.Stderr, "%s: unhandled command %s\n", Prog, command)
 	return 1
+}
+
+// rotateBackupKey stores the key old backups were written with, then writes a
+// new key file. The store keeps each key under its id, and every backup records
+// that id, so rotation does not break an existing chain.
+func rotateBackupKey(cfg *config.Config) int {
+	oldID, newID, err := cfg.RotateEncryptKey()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %s\n", Prog, err)
+		return 1
+	}
+	fmt.Printf("old key %s is kept in %s\n", oldID, cfg.EncryptKeyStoreDir())
+	fmt.Printf("new key %s is now in %s\n", newID, cfg.EncryptKeyFile())
+	return 0
 }
 
 func finish(rc int, err error) int {
@@ -482,6 +499,7 @@ Commands:
   prune             Delete chains beyond the retention policy
   gui               Start the web UI (http://127.0.0.1:8765) with the scheduler
   passwd            Set the web UI login password (hashed, in the state dir)
+  rotate-key        Keep the old backup key and write a new one
 
 Options:
   -c, --config PATH    config file (default: ./xtrabackup.json, $XTRACHAIN_CONFIG,

@@ -682,6 +682,114 @@ func writeEncryptKey(file string, want int) error {
 	return nil
 }
 
+// EncryptKeyStoreDir holds the keys that older backups were written with,
+// named by the SHA-256 id of the key, so replacing the key file does not make
+// them unreadable. It sits beside the key file and is readable only by the
+// service account.
+func (c *Config) EncryptKeyStoreDir() string { return c.EncryptKeyFile() + ".d" }
+
+func encryptKeyID(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// StoreEncryptKey copies the current key into the store and returns its id.
+// TuningArgs calls it before a backup starts, so the key that backup uses is
+// kept even if the operator rotates it later.
+func (c *Config) StoreEncryptKey() (string, error) {
+	if _, err := c.EncryptKey(); err != nil {
+		return "", err
+	}
+	raw, err := os.ReadFile(c.EncryptKeyFile())
+	if err != nil {
+		return "", fmt.Errorf("cannot read the backup encryption key file %s: %w", c.EncryptKeyFile(), err)
+	}
+	return c.storeEncryptKey(raw)
+}
+
+func (c *Config) storeEncryptKey(raw []byte) (string, error) {
+	id := encryptKeyID(raw)
+	dir := c.EncryptKeyStoreDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("cannot create the backup key store %s: %w", dir, err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", fmt.Errorf("cannot set the backup key store %s to 0700: %w", dir, err)
+	}
+
+	file := filepath.Join(dir, id)
+	if isFile(file) {
+		return id, nil
+	}
+	tmp := file + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return "", fmt.Errorf("cannot write %s: %w", tmp, err)
+	}
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, file); err != nil {
+		return "", fmt.Errorf("cannot replace %s: %w", file, err)
+	}
+	return id, nil
+}
+
+// EncryptKeyID is the id of the key now in the key file.
+func (c *Config) EncryptKeyID() (string, error) {
+	if _, err := c.EncryptKey(); err != nil {
+		return "", err
+	}
+	raw, err := os.ReadFile(c.EncryptKeyFile())
+	if err != nil {
+		return "", fmt.Errorf("cannot read the backup encryption key file %s: %w", c.EncryptKeyFile(), err)
+	}
+	return encryptKeyID(raw), nil
+}
+
+// StoredEncryptKey returns the stored key file for id, or "".
+func (c *Config) StoredEncryptKey(id string) string {
+	if len(id) != 64 {
+		return ""
+	}
+	if _, err := hex.DecodeString(id); err != nil {
+		return ""
+	}
+	file := filepath.Join(c.EncryptKeyStoreDir(), strings.ToLower(id))
+	if isFile(file) {
+		return file
+	}
+	return ""
+}
+
+// RotateEncryptKey keeps the old key in the store, then writes a new key of the
+// same length to the key file. Old backups name the old id, so they still open.
+func (c *Config) RotateEncryptKey() (string, string, error) {
+	algorithm := c.Encrypt()
+	if algorithm == "" || algorithm == "none" {
+		return "", "", errors.New("encryption is off, so there is no backup key to rotate")
+	}
+	want, err := c.EncryptKeyLength()
+	if err != nil {
+		return "", "", err
+	}
+
+	oldID, err := c.StoreEncryptKey()
+	if err != nil {
+		return "", "", err
+	}
+	if err := writeEncryptKey(c.EncryptKeyFile(), want); err != nil {
+		return "", "", err
+	}
+	c.encryptKeyLoaded = false
+	c.encryptKey = ""
+
+	newID, err := c.StoreEncryptKey()
+	if err != nil {
+		return "", "", err
+	}
+	return oldID, newID, nil
+}
+
 func (c *Config) PasswordKeyFile() string {
 	if file := c.str("password_key_file"); file != "" {
 		return file

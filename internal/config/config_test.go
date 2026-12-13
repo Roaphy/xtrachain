@@ -54,6 +54,65 @@ func errorOf(t *testing.T, dir string, overrides map[string]any) string {
 	return err.Error()
 }
 
+func TestRotateEncryptKey(t *testing.T) {
+	dir := t.TempDir()
+	cfg := newConfig(t, dir, map[string]any{"encrypt": "AES256"})
+
+	if _, err := cfg.EncryptKey(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(cfg.EncryptKeyFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before) != 32 {
+		t.Fatalf("key length = %d, want 32", len(before))
+	}
+
+	oldID, newID, err := cfg.RotateEncryptKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(oldID) != 64 || len(newID) != 64 {
+		t.Fatalf("key ids = %q, %q", oldID, newID)
+	}
+	if oldID == newID {
+		t.Fatal("rotation kept the same key")
+	}
+
+	stored := cfg.StoredEncryptKey(oldID)
+	if stored == "" {
+		t.Fatal("the old key is not in the store")
+	}
+	oldRaw, err := os.ReadFile(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(oldRaw) != string(before) {
+		t.Error("the stored key differs from the one the backup used")
+	}
+	after, err := os.ReadFile(cfg.EncryptKeyFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) == string(before) {
+		t.Error("the key file was not replaced")
+	}
+	if got, err := cfg.EncryptKeyID(); err != nil || got != newID {
+		t.Errorf("current id = %q, %v; want %q", got, err, newID)
+	}
+	if cfg.StoredEncryptKey(newID) == "" {
+		t.Error("the new key is not in the store")
+	}
+
+	if info, err := os.Stat(cfg.EncryptKeyStoreDir()); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("key store mode = %v, %v; want 0700", info, err)
+	}
+	if info, err := os.Stat(stored); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("stored key mode = %v, %v; want 0600", info, err)
+	}
+}
+
 func TestAuthTokenIsHashed(t *testing.T) {
 	dir := t.TempDir()
 	path := writeConfig(t, dir, map[string]any{
