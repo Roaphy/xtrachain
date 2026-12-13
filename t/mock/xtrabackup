@@ -24,6 +24,8 @@
 #   XTRACHAIN_MOCK_STATE      directory for the LSN counter and calls.log (required)
 #   XTRACHAIN_MOCK_FAIL       non-empty: this backup fails after creating its directory
 #   XTRACHAIN_MOCK_FAIL_KIND  full|inc: fail only that kind (default: either)
+#   XTRACHAIN_MOCK_SKIP_INC   non-empty: --prepare ignores its --incremental-dir
+#   XTRACHAIN_MOCK_SKIP_INC   non-empty: --prepare ignores its --incremental-dir
 
 set -u
 
@@ -189,7 +191,13 @@ if [ "$mode" = "prepare" ]; then
         [ -d "$incdir" ] || fail_now "no incremental directory $incdir"
         to=$(value_of "$incdir/xtrabackup_checkpoints" to_lsn)
         [ -n "$to" ] || fail_now "no to_lsn in $incdir"
+        if [ -n "${XTRACHAIN_MOCK_SKIP_INC:-}" ]; then
+            # A chain that prepares but leaves this increment out: the base keeps
+            # its own to_lsn, exactly what a missing or unapplied increment does.
+            to=$(value_of "$cp_file" to_lsn)
+        else
         cp "$incdir/mock-data.txt" "$target/mock-data.txt" || fail_now "cannot apply $incdir"
+        fi
         if [ "$apply_only" = "1" ]; then
             type=incremental-applied
         else

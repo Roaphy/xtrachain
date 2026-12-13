@@ -86,8 +86,9 @@ my %commands = (
     full    => 'take a full backup',
     inc     => 'take an incremental backup from the newest backup',
     prepare => 'prepare a backup chain for restore',
-    verify  => 'check a backup and its chain',
-    restore => 'copy a prepared backup back into a datadir',
+    verify   => 'check a backup and its chain',
+    validate => 'prove that a chain prepares and can be restored',
+    restore  => 'copy a prepared backup back into a datadir',
     list    => 'list backups',
     status  => 'show the newest backup',
     prune   => 'delete old backup chains',
@@ -140,6 +141,7 @@ my $rc = eval {
     elsif ($command eq 'inc')  { $backup->take_incremental }
     elsif ($command eq 'prepare') { $backup->prepare($opt{backup}) }
     elsif ($command eq 'verify')  { $backup->verify($opt{backup}) }
+    elsif ($command eq 'validate') { $backup->validate($opt{backup}) }
     elsif ($command eq 'restore') { $backup->restore(%opt) }
     elsif ($command eq 'list')    { $backup->list_backups }
     elsif ($command eq 'status')  { $backup->status }
@@ -302,11 +304,12 @@ Commands:
   inc               Take an incremental backup based on the newest backup
   prepare           Apply the log of a chain (default: newest backup)
   verify            Check a backup and the chain it depends on
+  validate          Stage a copy of the chain, prepare it, prove it restores
   restore           Copy a prepared backup back into a datadir
   list              List backups under backup_root
   status            Show the newest backup
   prune             Delete chains beyond the retention policy
-  gui               Start the web UI (http://127.0.0.1:8765) with the scheduler
+  gui               Start the web UI (http://127.0.0.1:8080) with the scheduler
   passwd            Set the web UI login password (hashed, in the state dir)
   rotate-key        Keep the old backup key and write a new one
 
@@ -324,7 +327,7 @@ Options:
                        when mysql_restart_command is configured)
       --no-restart     copy the data back and leave MySQL stopped
   -y, --yes            delete backups when pruning
-  -p, --port N         UI port for `gui` (default: 8765)
+  -p, --port N         UI port for `gui` (default: 8080)
       --bind ADDR      UI bind address for `gui` (default: 127.0.0.1)
       --user NAME      UI login name for `passwd` (default: the stored one)
       --no-schedule    run the UI without starting scheduled backups

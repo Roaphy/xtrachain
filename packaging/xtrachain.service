@@ -17,6 +17,9 @@ Environment=XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json
 # only if you do not store the password in the UI:
 # Environment=MYSQL_PWD=change-me
 ExecStart=/usr/bin/xtrachain gui
+# Restart on failure: a crash or a failed start is recovered. An upgrade stops
+# the old service first (see %pre / prerm) so the new one can bind its port;
+# that is what keeps two UIs from fighting over one port.
 Restart=on-failure
 RestartSec=5
 

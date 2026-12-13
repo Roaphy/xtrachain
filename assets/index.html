@@ -10,6 +10,8 @@
 <header>
   <div class="brand">xtrachain <span class="sub">Percona XtraBackup manager</span></div>
   <div class="pill beta" title="Beta build: manages only the machine it runs on">beta · local only</div>
+  <div class="pill" id="replica-pill" hidden
+       title="This server copies from another one, so backups get --slave-info">replica · --slave-info</div>
   <div class="pill" id="status">connecting…</div>
   <div class="act">
     <button id="btn-full">Full backup</button>
@@ -35,6 +37,24 @@
     </div>
   </section>
 
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <button class="tab on" id="tab-backups" role="tab" aria-selected="true"
+            aria-controls="panel-backups" data-tab="backups">Backups</button>
+    <button class="tab" id="tab-config" role="tab" aria-selected="false"
+            aria-controls="panel-config" data-tab="config">Configuration</button>
+    <button class="tab" id="tab-activity" role="tab" aria-selected="false"
+            aria-controls="panel-activity" data-tab="activity">Activity</button>
+  </nav>
+
+  <div class="tab-panel" id="panel-backups">
+  <section class="card" id="sched-card">
+    <div class="row-10">
+      <h2 class="flush">Schedule <span class="hint" id="sched-state"></span></h2>
+      <button class="small ghost push" id="btn-open-schedule" type="button">Change</button>
+    </div>
+    <div class="kv" id="sched-top"></div>
+  </section>
+
   <section class="card">
     <h2>Backups <span class="hint" id="chain-info"></span></h2>
     <div id="backups"><div class="empty">loading…</div></div>
@@ -42,14 +62,17 @@
 
   <section class="card" id="pitr-card">
     <h2>Restore point in time <span class="hint">the backup closest to your moment</span></h2>
-    <div class="field">
-      <label for="pitr-at">Date and time</label>
-      <input type="datetime-local" id="pitr-at">
+    <p class="muted note-tight">
+      Pick a date and time. The nearest backup is found as soon as you finish; then restore it to go back to that moment.
+    </p>
+    <div class="pitr-controls">
+      <div class="field">
+        <label for="pitr-at">Date and time</label>
+        <input type="datetime-local" id="pitr-at">
+      </div>
+      <button class="small" id="btn-pitr" type="button">Search</button>
     </div>
-    <div class="row-tight">
-      <button class="small push" id="btn-pitr" type="button">Search</button>
-    </div>
-    <div id="pitr-result" class="empty">Enter a date and time: the nearest backup is shown with how far it is from your moment. On a tie the earlier backup wins.</div>
+    <div id="pitr-result" class="empty">No moment picked yet.</div>
   </section>
 
   <section class="card" id="restore-card" hidden>
@@ -80,7 +103,16 @@
     <button class="accent" id="restore-go">Restore now</button>
   </section>
 
-  <div class="grid2">
+  <section class="card">
+    <div class="row-8">
+      <h2 class="flush">Job log <span class="hint" id="log-name"></span></h2>
+      <a class="btn push" id="log-download" href="#" download hidden>Download log</a>
+    </div>
+    <pre class="log" id="log">no job output yet</pre>
+  </section>
+  </div>
+
+  <div class="tab-panel" id="panel-config" hidden>
     <section class="card">
       <h2>Configuration</h2>
       <div class="field"><label for="c-backup_root">Backup root</label>
@@ -152,6 +184,12 @@
       </div>
       <div class="field"><label for="c-extra_args">Extra xtrabackup args (comma separated)</label>
         <input type="text" id="c-extra_args" placeholder="--no-version-check"></div>
+      <div class="check">
+        <input type="checkbox" id="c-replica">
+        <label for="c-replica" class="flush">Replica backups: always pass
+          <span class="mono">--slave-info</span></label>
+        <span class="muted tiny-push" id="replica-state"></span>
+      </div>
       <div class="row">
         <div class="field"><label for="c-full_backups">Keep full chains</label>
           <input type="number" id="c-full_backups" min="1" max="999" placeholder="7">
@@ -172,21 +210,24 @@
       </div>
       <div class="kv" id="sched-info"></div>
 
-      <div class="row-wrap">
+            <div class="row-wrap">
         <button class="accent" id="btn-save">Save configuration</button>
         <button id="btn-validate-newest">Validate newest</button>
         <button class="danger" id="btn-prune">Prune old chains</button>
       </div>
     </section>
+  </div>
 
+  <div class="tab-panel" id="panel-activity" hidden>
     <section class="card">
       <div class="row-8">
-        <h2 class="flush">Job log <span class="hint" id="log-name"></span></h2>
-        <a class="btn push" id="log-download" href="#" download hidden>Download log</a>
+        <h2 class="flush">Activity log <span class="hint">actions taken in this UI</span></h2>
+        <button class="small danger push" id="btn-clear-activity" type="button">Clear log</button>
       </div>
-      <pre class="log" id="log">no job output yet</pre>
+      <div id="activity"><div class="empty">loading…</div></div>
     </section>
   </div>
+
 </main>
 
 <footer>

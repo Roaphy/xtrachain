@@ -16,7 +16,13 @@
         <input id="user" type="text" value="admin" autocomplete="off" required>
       </label>
       <label>Password
-        <input id="password" type="password" autocomplete="off" required>
+        <span class="pw">
+          <input id="password" type="password" autocomplete="off" required>
+          <button id="btn-eye" type="button" title="Show the password"
+                  aria-label="Show the password">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1.8 12S5.4 5.5 12 5.5 22.2 12 22.2 12 18.6 18.5 12 18.5 1.8 12 1.8 12Z"/><circle cx="12" cy="12" r="3.2"/></svg>
+          </button>
+        </span>
       </label>
       <button id="signin" type="submit">Sign in</button>
       <div id="msg" class="msg"></div>

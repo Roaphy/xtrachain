@@ -5,10 +5,25 @@
   var msg = document.getElementById('msg');
   var intro = document.getElementById('intro');
   var button = document.getElementById('save');
+  var currentWrap = document.getElementById('current-wrap');
+  var current = document.getElementById('current');
 
+  var changing = mode !== 'first';
+  currentWrap.hidden = !changing;
   intro.textContent = mode === 'first'
     ? 'This is the first sign-in, so the password is still the default one. Choose a new password to continue.'
-    : 'Choose a new password for the web UI.';
+    : 'Change the password for the web UI. Enter the current one first.';
+
+  // Each eye only switches masking: it never clears or changes the typed value.
+  Array.prototype.forEach.call(document.querySelectorAll('[data-eye]'), function (eye) {
+    eye.addEventListener('click', function () {
+      var input = document.getElementById(eye.getAttribute('data-eye'));
+      var show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      eye.classList.toggle('on', show);
+      eye.title = show ? 'Hide the password' : 'Show the password';
+    });
+  });
 
   function show(text, cls) {
     msg.textContent = text;
@@ -20,6 +35,11 @@
     var next = document.getElementById('new').value;
     var again = document.getElementById('confirm').value;
 
+    if (changing && current.value === '') {
+      show('Enter the current password.', 'bad');
+      current.focus();
+      return;
+    }
     if (next !== again) { show('The two passwords are not the same.', 'bad'); return; }
     if (next.length < 12) { show('Use at least 12 characters.', 'bad'); return; }
     var kinds = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter(function (re) { return re.test(next); });
@@ -31,10 +51,13 @@
     button.disabled = true;
     show('Saving…');
 
+    var payload = { new: next, confirm: again };
+    if (changing) { payload.current = current.value; }
+
     fetch('/password', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'xtrachain' },
-      body: JSON.stringify({ new: next, confirm: again })
+      body: JSON.stringify(payload)
     }).then(function (response) {
       return response.json().catch(function () { return {}; })
         .then(function (data) { return { status: response.status, data: data }; });

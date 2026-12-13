@@ -35,8 +35,9 @@ function toast(message, bad, detail) {
   close.onclick = () => el.remove();
 
   el.append(dot, body, close);
-  box.appendChild(el);
-  while (box.children.length > 5) box.firstChild.remove();
+  // Newest first, so a result lands on top of the "started" line it answers.
+  box.prepend(el);
+  while (box.children.length > 5) box.lastChild.remove();
 
   // It clears itself: four seconds is enough to read one good line, a failure
   // stays long enough to be acted on.
@@ -111,6 +112,30 @@ function render() {
   // the running build, so a server running old code is obvious at a glance
   $('app-version').textContent = 'xtrachain ' + (state.version || '?');
 
+  // A replica backup carries the source position, so say so in the header and
+  // in the form: an operator must know which way the machine points.
+  const replica = state.replica || { on: 0, mode: 'auto', why: '' };
+  $('replica-pill').hidden = !replica.on;
+  $('replica-pill').title = 'This server copies from another one (' + replica.why +
+    '), so every backup gets --slave-info.';
+  const replicaNote = $('replica-state');
+  if (replicaNote) {
+    // The tick forces the flag on; unticked is the default, which looks on
+    // this host. A config that still says "off" is shown as it is.
+    const mode = (state.config && state.config.replica) || 'auto';
+    if (mode === 'on') {
+      replicaNote.textContent = 'forced on';
+    } else if (mode === 'off') {
+      replicaNote.textContent = 'off';
+    } else {
+      replicaNote.textContent = 'auto: ' + (replica.on ? 'replica' : 'not a replica');
+    }
+    // The full reason stays in the tooltip: the line has to stay one line.
+    replicaNote.title = mode === 'on'
+      ? 'Every backup gets --slave-info --safe-slave-backup.'
+      : 'Detected here: ' + (replica.why || 'not checked yet');
+  }
+
   if (state.job) {
     setStatus(state.job.label + ' — ' + dur(state.now - state.job.started), 'busy');
     $('btn-cancel').disabled = false;
@@ -135,37 +160,13 @@ function render() {
   }
 
   const s = state.schedule;
-  const when = (ts) => ts ? new Date(ts * 1000).toLocaleString() : 'never';
-  $('sched-info').textContent = '';
-  // Two lines: what happened, then what is coming.
-  const lines = [
-    [['last full', when(s.last_full)], ['last inc', when(s.last_inc)]],
-    [['next full', s.enabled ? until(s.next_full_at) : 'paused'],
-     ['next inc', s.enabled ? until(s.next_inc_at) : 'paused']]
-  ];
-  for (const line of lines) {
-    const row = document.createElement('div');
-    row.className = 'sched-line';
-    for (const [k, v] of line) {
-      const span = document.createElement('span');
-      span.textContent = k + ' ';
-      const b = document.createElement('b');
-      b.textContent = v;
-      span.appendChild(b);
-      row.appendChild(span);
-    }
-    $('sched-info').appendChild(row);
-  }
-
-  if (s.full_required) {
-    const reset = document.createElement('div');
-    reset.className = 'sched-line';
-    reset.style.color = 'var(--warn)';
-    reset.textContent = 'chain reset (' + s.full_required + ') — the next backup will be a full one';
-    $('sched-info').appendChild(reset);
-  }
+  // The same lines twice: on the main page and in the configuration form.
+  renderSchedule($('sched-top'), s);
+  renderSchedule($('sched-info'), s);
+  $('sched-state').textContent = s.enabled ? 'running' : 'paused';
 
   renderBackups();
+  renderActivity();
   if (!formFilled) fillForm();
   refreshLog();
 }
@@ -409,6 +410,110 @@ function renderBackups() {
   }
 }
 
+// renderSchedule writes what happened and what comes next into one host.
+function renderSchedule(host, s) {
+  if (!host) return;
+  host.textContent = '';
+
+  const when = (ts) => ts ? new Date(ts * 1000).toLocaleString() : 'never';
+  // Two lines: what happened, then what is coming.
+  const lines = [
+    [['last full', when(s.last_full)], ['last inc', when(s.last_inc)]],
+    [['next full', s.enabled ? until(s.next_full_at) : 'paused'],
+     ['next inc', s.enabled ? until(s.next_inc_at) : 'paused']]
+  ];
+  for (const line of lines) {
+    const row = document.createElement('div');
+    row.className = 'sched-line';
+    for (const [k, v] of line) {
+      const span = document.createElement('span');
+      span.textContent = k + ' ';
+      const b = document.createElement('b');
+      b.textContent = v;
+      span.appendChild(b);
+      row.appendChild(span);
+    }
+    host.appendChild(row);
+  }
+
+  if (s.full_required) {
+    const reset = document.createElement('div');
+    reset.className = 'sched-line';
+    reset.style.color = 'var(--warn)';
+    reset.textContent = 'chain reset (' + s.full_required + ') — the next backup will be a full one';
+    host.appendChild(reset);
+  }
+}
+
+let activityKey = null;
+
+// The activity log lists the actions taken here, newest first. It is small, so
+// the table is rebuilt only when an entry or its status changed.
+function renderActivity() {
+  const host = $('activity');
+  if (!host) return;
+  const list = state.activity || [];
+  const key = list.map((e) => [e.time, e.user, e.action, e.status, e.job || '', e.detail]
+    .join(':')).join('|');
+  if (key === activityKey) return;
+  activityKey = key;
+
+  if (!list.length) {
+    host.innerHTML = '<div class="empty">No activity yet. Backups, validations, restores, deletes and configuration changes will appear here.</div>';
+    return;
+  }
+
+  const table = document.createElement('table');
+  const head = document.createElement('thead');
+  const hr = document.createElement('tr');
+  for (const label of ['Time', 'User', 'Action', 'Detail', 'Status']) {
+    const th = document.createElement('th');
+    th.textContent = label;
+    hr.appendChild(th);
+  }
+  head.appendChild(hr);
+  table.appendChild(head);
+
+  const body = document.createElement('tbody');
+  for (const e of list) {
+    const tr = document.createElement('tr');
+
+    const when = document.createElement('td');
+    when.className = 'mono';
+    when.textContent = e.time ? new Date(e.time * 1000).toLocaleString() : '\u2014';
+    tr.appendChild(when);
+
+    const who = document.createElement('td');
+    who.textContent = e.user || '\u2014';
+    tr.appendChild(who);
+
+    const action = document.createElement('td');
+    const tag = document.createElement('span');
+    tag.className = 'tag';
+    tag.textContent = e.action || 'action';
+    action.appendChild(tag);
+    tr.appendChild(action);
+
+    const detail = document.createElement('td');
+    detail.className = 'mono';
+    detail.textContent = e.detail || '\u2014';
+    tr.appendChild(detail);
+
+    const status = document.createElement('td');
+    const st = document.createElement('span');
+    const value = e.status || 'started';
+    st.className = 'tag ' + (value === 'ok' ? 'ok' : value === 'failed' ? 'failed' : 'running');
+    st.textContent = value;
+    status.appendChild(st);
+    tr.appendChild(status);
+
+    body.appendChild(tr);
+  }
+  table.appendChild(body);
+  host.innerHTML = '';
+  host.appendChild(table);
+}
+
 function fillForm() {
   const c = state.config;
   $('c-backup_root').value = c.backup_root || '';
@@ -434,6 +539,7 @@ function fillForm() {
   // the hint, which reads like a path the tool would really use.
   $('c-stage_root').placeholder = c.backup_root
     ? c.backup_root.replace(/\/+$/, '') + '/.stage' : '(default: backup_root/.stage)';
+  $('c-replica').checked = c.replica === 'on';
   $('c-extra_args').value = (c.extra_args || []).join(', ');
   $('c-full_backups').value = c.retention.full_backups ?? '';
   $('c-max_age_days').value = c.retention.max_age_days ?? '';
@@ -451,7 +557,69 @@ function fillForm() {
                      'or leave it empty and let the service export MYSQL_PWD';
   }
   formFilled = true;
+  refreshSteppers();
 }
+// Every number field gets its own stepper: the browser's is a white box on this
+// dark form, and these two buttons stop at the field's min and max.
+function addSteppers() {
+  document.querySelectorAll('input[type=number]').forEach((input) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'num';
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+
+    const make = (sign, label) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'step';
+      b.textContent = sign;
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      b.onclick = () => stepNumber(input, sign === '+' ? 1 : -1);
+      return b;
+    };
+
+    wrap.appendChild(make('\u2212', 'One less'));
+    wrap.appendChild(make('+', 'One more'));
+    input.addEventListener('input', refreshSteppers);
+  });
+  refreshSteppers();
+}
+
+// stepNumber moves one number field by one step, clamped to its min and max.
+// An empty field starts from its placeholder, so + on a blank box is not 1.
+function stepNumber(input, dir) {
+  const min = input.min === '' ? -Infinity : Number(input.min);
+  const max = input.max === '' ? Infinity : Number(input.max);
+  const by = Number(input.step) || 1;
+
+  let now = input.value.trim() === '' ? NaN : Number(input.value);
+  if (!Number.isFinite(now)) now = Number(input.placeholder);
+  if (!Number.isFinite(now)) now = Number.isFinite(min) ? min : 0;
+
+  let next = now + dir * by;
+  if (next < min) next = min;
+  if (next > max) next = max;
+  input.value = String(next);
+  refreshSteppers();
+}
+
+// refreshSteppers greys the minus at the minimum and the plus at the maximum.
+function refreshSteppers() {
+  document.querySelectorAll('.num').forEach((wrap) => {
+    const input = wrap.querySelector('input[type=number]');
+    const buttons = wrap.querySelectorAll('.step');
+    if (!input || buttons.length !== 2) return;
+
+    const min = input.min === '' ? -Infinity : Number(input.min);
+    const max = input.max === '' ? Infinity : Number(input.max);
+    const now = Number(input.value.trim() === '' ? input.placeholder : input.value);
+
+    buttons[0].disabled = Number.isFinite(now) && now <= min;
+    buttons[1].disabled = Number.isFinite(now) && now >= max;
+  });
+}
+
 
 // Pin the panel to one job. The previous job's text is dropped at once, so a
 // second click can never leave the two runs' output in one box.
@@ -647,6 +815,15 @@ async function searchPointInTime() {
   }
 }
 
+// gap says how far a moment is from another in words a person reads fast.
+function gapWords(seconds) {
+  const s = Math.abs(seconds);
+  if (s < 90) return Math.round(s) + ' seconds';
+  if (s < 5400) return Math.round(s / 60) + ' minutes';
+  if (s < 172800) return Math.round(s / 3600) + ' hours';
+  return (s / 86400).toFixed(1) + ' days';
+}
+
 function renderPitr(r) {
   const host = $('pitr-result');
   host.className = '';
@@ -655,34 +832,66 @@ function renderPitr(r) {
   const nearest = r.backups.find(b => b.name === r.nearest) || { name: r.nearest };
 
   // Only the nearest backup is offered: the rest are not what was asked for.
-  const head = document.createElement('div');
-  head.className = 'pitr-head';
-  const label = document.createElement('span');
-  label.textContent = 'Nearest to ' + new Date(r.at * 1000).toLocaleString() + ':';
-  const name = document.createElement('strong');
+  const found = document.createElement('div');
+  found.className = 'pitr-found';
+
+  const label = document.createElement('div');
+  label.className = 'pitr-label';
+  label.textContent = 'Nearest to ' + new Date(r.at * 1000).toLocaleString();
+
+  const name = document.createElement('div');
+  name.className = 'pitr-name';
   name.textContent = r.nearest;
-  const detail = document.createElement('span');
-  detail.className = 'muted';
-  detail.textContent = (nearest.time
-      ? ' · ' + new Date(nearest.time * 1000).toLocaleString()
-      : '')
-    + ' · ' + r.nearest_delta_human
-    + ' · LSN ' + (nearest.to_lsn || '?');
+
+  const detail = document.createElement('div');
+  detail.className = 'pitr-meta';
+  const parts = [];
+  if (nearest.time) {
+    parts.push('Taken ' + new Date(nearest.time * 1000).toLocaleString());
+    const diff = nearest.time - r.at;
+    parts.push(gapWords(diff) + (diff < 0 ? ' before' : ' after') + ' your moment');
+  } else {
+    parts.push(r.nearest_delta_human);
+  }
+  parts.push('LSN ' + (nearest.to_lsn || '?'));
+  detail.textContent = parts.join(' · ');
+
   const go = document.createElement('button');
   go.className = 'small accent';
-  go.style.marginLeft = 'auto';
-  go.textContent = 'Restore this…';
+  go.textContent = 'Restore this';
   go.onclick = () => {
     const entry = (state.backups || []).find(b => b.name === r.nearest) || nearest
                || { name: r.nearest, type: '—' };
     openRestore(entry, true);
   };
-  head.append(label, name, detail, go);
-  host.appendChild(head);
+
+  found.append(label, name, detail, go);
+  host.appendChild(found);
 }
 
 $('btn-pitr').onclick = searchPointInTime;
-$('pitr-at').addEventListener('keydown', e => { if (e.key === 'Enter') searchPointInTime(); });
+
+// The picker closes as soon as a moment is chosen: the change event is the
+// moment it commits, so blur the field (which closes the popup) and search at
+// once, instead of waiting for a second click on Search.
+let pitrTimer = null;
+$('pitr-at').addEventListener('change', () => {
+  $('pitr-at').blur();
+  if ($('pitr-at').value) searchPointInTime();
+});
+$('pitr-at').addEventListener('input', () => {
+  clearTimeout(pitrTimer);
+  if (!$('pitr-at').value) return;
+  // A short pause means the picking is done: close the popup and search, so
+  // nobody has to press Search after the calendar.
+  pitrTimer = setTimeout(() => {
+    $('pitr-at').blur();
+    searchPointInTime();
+  }, 900);
+});
+$('pitr-at').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); $('pitr-at').blur(); searchPointInTime(); }
+});
 
 $('restore-go').onclick = async () => {
   const datadir = $('restore-datadir').value.trim();
@@ -739,6 +948,7 @@ $('btn-save').onclick = async () => {
     datadir_owner: $('c-datadir_owner').value.trim(),
     mysql_restart_command: $('c-mysql_restart_command').value.trim(),
     extra_args: $('c-extra_args').value,
+    replica: $('c-replica').checked ? 'on' : 'auto',
     parallel: $('c-parallel').value ? Number($('c-parallel').value) : null,
     retention: {},
     schedule: {
@@ -764,6 +974,16 @@ $('btn-save').onclick = async () => {
   } catch (e) { toast(e.message, true); }
 };
 
+$('btn-clear-activity').onclick = async () => {
+  if (!confirm('Clear the activity log? Past actions are removed; the backups themselves are not touched.')) return;
+  try {
+    await api('/api/activity/clear', {});
+    activityKey = null;
+    toast('Activity log cleared');
+    refresh();
+  } catch (e) { toast(e.message, true); }
+};
+
 $('btn-prune').onclick = async () => {
   const keep = Number($('c-full_backups').value || 7);
   if (!confirm('Delete all backup chains beyond the newest ' + keep + '? This cannot be undone.')) return;
@@ -774,6 +994,33 @@ $('btn-prune').onclick = async () => {
   } catch (e) { toast(e.message, true); }
 };
 
+// Two tabs: one panel at a time, and the choice is kept in the address hash.
+function showTab(name) {
+  const wanted = ['backups', 'config', 'activity'].includes(name) ? name : 'backups';
+
+  document.querySelectorAll('.tabs .tab').forEach((tab) => {
+    const on = tab.dataset.tab === wanted;
+    tab.classList.toggle('on', on);
+    tab.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  document.querySelectorAll('.tab-panel').forEach((panel) => {
+    panel.hidden = panel.id !== 'panel-' + wanted;
+  });
+  if (location.hash !== '#' + wanted) {
+    history.replaceState(null, '', '#' + wanted);
+  }
+}
+
+document.querySelectorAll('.tabs .tab').forEach((tab) => {
+  tab.onclick = () => showTab(tab.dataset.tab);
+});
+$('btn-open-schedule').onclick = () => {
+  showTab('config');
+  $('sched-info').scrollIntoView({ block: 'center' });
+};
+
+addSteppers();
+showTab((location.hash || '').replace('#', '') || 'backups');
 refresh();
 setInterval(refresh, 2000);
 setInterval(tickDurations, 1000);

@@ -7,6 +7,7 @@ use lib File::Spec->catdir($FindBin::Bin, 'lib');
 use Test::More;
 
 require_ok($_) for qw(
+    Xtrachain::Activity
     Xtrachain::Config
     Xtrachain::Run
     Xtrachain::Backup

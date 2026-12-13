@@ -38,6 +38,10 @@ like($out, qr/-inc/, 'and the incremental');
 ($rc, $out) = cli('-c', $conf, 'verify');
 is($rc, 0, 'xtrachain verify exits 0') or diag $out;
 
+($rc, $out) = cli('-c', $conf, 'validate');
+is($rc, 0, 'xtrachain validate exits 0') or diag $out;
+like($out, qr/validation PASSED/, 'and says the chain prepares cleanly');
+
 ($rc, $out) = cli('-c', $conf, 'status');
 is($rc, 0, 'xtrachain status exits 0');
 like($out, qr/newest:/, 'and reports the newest backup');

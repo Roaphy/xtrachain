@@ -18,6 +18,7 @@ use POSIX qw(strftime);
 use Xtrachain::Backup;
 use Xtrachain::Config;
 use Xtrachain::Jobs;
+use Xtrachain::Activity;
 use Xtrachain::Log;
 use Xtrachain::Passwd;
 use Xtrachain::Run;
@@ -46,6 +47,7 @@ sub new {
     $self->{schedule} = Xtrachain::Schedule->new(
         file => File::Spec->catfile($state, 'schedule.json'),
     );
+    $self->{activity} = Xtrachain::Activity->new(dir => $state);
     bless $self, $class;
     $self->{login_fails} = $self->_load_login_fails;
     $self->{login_save_warned} = 0;
@@ -507,6 +509,7 @@ sub _handle {
 
     my $ip        = eval { $client->peerhost } || '';
     my $auth_user = $self->_auth_user(\%headers, $ip);
+    $self->{current_user} = defined $auth_user ? $auth_user : '';
 
     if ($method eq 'GET' && $path eq '/login') {
         return $self->respond_redirect($client, '/')
@@ -581,6 +584,7 @@ sub _handle {
     return $self->api_prune($client, $json)    if $path eq '/api/prune';
     return $self->api_cancel($client, $json)   if $path eq '/api/cancel';
     return $self->api_config($client, $json)   if $path eq '/api/config';
+    return $self->api_activity_clear($client)  if $path eq '/api/activity/clear';
 
     return $self->respond($client, 404, 'text/plain', "not found\n");
 }
@@ -914,6 +918,12 @@ sub api_password {
         delete $self->{sessions}{$token} if !length($current) || $token ne $current;
     }
     $self->log->info("the UI password for user $user was changed from the UI");
+    $self->{activity}->add(
+        user   => $self->{current_user} || $user,
+        action => 'password',
+        detail => 'password changed from the UI',
+        status => 'ok',
+    );
 
     # A form user already has a session and keeps it. A script that signed in
     # with basic auth has none, so it gets one here: nobody should have to sign
@@ -1005,6 +1015,12 @@ sub _job {
     if (!$id) {
         return $self->_no_job_error($client, $error);
     }
+    $self->{activity}->add(
+        user   => $self->{current_user} || '',
+        action => $kind,
+        detail => $label,
+        job    => $id,
+    );
     return $self->respond_json($client, 200, { id => $id, kind => $kind, label => $label });
 }
 
@@ -1209,6 +1225,17 @@ sub api_cancel {
     return $self->respond_json($client, $ok ? 200 : 409, $ok ? { ok => 1 } : { error => $error });
 }
 
+# Empty the UI activity log. Clearing itself is written to the service log, not
+# to the activity log, so the button leaves a blank page.
+sub api_activity_clear {
+    my ($self, $client) = @_;
+    unless ($self->{activity}->clear) {
+        return $self->respond_json($client, 500, { error => 'could not clear the activity log' });
+    }
+    $self->log->info('the UI activity log was cleared');
+    return $self->respond_json($client, 200, { ok => 1 });
+}
+
 # Perl's own message names its file and line, which means nothing to the person
 # reading the UI and hides the one sentence that does.
 sub _plain_error {
@@ -1269,7 +1296,7 @@ sub api_config {
 
     for my $key (qw(backup_root datadir defaults_file socket user log_file
                     xtrabackup_bin compress encrypt encrypt_key_file stage_root
-                    state_dir datadir_owner)) {
+                    state_dir datadir_owner replica)) {
         next unless exists $json->{$key};
         $raw{$key} = $json->{$key};
     }
@@ -1388,6 +1415,8 @@ sub api_config {
     }
 
     $self->{config} = $new;
+    delete $self->{replica_cache};    # replica may have changed
+    delete $self->{replica_at};
     if ($state_moved) {
         # The config on disk now names the new directory, so the old copy is
         # only litter; a failure to remove it is logged, not answered with a 500.
@@ -1403,14 +1432,48 @@ sub api_config {
         $self->{schedule} = Xtrachain::Schedule->new(
             file => File::Spec->catfile($new_state, 'schedule.json'),
         );
+        $self->{activity} = Xtrachain::Activity->new(dir => $new_state);
     }
     $self->{xtrabackup_version} = undef;    # the binary or its path may have changed
     $self->{auth_stamp} = undef;            # ui.auth_token_hash may have changed
     $self->{log}->info('configuration saved from the UI');
+    $self->{activity}->add(
+        user   => $self->{current_user} || '',
+        action => 'config',
+        detail => 'configuration saved',
+        status => 'ok',
+    );
     return $self->respond_json($client, 200, { ok => 1, config => $self->state->{config} });
 }
 
 # ------------------------------------------------------------------- state ---
+
+# Does this host need --slave-info? The check costs a MySQL client call, so the
+# answer is kept for a minute; saving the configuration drops it.
+sub replica_info {
+    my ($self) = @_;
+    my $now = time;
+    if ($self->{replica_at} && $now - $self->{replica_at} < 60) {
+        return $self->{replica_cache};
+    }
+
+    my $backup = Xtrachain::Backup->new(
+        config => $self->config,
+        log    => $self->log,
+        run    => Xtrachain::Run->new(log => $self->log),
+    );
+
+    my $info = eval { $backup->replica_info };
+    if (!$info || ref $info ne 'HASH') {
+        my $error = $@ || 'unknown error';
+        $error =~ s/\s+\z//;
+        $info = { on => 0, why => 'the replica check failed: ' . $error };
+    }
+
+    $self->{replica_cache} = $info;
+    $self->{replica_at}    = $now;
+    return $info;
+}
 
 sub state {
     my $self   = shift;
@@ -1482,6 +1545,8 @@ sub state {
 
     return {
         version     => $self->{version},
+        activity    => $self->{activity}->list(100),
+        replica     => $self->replica_info,
         config_path => $config->path,
         now         => $now,
         password_set      => $config->password_set ? 1 : 0,
@@ -1506,6 +1571,7 @@ sub state {
             # the path only: the key itself never leaves the server
             encrypt        => $config->encrypt,
             encrypt_key_file => $config->encrypt_key_file,
+            replica        => $config->replica_mode,
             extra_args     => [ $config->extra_args ],
             # the effective policy, defaults included: the form shows what
             # pruning will actually do, not an empty field
@@ -1581,6 +1647,16 @@ sub tick {
     $self->{last_tick} = $now;
 
     my $jobs   = $self->jobs;
+
+    # Finish activity lines for jobs that ended before a restart; the line
+    # must follow the job to its result, not stay at started.
+    for my $done (@{ $jobs->history }) {
+        next unless ref $done eq 'HASH';
+        my $status = $done->{status};
+        next unless defined $status && $status =~ /\A(?:ok|failed|cancelled)\z/;
+        $self->{activity}->finish($done->{id}, $status);
+    }
+
     my $before = $jobs->current;
 
     if ($before) {
@@ -1588,6 +1664,9 @@ sub tick {
         return 1 if $still;
         my $history = $jobs->history;
         my $finished = $history->[-1];
+        if ($finished && defined $finished->{id}) {
+            $self->{activity}->finish($finished->{id}, $finished->{status});
+        }
         if ($finished && $finished->{kind} =~ /\A(full|inc)\z/) {
             if ($finished->{status} eq 'ok') {
                 $self->schedule->mark($finished->{kind});

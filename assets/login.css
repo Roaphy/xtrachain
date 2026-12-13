@@ -19,6 +19,17 @@
           font-family: var(--mono); color: var(--text); background: #0d1117;
           border: 1px solid var(--line); border-radius: 7px; }
   input:focus { outline: none; border-color: var(--accent-dim); }
+  /* The browser's own reveal eye comes and goes while typing, and is dark on
+     this field: hide it and keep the white one below, always in place. */
+  input[type=password]::-ms-reveal, input[type=password]::-ms-clear { display: none; }
+  .pw { display: flex; gap: 6px; }
+  .pw input { flex: 1 1 auto; }
+  .pw button { flex: 0 0 auto; width: 40px; margin-top: 5px; padding: 0;
+               display: inline-flex; align-items: center; justify-content: center;
+               color: #e6edf3; background: #21262d; border: 1px solid var(--line);
+               border-radius: 7px; }
+  .pw button svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+  .pw button.on { color: var(--accent); border-color: var(--accent-dim); }
   button { font: inherit; font-size: 14px; padding: 8px 16px; border-radius: 7px; cursor: pointer;
            background: var(--accent-dim); border: 1px solid var(--accent-dim); color: #eaffef; }
   button:hover:not(:disabled) { background: #26803c; }

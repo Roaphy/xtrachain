@@ -3,6 +3,16 @@
   var form = document.getElementById('form');
   var msg = document.getElementById('msg');
   var button = document.getElementById('signin');
+  var eye = document.getElementById('btn-eye');
+  var passwordInput = document.getElementById('password');
+
+  // The eye only switches masking: it never clears or changes the typed value.
+  eye.addEventListener('click', function () {
+    var shown = passwordInput.type === 'text';
+    passwordInput.type = shown ? 'password' : 'text';
+    eye.classList.toggle('on', !shown);
+    eye.title = shown ? 'Show the password' : 'Hide the password';
+  });
 
   function show(text, cls) {
     msg.textContent = text;

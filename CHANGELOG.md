@@ -6,6 +6,12 @@ that GitHub release, with the packages attached there. Older releases are on the
 
 ## Unreleased
 
+### Added
+
+- **The Perl program has the same functions as the Go build.** It gains the
+  Activity page, `validate` on the command line, the replica setting, and the
+  chain rules, and both now share the same web UI and API.
+
 ### Removed
 
 - **age wrapping is removed.** The symmetric key file is used again. Key
