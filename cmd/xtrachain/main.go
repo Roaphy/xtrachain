@@ -401,7 +401,11 @@ func readPassword(reader *bufio.Reader, prompt string) string {
 	hidden := false
 	if terminal {
 		fmt.Fprint(os.Stderr, prompt)
-		if exec.Command("stty", "-echo").Run() == nil {
+		cmd := exec.Command("stty", "-echo")
+		cmd.Stdin = os.Stdin
+		cmd.Stdout = os.Stderr
+		cmd.Stderr = os.Stderr
+		if cmd.Run() == nil {
 			hidden = true
 		}
 	}
@@ -409,7 +413,11 @@ func readPassword(reader *bufio.Reader, prompt string) string {
 	line, _ := reader.ReadString('\n')
 
 	if hidden {
-		_ = exec.Command("stty", "echo").Run()
+		cmd := exec.Command("stty", "echo")
+		cmd.Stdin = os.Stdin
+		cmd.Stdout = os.Stderr
+		cmd.Stderr = os.Stderr
+		_ = cmd.Run()
 		fmt.Fprint(os.Stderr, "\n")
 	}
 
