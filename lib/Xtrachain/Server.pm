@@ -1268,8 +1268,8 @@ sub api_config {
     delete $raw{password_env};   # obsolete: the password itself is stored encrypted
 
     for my $key (qw(backup_root datadir defaults_file socket user log_file
-                    xtrabackup_bin compress encrypt encrypt_key_file age_recipient
-                    stage_root state_dir datadir_owner)) {
+                    xtrabackup_bin compress encrypt encrypt_key_file stage_root
+                    state_dir datadir_owner)) {
         next unless exists $json->{$key};
         $raw{$key} = $json->{$key};
     }
@@ -1506,7 +1506,6 @@ sub state {
             # the path only: the key itself never leaves the server
             encrypt        => $config->encrypt,
             encrypt_key_file => $config->encrypt_key_file,
-            age_recipient  => $config->age_recipient,
             extra_args     => [ $config->extra_args ],
             # the effective policy, defaults included: the form shows what
             # pruning will actually do, not an empty field

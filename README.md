@@ -512,40 +512,6 @@ sudo cat /etc/xtrachain/xtrachain-backup.key     # store this somewhere else
 sudo cp -a /etc/xtrachain/xtrachain-backup.key.d /your/safe/place/
 ```
 
-### Wrapping backup keys with age
-
-A key file on the same host does not protect the backups from root: root can
-read the key too. Set `age_recipient` to an age **public** key to remove that
-shared secret from the host. Every backup then gets its own random key, and that
-key is encrypted to the recipient before it is written. The host keeps only the
-public key and the wrapped key; without the private identity it cannot read the
-backups.
-
-Make a key pair on a machine you trust, not on the backup host:
-
-```bash
-age-keygen -o age-identity.txt     # prints the age1… public key
-```
-
-Put the public key in the config:
-
-```json
-"encrypt": "AES256",
-"age_recipient": "age1…"
-```
-
-Keep `age-identity.txt` off the backup host, on a USB disk or in a vault. To
-validate or restore, give it for that command only:
-
-```bash
-sudo XTRACHAIN_AGE_IDENTITY=/media/usb/age-identity.txt xtrachain validate
-```
-
-`age_identity` in the config does the same, but a path there is one more copy on
-the host; the environment variable is safer. Without `age_recipient`, the
-symmetric `encrypt_key_file` above is used. The `age` package is required for
-this mode (the packages install it).
-
 The package requires `zstd` and `lz4` so a restore can always unpack a chain.
 
 ---
@@ -594,8 +560,6 @@ sudo XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 | `compress` | `none` | `none`, `zstd`, `lz4` |
 | `encrypt` | `none` | `none`, `AES128`, `AES192`, `AES256` |
 | `encrypt_key_file` | `xtrachain-backup.key` beside the config | raw key, one line, mode `600` |
-| `age_recipient` | — | age public key; wraps each backup key, so the host cannot read it |
-| `age_identity` | `$XTRACHAIN_AGE_IDENTITY` | age private key for validate/restore only; keep it off the host |
 | `extra_args` | `[]` | extra xtrabackup arguments |
 | `stage_root` | `backup_root/.stage` | staging copies for validate and restore; follows `backup_root` unless set |
 | `state_dir` | `backup_root/.xtrachain` | schedule, job history, logs, UI password; moves with `backup_root` |

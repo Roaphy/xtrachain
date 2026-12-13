@@ -4,6 +4,13 @@ What changed in each release, newest first. Every section is also the text of
 that GitHub release, with the packages attached there. Older releases are on the
 [releases page](https://github.com/Roaphy/xtrachain/releases).
 
+## Unreleased
+
+### Removed
+
+- **age wrapping is removed.** The symmetric key file is used again. Key
+  rotation and the per-backup key ids stay.
+
 ## 0.3.2 — 2026-12-13
 
 ### Security

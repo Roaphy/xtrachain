@@ -3,7 +3,7 @@ Version: @VERSION@
 Section: admin
 Priority: optional
 Architecture: all
-Depends: perl, openssl, sudo, adduser, zstd, lz4, age
+Depends: perl, openssl, sudo, adduser, zstd, lz4
 Maintainer: Ahmed Habeeb <ahmed@localhost>
 Homepage: https://github.com/Roaphy/xtrachain
 Description: Percona XtraBackup chain manager with a local web UI

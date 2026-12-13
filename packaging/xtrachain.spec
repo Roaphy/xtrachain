@@ -28,7 +28,6 @@ Requires:       openssl
 # compressed chain cannot be unpacked, and the error names neither.
 Requires:       zstd
 Requires:       lz4
-Requires:       age
 # the dedicated account and the one-command sudo rule
 Requires:       shadow-utils
 Requires:       sudo

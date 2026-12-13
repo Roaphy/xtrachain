@@ -73,7 +73,7 @@ sub new {
     # directories derived from it disagree ("$root//.stage"), and a value that
     # only differs by a slash stops matching the default it equals.
     for my $key (qw(backup_root datadir defaults_file log_file socket
-                    encrypt_key_file password_key_file stage_root state_dir age_identity)) {
+                    encrypt_key_file password_key_file stage_root state_dir)) {
         next unless defined $data->{$key} && !ref $data->{$key} && length $data->{$key};
         $data->{$key} = clean_path($data->{$key});
     }
@@ -85,7 +85,7 @@ sub new {
 
     $data->{xtrabackup_bin} = 'xtrabackup'
         unless defined $data->{xtrabackup_bin} && length $data->{xtrabackup_bin};
-    for my $key (qw(datadir defaults_file user log_file compress encrypt encrypt_key_file age_recipient age_identity)) {
+    for my $key (qw(datadir defaults_file user log_file compress encrypt encrypt_key_file)) {
         $data->{$key} = '' unless defined $data->{$key};
     }
 
@@ -207,7 +207,7 @@ sub new {
             if defined $ui->{auth} && ref $ui->{auth};    # JSON true/false is 1/0
     }
 
-    for my $key (qw(stage_root state_dir socket password_enc password_key_file datadir_owner age_recipient age_identity)) {
+    for my $key (qw(stage_root state_dir socket password_enc password_key_file datadir_owner)) {
         die "$key must be a string\n" if defined $data->{$key} && ref $data->{$key};
     }
 
@@ -443,35 +443,6 @@ sub encrypt_key {
     return $self->{_encrypt_key} = $key;
 }
 
-# The public age recipient each per-backup key is wrapped for. The host needs
-# only this public key; the private identity stays off the host.
-sub age_recipient {
-    my $self = shift;
-    my $value = $self->{age_recipient};
-    return '' unless defined $value;
-    $value =~ s/\A\s+|\s+\z//g;
-    return $value;
-}
-
-# The private age key used to unwrap a backup key. A backup runs without it.
-# XTRACHAIN_AGE_IDENTITY wins, so the path need not be saved in the config.
-sub age_identity {
-    my $self = shift;
-    my $env = $ENV{XTRACHAIN_AGE_IDENTITY};
-    $env =~ s/\A\s+|\s+\z//g if defined $env;
-    return $env if defined $env && length $env;
-    my $value = $self->{age_identity};
-    return '' unless defined $value;
-    $value =~ s/\A\s+|\s+\z//g;
-    return $value;
-}
-
-sub age_mode {
-    my $self = shift;
-    my $algorithm = $self->encrypt;
-    return (defined $algorithm && $algorithm ne 'none' && length $self->age_recipient) ? 1 : 0;
-}
-
 sub encrypt_key_length {
     my $self = shift;
     my $algorithm = $self->encrypt;
@@ -483,10 +454,8 @@ sub encrypt_key_length {
 }
 
 # A fresh key, printed in the file with no trailing newline.
-# A fresh key: one line of printable text, one character per byte of entropy,
-# so a key file can be copied by hand.
-sub _new_encrypt_key {
-    my ($self, $want) = @_;
+sub _write_encrypt_key {
+    my ($self, $file, $want) = @_;
 
     open my $rand, '<', '/dev/urandom'
         or die "cannot read /dev/urandom to create the backup key: $!\n";
@@ -497,14 +466,12 @@ sub _new_encrypt_key {
     die "cannot read /dev/urandom to create the backup key\n"
         unless defined $got && $got >= $want;
 
+    # The key becomes one line of printable text, one character per byte of
+    # entropy, so a key file can be copied by hand and cannot be mangled by a
+    # shell or an editor that dislikes raw bytes.
     my $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-    return join '', map { substr $alphabet, ord($_) % length($alphabet), 1 }
+    my $key = join '', map { substr $alphabet, ord($_) % length($alphabet), 1 }
         split //, substr($raw, 0, $want);
-}
-
-sub _write_encrypt_key {
-    my ($self, $file, $want) = @_;
-    my $key = $self->_new_encrypt_key($want);
 
     my $dir = File::Basename::dirname($file);
     File::Path::make_path($dir) unless -d $dir;
