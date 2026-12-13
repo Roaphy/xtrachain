@@ -212,6 +212,8 @@
             aria-controls="panel-backups" data-tab="backups">Backups</button>
     <button class="tab" id="tab-config" role="tab" aria-selected="false"
             aria-controls="panel-config" data-tab="config">Configuration</button>
+    <button class="tab" id="tab-activity" role="tab" aria-selected="false"
+            aria-controls="panel-activity" data-tab="activity">Activity</button>
   </nav>
 
   <div class="tab-panel" id="panel-backups">
@@ -379,13 +381,24 @@
       </div>
       <div class="kv" id="sched-info"></div>
 
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
         <button class="accent" id="btn-save">Save configuration</button>
         <button id="btn-validate-newest">Validate newest</button>
         <button class="danger" id="btn-prune">Prune old chains</button>
       </div>
     </section>
   </div>
+
+  <div class="tab-panel" id="panel-activity" hidden>
+    <section class="card">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
+        <h2 style="margin:0">Activity log <span class="hint">actions taken in this UI</span></h2>
+        <button class="small danger" id="btn-clear-activity" type="button" style="margin-left:auto">Clear log</button>
+      </div>
+      <div id="activity"><div class="empty">loading…</div></div>
+    </section>
+  </div>
+
 </main>
 
 <footer>
@@ -566,6 +579,7 @@ function render() {
   $('sched-state').textContent = s.enabled ? 'running' : 'paused';
 
   renderBackups();
+  renderActivity();
   if (!formFilled) fillForm();
   refreshLog();
 }
@@ -842,6 +856,75 @@ function renderSchedule(host, s) {
     reset.textContent = 'chain reset (' + s.full_required + ') — the next backup will be a full one';
     host.appendChild(reset);
   }
+}
+
+let activityKey = null;
+
+// The activity log lists the actions taken here, newest first. It is small, so
+// the table is rebuilt only when an entry or its status changed.
+function renderActivity() {
+  const host = $('activity');
+  if (!host) return;
+  const list = state.activity || [];
+  const key = list.map((e) => [e.time, e.user, e.action, e.status, e.job || '', e.detail]
+    .join(':')).join('|');
+  if (key === activityKey) return;
+  activityKey = key;
+
+  if (!list.length) {
+    host.innerHTML = '<div class="empty">No activity yet. Backups, validations, restores, deletes and configuration changes will appear here.</div>';
+    return;
+  }
+
+  const table = document.createElement('table');
+  const head = document.createElement('thead');
+  const hr = document.createElement('tr');
+  for (const label of ['Time', 'User', 'Action', 'Detail', 'Status']) {
+    const th = document.createElement('th');
+    th.textContent = label;
+    hr.appendChild(th);
+  }
+  head.appendChild(hr);
+  table.appendChild(head);
+
+  const body = document.createElement('tbody');
+  for (const e of list) {
+    const tr = document.createElement('tr');
+
+    const when = document.createElement('td');
+    when.className = 'mono';
+    when.textContent = e.time ? new Date(e.time * 1000).toLocaleString() : '\u2014';
+    tr.appendChild(when);
+
+    const who = document.createElement('td');
+    who.textContent = e.user || '\u2014';
+    tr.appendChild(who);
+
+    const action = document.createElement('td');
+    const tag = document.createElement('span');
+    tag.className = 'tag';
+    tag.textContent = e.action || 'action';
+    action.appendChild(tag);
+    tr.appendChild(action);
+
+    const detail = document.createElement('td');
+    detail.className = 'mono';
+    detail.textContent = e.detail || '\u2014';
+    tr.appendChild(detail);
+
+    const status = document.createElement('td');
+    const st = document.createElement('span');
+    const value = e.status || 'started';
+    st.className = 'tag ' + (value === 'ok' ? 'ok' : value === 'failed' ? 'failed' : 'running');
+    st.textContent = value;
+    status.appendChild(st);
+    tr.appendChild(status);
+
+    body.appendChild(tr);
+  }
+  table.appendChild(body);
+  host.innerHTML = '';
+  host.appendChild(table);
 }
 
 function fillForm() {
@@ -1304,6 +1387,16 @@ $('btn-save').onclick = async () => {
   } catch (e) { toast(e.message, true); }
 };
 
+$('btn-clear-activity').onclick = async () => {
+  if (!confirm('Clear the activity log? Past actions are removed; the backups themselves are not touched.')) return;
+  try {
+    await api('/api/activity/clear', {});
+    activityKey = null;
+    toast('Activity log cleared');
+    refresh();
+  } catch (e) { toast(e.message, true); }
+};
+
 $('btn-prune').onclick = async () => {
   const keep = Number($('c-full_backups').value || 7);
   if (!confirm('Delete all backup chains beyond the newest ' + keep + '? This cannot be undone.')) return;
@@ -1316,7 +1409,7 @@ $('btn-prune').onclick = async () => {
 
 // Two tabs: one panel at a time, and the choice is kept in the address hash.
 function showTab(name) {
-  const wanted = name === 'config' ? 'config' : 'backups';
+  const wanted = ['backups', 'config', 'activity'].includes(name) ? name : 'backups';
 
   document.querySelectorAll('.tabs .tab').forEach((tab) => {
     const on = tab.dataset.tab === wanted;

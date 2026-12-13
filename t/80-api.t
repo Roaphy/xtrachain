@@ -238,6 +238,21 @@ is($status, 422, 'an unknown encryption algorithm is refused');
     JSON::PP->new->encode({ encrypt => 'none', compress => 'none' }), 1);
 is($status, 200, 'encryption is turned off again');
 
+# ----------------------------------------------------- activity log ------
+
+(undef, $body) = request('GET', '/api/state');
+my $act_state = JSON::PP->new->utf8->decode($body);
+ok(ref $act_state->{activity} eq 'ARRAY', 'the state carries an activity log');
+my ($cfg_entry) = grep { ($_->{action} // '') eq 'config' } @{ $act_state->{activity} };
+ok($cfg_entry, 'saving the configuration is recorded in the activity log');
+is($cfg_entry->{user}, 'admin', 'with the user who did it') if $cfg_entry;
+
+($status) = request('POST', '/api/activity/clear', '{}', 1);
+is($status, 200, 'the activity log can be cleared');
+(undef, $body) = request('GET', '/api/state');
+is(scalar @{ JSON::PP->new->utf8->decode($body)->{activity} }, 0,
+    'and nothing is left after the clear');
+
 # ------------------------------------------------ job log download -------
 
 # Storing the password is what unblocks the job buttons.

@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Roaphy/xtrachain/internal/activity"
 	"github.com/Roaphy/xtrachain/internal/backup"
 	"github.com/Roaphy/xtrachain/internal/config"
 	"github.com/Roaphy/xtrachain/internal/crypto"
@@ -632,19 +633,21 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/api/pitr":
 		s.apiPitr(w, jsonBody)
 	case "/api/backup":
-		s.apiBackup(w, jsonBody)
+		s.apiBackup(w, authUser, jsonBody)
 	case "/api/validate":
-		s.apiValidate(w, jsonBody)
+		s.apiValidate(w, authUser, jsonBody)
 	case "/api/delete":
-		s.apiDelete(w, jsonBody)
+		s.apiDelete(w, authUser, jsonBody)
 	case "/api/restore":
-		s.apiRestore(w, jsonBody)
+		s.apiRestore(w, authUser, jsonBody)
 	case "/api/prune":
-		s.apiPrune(w, jsonBody)
+		s.apiPrune(w, authUser, jsonBody)
 	case "/api/cancel":
 		s.apiCancel(w)
 	case "/api/config":
-		s.apiConfig(w, jsonBody)
+		s.apiConfig(w, authUser, jsonBody)
+	case "/api/activity/clear":
+		s.apiActivityClear(w)
 	default:
 		s.respond(w, 404, "text/plain", "not found\n")
 	}
@@ -799,6 +802,7 @@ func (s *Server) apiPassword(w http.ResponseWriter, r *http.Request, jsonBody ma
 	s.authStamp = ""
 	s.mu.Unlock()
 	s.Log.Infof("the UI password for user %s was changed from the UI", user)
+	s.recordAction(user, "password", "password changed from the UI", "ok", "")
 
 	// A form user already has a session and keeps it. A script that signed in
 	// with basic auth has none, so it gets one here.
@@ -853,7 +857,7 @@ type jobFlags struct {
 
 // startJob answers 409 when no job may run, otherwise starts one and returns
 // its id.
-func (s *Server) startJob(w http.ResponseWriter, kind, label string, flags jobFlags,
+func (s *Server) startJob(w http.ResponseWriter, user, kind, label string, flags jobFlags,
 	work func(ctx context.Context, b *backup.Backup, out io.Writer) int) bool {
 
 	// Nothing that runs xtrabackup may start before the MySQL password is
@@ -885,11 +889,24 @@ func (s *Server) startJob(w http.ResponseWriter, kind, label string, flags jobFl
 		return false
 	}
 
+	s.recordAction(user, kind, label, "started", id)
 	s.respondJSON(w, 200, map[string]any{"id": id, "kind": kind, "label": label})
 	return true
 }
 
-func (s *Server) apiBackup(w http.ResponseWriter, jsonBody map[string]any) {
+// recordAction adds one line to the UI activity log in the state directory.
+func (s *Server) recordAction(user, action, detail, status, job string) {
+	activity.Add(s.Config.StateDir(), activity.Entry{
+		Time:   time.Now().Unix(),
+		User:   user,
+		Action: action,
+		Detail: detail,
+		Status: status,
+		Job:    job,
+	})
+}
+
+func (s *Server) apiBackup(w http.ResponseWriter, user string, jsonBody map[string]any) {
 	kind, _ := jsonBody["type"].(string)
 	if kind != "full" && kind != "inc" {
 		s.respondJSON(w, 400, map[string]any{"error": `type must be "full" or "inc"`})
@@ -900,7 +917,7 @@ func (s *Server) apiBackup(w http.ResponseWriter, jsonBody map[string]any) {
 	if kind == "full" {
 		label = "full backup"
 	}
-	s.startJob(w, kind, label, jobFlags{}, func(ctx context.Context, b *backup.Backup, out io.Writer) int {
+	s.startJob(w, user, kind, label, jobFlags{}, func(ctx context.Context, b *backup.Backup, out io.Writer) int {
 		if kind == "full" {
 			rc, err := b.TakeFull()
 			return result(rc, err, out)
@@ -910,19 +927,19 @@ func (s *Server) apiBackup(w http.ResponseWriter, jsonBody map[string]any) {
 	})
 }
 
-func (s *Server) apiValidate(w http.ResponseWriter, jsonBody map[string]any) {
+func (s *Server) apiValidate(w http.ResponseWriter, user string, jsonBody map[string]any) {
 	name, _ := jsonBody["backup"].(string)
 	label := "validate newest"
 	if name != "" {
 		label = "validate " + name
 	}
-	s.startJob(w, "validate", label, jobFlags{}, func(ctx context.Context, b *backup.Backup, out io.Writer) int {
+	s.startJob(w, user, "validate", label, jobFlags{}, func(ctx context.Context, b *backup.Backup, out io.Writer) int {
 		rc, err := b.Validate(name)
 		return result(rc, err, out)
 	})
 }
 
-func (s *Server) apiDelete(w http.ResponseWriter, jsonBody map[string]any) {
+func (s *Server) apiDelete(w http.ResponseWriter, user string, jsonBody map[string]any) {
 	name, _ := jsonBody["backup"].(string)
 	if name == "" || !regexp.MustCompile(`^[A-Za-z0-9._-]+$`).MatchString(name) {
 		s.respondJSON(w, 400, map[string]any{"error": "backup must name one backup"})
@@ -935,13 +952,13 @@ func (s *Server) apiDelete(w http.ResponseWriter, jsonBody map[string]any) {
 		return
 	}
 
-	s.startJob(w, "delete", "delete "+name, jobFlags{}, func(ctx context.Context, b *backup.Backup, out io.Writer) int {
+	s.startJob(w, user, "delete", "delete "+name, jobFlags{}, func(ctx context.Context, b *backup.Backup, out io.Writer) int {
 		rc, err := b.DeleteBackup(name)
 		return result(rc, err, out)
 	})
 }
 
-func (s *Server) apiRestore(w http.ResponseWriter, jsonBody map[string]any) {
+func (s *Server) apiRestore(w http.ResponseWriter, user string, jsonBody map[string]any) {
 	name, _ := jsonBody["backup"].(string)
 	datadir, _ := jsonBody["datadir"].(string)
 	force, _ := jsonBody["force"].(bool)
@@ -983,7 +1000,7 @@ func (s *Server) apiRestore(w http.ResponseWriter, jsonBody map[string]any) {
 		label = "restore to " + time.Unix(opts.At, 0).Format("2006-01-02 15:04")
 	}
 
-	s.startJob(w, "restore", label, jobFlags{force: force}, func(ctx context.Context, b *backup.Backup, out io.Writer) int {
+	s.startJob(w, user, "restore", label, jobFlags{force: force}, func(ctx context.Context, b *backup.Backup, out io.Writer) int {
 		rc, err := b.Restore(opts)
 		return result(rc, err, out)
 	})
@@ -1070,7 +1087,7 @@ func (s *Server) apiNearest(w http.ResponseWriter, jsonBody map[string]any) {
 	})
 }
 
-func (s *Server) apiPrune(w http.ResponseWriter, jsonBody map[string]any) {
+func (s *Server) apiPrune(w http.ResponseWriter, user string, jsonBody map[string]any) {
 	apply, _ := jsonBody["apply"].(bool)
 	var keep int64
 	hasKeep := false
@@ -1088,7 +1105,7 @@ func (s *Server) apiPrune(w http.ResponseWriter, jsonBody map[string]any) {
 	if apply {
 		label = "prune backups"
 	}
-	s.startJob(w, "prune", label, jobFlags{yes: apply}, func(ctx context.Context, b *backup.Backup, out io.Writer) int {
+	s.startJob(w, user, "prune", label, jobFlags{yes: apply}, func(ctx context.Context, b *backup.Backup, out io.Writer) int {
 		rc, err := b.Prune(keep, hasKeep)
 		return result(rc, err, out)
 	})
@@ -1103,7 +1120,18 @@ func (s *Server) apiCancel(w http.ResponseWriter) {
 	s.respondJSON(w, 409, map[string]any{"error": message})
 }
 
-func (s *Server) apiConfig(w http.ResponseWriter, jsonBody map[string]any) {
+// apiActivityClear empties the UI activity log. Clearing itself is written to
+// the service log, not to the activity log, so the button leaves a blank page.
+func (s *Server) apiActivityClear(w http.ResponseWriter) {
+	if err := activity.Clear(s.Config.StateDir()); err != nil {
+		s.respondJSON(w, 500, map[string]any{"error": "could not clear the activity log"})
+		return
+	}
+	s.Log.Info("the UI activity log was cleared")
+	s.respondJSON(w, 200, map[string]any{"ok": 1})
+}
+
+func (s *Server) apiConfig(w http.ResponseWriter, user string, jsonBody map[string]any) {
 	current := s.Config
 	raw := map[string]any{}
 	for key, value := range current.Raw() {
@@ -1243,6 +1271,7 @@ func (s *Server) apiConfig(w http.ResponseWriter, jsonBody map[string]any) {
 	s.ClearReplicaCache() // replica may have changed, and its reason with it
 
 	s.Log.Info("configuration saved from the UI")
+	s.recordAction(user, "config", "configuration saved", "ok", "")
 	state := s.state()
 	s.respondJSON(w, 200, map[string]any{"ok": 1, "config": state["config"]})
 }
@@ -1462,7 +1491,8 @@ func (s *Server) state() map[string]any {
 	replica := s.ReplicaInfo()
 
 	return map[string]any{
-		"version": s.Version,
+		"version":  s.Version,
+		"activity": s.activityLog(),
 		"replica": map[string]any{
 			"mode": cfg.ReplicaMode(),
 			"on":   boolInt(replica.On),
@@ -1571,11 +1601,16 @@ func (s *Server) markFinishedJobs() {
 		s.historySeen = 0 // the state directory moved
 	}
 	for _, entry := range history[s.historySeen:] {
+		id, _ := entry["id"].(string)
+		status, _ := entry["status"].(string)
+		if id != "" {
+			activity.Finish(s.Config.StateDir(), id, status)
+		}
+
 		kind, _ := entry["kind"].(string)
 		if kind != "full" && kind != "inc" {
 			continue
 		}
-		status, _ := entry["status"].(string)
 		if status == "ok" {
 			_ = s.schedule.Mark(kind, time.Time{})
 		} else {
@@ -1624,6 +1659,11 @@ func (s *Server) Run() error {
 }
 
 // ----------------------------------------------------------------- internals --
+
+// activityLog is the recent UI actions, newest first.
+func (s *Server) activityLog() []activity.Entry {
+	return activity.List(s.Config.StateDir(), 100)
+}
 
 func result(rc int, err error, out io.Writer) int {
 	if err != nil {

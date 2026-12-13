@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	act "github.com/Roaphy/xtrachain/internal/activity"
 	bk "github.com/Roaphy/xtrachain/internal/backup"
 	"github.com/Roaphy/xtrachain/internal/log"
 	"github.com/Roaphy/xtrachain/internal/run"
@@ -427,5 +428,44 @@ func TestConfigSaveRefusesABadBackupRoot(t *testing.T) {
 	answer := jsonOf(t, response)
 	if !strings.Contains(answer["error"].(string), "is a file, not a directory") {
 		t.Errorf("error = %v", answer["error"])
+	}
+}
+
+// TestActivityLogAndClear: the state carries the activity log, and the clear
+// endpoint empties it.
+func TestActivityLogAndClear(t *testing.T) {
+	f := newFixture(t)
+	cookie := f.signIn(t)
+	headers := map[string]string{"Cookie": cookie, "X-Requested-With": "xtrachain"}
+
+	// The sign-in above already recorded a password change, so start blank.
+	if err := act.Clear(f.server.Config.StateDir()); err != nil {
+		t.Fatalf("clear activity: %v", err)
+	}
+	act.Add(f.server.Config.StateDir(), act.Entry{
+		User: "admin", Action: "delete", Detail: "delete 20260101-000000-full",
+	})
+
+	response := f.do(t, "GET", "/api/state", "", map[string]string{"Cookie": cookie})
+	state := jsonOf(t, response)
+	entries, ok := state["activity"].([]any)
+	if !ok || len(entries) != 1 {
+		t.Fatalf("activity = %v, want one entry", state["activity"])
+	}
+	row, _ := entries[0].(map[string]any)
+	if row["action"] != "delete" || row["user"] != "admin" {
+		t.Errorf("activity row = %v", row)
+	}
+
+	response = f.do(t, "POST", "/api/activity/clear", `{}`, headers)
+	if response.StatusCode != 200 {
+		t.Fatalf("clear = %d: %s", response.StatusCode, bodyOf(t, response))
+	}
+	bodyOf(t, response)
+
+	response = f.do(t, "GET", "/api/state", "", map[string]string{"Cookie": cookie})
+	state = jsonOf(t, response)
+	if entries, _ := state["activity"].([]any); len(entries) != 0 {
+		t.Errorf("after clear = %v, want an empty list", state["activity"])
 	}
 }

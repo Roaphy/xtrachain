@@ -17,6 +17,7 @@ use POSIX qw(strftime);
 use Xtrachain::Backup;
 use Xtrachain::Config;
 use Xtrachain::Jobs;
+use Xtrachain::Activity;
 use Xtrachain::Log;
 use Xtrachain::Passwd;
 use Xtrachain::Run;
@@ -45,6 +46,7 @@ sub new {
     $self->{schedule} = Xtrachain::Schedule->new(
         file => File::Spec->catfile($state, 'schedule.json'),
     );
+    $self->{activity} = Xtrachain::Activity->new(dir => $state);
     return bless $self, $class;
 }
 
@@ -481,6 +483,7 @@ sub _handle {
     }
 
     my $auth_user = $self->_auth_user(\%headers);
+    $self->{current_user} = defined $auth_user ? $auth_user : '';
 
     if ($method eq 'GET' && $path eq '/login') {
         return $self->respond_redirect($client, '/')
@@ -555,6 +558,7 @@ sub _handle {
     return $self->api_prune($client, $json)    if $path eq '/api/prune';
     return $self->api_cancel($client, $json)   if $path eq '/api/cancel';
     return $self->api_config($client, $json)   if $path eq '/api/config';
+    return $self->api_activity_clear($client)  if $path eq '/api/activity/clear';
 
     return $self->respond($client, 404, 'text/plain', "not found\n");
 }
@@ -744,6 +748,12 @@ sub api_password {
 
     $self->{auth_stamp} = undef;    # the cached hashes belong to the old password
     $self->log->info("the UI password for user $user was changed from the UI");
+    $self->{activity}->add(
+        user   => $self->{current_user} || $user,
+        action => 'password',
+        detail => 'password changed from the UI',
+        status => 'ok',
+    );
 
     # A form user already has a session and keeps it. A script that signed in
     # with basic auth has none, so it gets one here: nobody should have to sign
@@ -835,6 +845,12 @@ sub _job {
     if (!$id) {
         return $self->_no_job_error($client, $error);
     }
+    $self->{activity}->add(
+        user   => $self->{current_user} || '',
+        action => $kind,
+        detail => $label,
+        job    => $id,
+    );
     return $self->respond_json($client, 200, { id => $id, kind => $kind, label => $label });
 }
 
@@ -1039,6 +1055,17 @@ sub api_cancel {
     return $self->respond_json($client, $ok ? 200 : 409, $ok ? { ok => 1 } : { error => $error });
 }
 
+# Empty the UI activity log. Clearing itself is written to the service log, not
+# to the activity log, so the button leaves a blank page.
+sub api_activity_clear {
+    my ($self, $client) = @_;
+    unless ($self->{activity}->clear) {
+        return $self->respond_json($client, 500, { error => 'could not clear the activity log' });
+    }
+    $self->log->info('the UI activity log was cleared');
+    return $self->respond_json($client, 200, { ok => 1 });
+}
+
 # Perl's own message names its file and line, which means nothing to the person
 # reading the UI and hides the one sentence that does.
 sub _plain_error {
@@ -1235,10 +1262,17 @@ sub api_config {
         $self->{schedule} = Xtrachain::Schedule->new(
             file => File::Spec->catfile($new_state, 'schedule.json'),
         );
+        $self->{activity} = Xtrachain::Activity->new(dir => $new_state);
     }
     $self->{xtrabackup_version} = undef;    # the binary or its path may have changed
     $self->{auth_stamp} = undef;            # ui.auth_token may have changed
     $self->{log}->info('configuration saved from the UI');
+    $self->{activity}->add(
+        user   => $self->{current_user} || '',
+        action => 'config',
+        detail => 'configuration saved',
+        status => 'ok',
+    );
     return $self->respond_json($client, 200, { ok => 1, config => $self->state->{config} });
 }
 
@@ -1341,6 +1375,7 @@ sub state {
 
     return {
         version     => $self->{version},
+        activity    => $self->{activity}->list(100),
         replica     => $self->replica_info,
         config_path => $config->path,
         now         => $now,
@@ -1449,6 +1484,9 @@ sub tick {
         return 1 if $still;
         my $history = $jobs->history;
         my $finished = $history->[-1];
+        if ($finished && defined $finished->{id}) {
+            $self->{activity}->finish($finished->{id}, $finished->{status});
+        }
         if ($finished && $finished->{kind} =~ /\A(full|inc)\z/) {
             if ($finished->{status} eq 'ok') {
                 $self->schedule->mark($finished->{kind});
