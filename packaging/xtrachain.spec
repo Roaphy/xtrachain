@@ -202,8 +202,11 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 - The README says what Validate and Validate newest do, and shows the web UI.
 - The web UI no longer uses inline code, the shared token is stored as a hash,
   and login lockouts survive a restart.
-- Backup keys are kept per backup and can be rotated, or wrapped with age so the
-  host keeps only a public key.
+- Backup keys are kept per backup and can be rotated without breaking an old
+  backup.
+- The Perl program has the Activity page, validate, the replica setting and the
+  chain rules of the Go build.
+- A backup checks the datadir first and names a path the account cannot read.
 
 * Sun Dec 07 2026 Ahmed Habeeb <ahmed@localhost> - 0.3.1-1
 - Saving the configuration no longer demands a new password: the state directory

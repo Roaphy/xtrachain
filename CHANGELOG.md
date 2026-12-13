@@ -4,32 +4,12 @@ What changed in each release, newest first. Every section is also the text of
 that GitHub release, with the packages attached there. Older releases are on the
 [releases page](https://github.com/Roaphy/xtrachain/releases).
 
-## Unreleased
-
-### Added
-
-- **The Perl program has the same functions as the Go build.** It gains the
-  Activity page, `validate` on the command line, the replica setting, and the
-  chain rules, and both now share the same web UI and API.
-
-### Removed
-
-- **age wrapping is removed.** The symmetric key file is used again. Key
-  rotation and the per-backup key ids stay.
-
-### Fixed
-
-- **A backup now checks the datadir before it starts.** If the account that
-  runs xtrabackup cannot read or search a path, the backup stops at once and
-  names the path. A restore with a bad ACL no longer leaves a partial backup
-  and an InnoDB error that does not name the cause.
-
 ## 0.3.2 — 2026-12-13
 
 ### Security
 
-- **The web pages no longer carry inline CSS or JavaScript.** They load
-  `/assets/app.css` and `/assets/app.js`, and the CSP allows no inline code.
+- **The web pages no longer carry inline CSS or JavaScript.** They load files
+  from `/assets`, and the CSP allows no inline code.
 - **`ui.auth_token` is stored as a SHA-256 hash.** A plaintext token in an old
   config is hashed and removed on load; the new key is `ui.auth_token_hash`.
 - **Login lockouts survive a restart and resist many addresses.** Failures are
@@ -39,13 +19,11 @@ that GitHub release, with the packages attached there. Older releases are on the
 - **Backup keys can be rotated without breaking old backups.** Each backup
   records a key id, its key is kept in `<key file>.d/<id>`, and
   `xtrachain rotate-key` stores the old key before writing a new one.
-- **Backup keys can be wrapped with `age`.** Set `age_recipient` to a public
-  key; each backup gets its own key, stored as `key.age`. The host keeps only
-  the public key. The private identity stays off the host and is needed only to
-  validate or restore.
-
 ### Added
 
+- **The Perl program has the same functions as the Go build.** It gains the
+  Activity page, `validate` on the command line, the replica setting, and the
+  chain rules; both share the same web UI and API.
 - **A Duration column on every backup row**: the exact time a finished backup
   took, the time so far for one still being written, and `—` for a backup from
   before timings were recorded.
@@ -61,6 +39,10 @@ that GitHub release, with the packages attached there. Older releases are on the
 
 ### Fixed
 
+- **A backup now checks the datadir before it starts.** If the account that
+  runs xtrabackup cannot read or search a path, the backup stops at once and
+  names the path. A restore with a bad ACL no longer leaves a partial backup
+  and an InnoDB error that does not name the cause.
 - **The suite no longer needs a writable `/var/log`**, which made `t/82` fail on
   a non-root CI runner and turned the tests workflow red.
 
