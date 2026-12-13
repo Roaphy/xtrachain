@@ -1385,8 +1385,41 @@ sub dir_not_empty {
     return scalar @items;
 }
 
+# xtrabackup runs as this account. A datadir it cannot search makes InnoDB
+# fail on the first tablespace with an error that does not name the cause, so
+# check the tree before the backup starts.
+sub _check_datadir_read {
+    my ($self) = @_;
+    my $root = $self->config->datadir;
+    return 1 unless defined $root && length $root && -d $root;
+    return 1 if $> == 0;
+    my $bad = _unreadable_path($root);
+    return 1 unless defined $bad;
+    my $who = getpwuid($<) || 'xtrachain';
+    die "the account $who cannot read $bad: the backup runs as $who; "
+      . "add it to the mysql group and remove any ACL that blocks search, then retry\n";
+}
+
+sub _unreadable_path {
+    my ($path) = @_;
+    return $path unless -e $path;
+    if (-d $path) {
+        return $path unless -r $path && -x $path;
+        opendir(my $dh, $path) or return $path;
+        my @entries = grep { $_ ne '.' && $_ ne '..' } readdir $dh;
+        closedir $dh;
+        for my $entry (@entries) {
+            my $bad = _unreadable_path(File::Spec->catfile($path, $entry));
+            return $bad if defined $bad;
+        }
+        return undef;
+    }
+    return -r $path ? undef : $path;
+}
+
 sub tuning_args {
     my $self = shift;
+    $self->_check_datadir_read;
     my $cfg  = $self->config;
     my @args = $cfg->extra_args;
     push @args, '--parallel=' . $cfg->parallel if $cfg->parallel;
