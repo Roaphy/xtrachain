@@ -190,10 +190,14 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
-* Mon Dec 07 2026 Ahmed Habeeb <ahmed@localhost> - 0.3.2-1
+* Sun Dec 13 2026 Ahmed Habeeb <ahmed@localhost> - 0.3.2-1
 - Every backup row shows its Duration: the exact time for a finished backup, the
   time so far for one still being written, and a dash when nothing was recorded.
 - The README says what Validate and Validate newest do, and shows the web UI.
+- The web UI no longer uses inline code, the shared token is stored as a hash,
+  and login lockouts survive a restart.
+- Backup keys are kept per backup and can be rotated, or wrapped with age so the
+  host keeps only a public key.
 
 * Sun Dec 07 2026 Ahmed Habeeb <ahmed@localhost> - 0.3.1-1
 - Saving the configuration no longer demands a new password: the state directory

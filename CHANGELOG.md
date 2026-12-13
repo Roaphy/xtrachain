@@ -4,7 +4,25 @@ What changed in each release, newest first. Every section is also the text of
 that GitHub release, with the packages attached there. Older releases are on the
 [releases page](https://github.com/Roaphy/xtrachain/releases).
 
-## Unreleased
+## 0.3.2 — 2026-12-13
+
+### Security
+
+- **The web pages no longer carry inline CSS or JavaScript.** They load
+  `/assets/app.css` and `/assets/app.js`, and the CSP allows no inline code.
+- **`ui.auth_token` is stored as a SHA-256 hash.** A plaintext token in an old
+  config is hashed and removed on load; the new key is `ui.auth_token_hash`.
+- **Login lockouts survive a restart and resist many addresses.** Failures are
+  saved in `state_dir/login-fails.json`: five from one address lock it for an
+  hour, and thirty from any addresses in ten minutes lock every address for a
+  minute.
+- **Backup keys can be rotated without breaking old backups.** Each backup
+  records a key id, its key is kept in `<key file>.d/<id>`, and
+  `xtrachain rotate-key` stores the old key before writing a new one.
+- **Backup keys can be wrapped with `age`.** Set `age_recipient` to a public
+  key; each backup gets its own key, stored as `key.age`. The host keeps only
+  the public key. The private identity stays off the host and is needed only to
+  validate or restore.
 
 ### Added
 
