@@ -4,9 +4,11 @@
 package jobs
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -323,19 +325,39 @@ func (m *Manager) LogTail(id string, max int64) string {
 	if path == "" || !isFile(path) {
 		return ""
 	}
-	body, err := os.ReadFile(path)
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+
+	info, err := file.Stat()
 	if err != nil {
 		return ""
 	}
 
-	text := string(body)
-	if int64(len(text)) > max {
-		text = text[int64(len(text))-max:]
-		if index := indexByte(text, '\n'); index >= 0 {
-			text = text[index+1:]
+	size := info.Size()
+	if size > max {
+		if _, err := file.Seek(size-max, io.SeekStart); err != nil {
+			return ""
 		}
+		// The first line begins mid-word: drop it.
+		reader := bufio.NewReader(file)
+		if _, err := reader.ReadString('\n'); err != nil {
+			return ""
+		}
+		body, err := io.ReadAll(reader)
+		if err != nil {
+			return ""
+		}
+		return string(body)
 	}
-	return text
+
+	body, err := io.ReadAll(file)
+	if err != nil {
+		return ""
+	}
+	return string(body)
 }
 
 // LogText is the whole job log, for the UI's Download button. The second result
@@ -350,15 +372,6 @@ func (m *Manager) LogText(id string) (string, bool) {
 		return "", false
 	}
 	return string(body), true
-}
-
-func indexByte(text string, want byte) int {
-	for i := 0; i < len(text); i++ {
-		if text[i] == want {
-			return i
-		}
-	}
-	return -1
 }
 
 func numberValue(value any) (int64, bool) {

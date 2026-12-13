@@ -26,8 +26,8 @@ import (
 const (
 	Algorithm       = "pbkdf2-sha256"
 	Iterations      = 120000
-	MinLength       = 10
-	MinClasses      = 3
+	MinLength       = 12
+	MinClasses      = 4
 	DefaultUser     = "admin"
 	DefaultPassword = "admin"
 	FileName        = "ui-passwd.json"
@@ -161,7 +161,10 @@ func SetPassword(file, user, password string) (*Record, error) {
 }
 
 // Problem is a reason to refuse a new password, or "" when it is acceptable.
-func Problem(password string) string {
+// The rule follows the NCA Secure Coding Standard (Table A, A7-28 and A7-29):
+// four character kinds, no run of three equal characters, no simple sequence,
+// not the user name and not a common password.
+func Problem(user, password string) string {
 	switch {
 	case password == "":
 		return "the password is empty"
@@ -174,7 +177,15 @@ func Problem(password string) string {
 	case len(password) > 1024:
 		return "the password must be 1024 bytes or fewer"
 	case classes(password) < MinClasses:
-		return fmt.Sprintf("the password must mix at least %d of: lower case, upper case, digits, symbols", MinClasses)
+		return "the password must include upper case, lower case, a digit and a symbol"
+	case hasRun(password, 3):
+		return "the password must not repeat the same character three times in a row"
+	case hasSequence(password, 3):
+		return "the password must not contain a sequence like abc or 123"
+	case user != "" && strings.Contains(strings.ToLower(password), strings.ToLower(user)):
+		return "the password must not contain the user name"
+	case isCommonPassword(password):
+		return "the password is too common: choose another one"
 	}
 	return ""
 }
@@ -234,6 +245,69 @@ func classes(password string) int {
 		}
 	}
 	return count
+}
+
+// commonPasswords are the obvious choices the NCA Secure Coding Standard names
+// (A7-28). The list is short on purpose: it is a floor, not a dictionary.
+var commonPasswords = map[string]bool{
+	"password": true, "passw0rd": true, "p@ssw0rd": true, "secret123": true,
+	"admin": true, "administrator": true, "qwerty": true, "letmein": true,
+	"welcome": true, "changeme": true, "iloveyou": true, "monkey": true,
+	"dragon": true, "football": true, "baseball": true, "sunshine": true,
+	"princess": true, "shadow": true, "master": true, "xtrachain": true,
+}
+
+// isCommonPassword reports a listed word, alone or inside a longer password.
+func isCommonPassword(password string) bool {
+	lower := strings.ToLower(password)
+	if commonPasswords[lower] {
+		return true
+	}
+	for word := range commonPasswords {
+		if len(word) >= 6 && strings.Contains(lower, word) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasRun reports n or more equal characters in a row.
+func hasRun(password string, n int) bool {
+	run := 1
+	for i := 1; i < len(password); i++ {
+		if password[i] == password[i-1] {
+			run++
+			if run >= n {
+				return true
+			}
+		} else {
+			run = 1
+		}
+	}
+	return false
+}
+
+// hasSequence reports n or more consecutive characters in order, as in "abc"
+// or "321".
+func hasSequence(password string, n int) bool {
+	lower := strings.ToLower(password)
+	up, down := 1, 1
+	for i := 1; i < len(lower); i++ {
+		switch int(lower[i]) - int(lower[i-1]) {
+		case 1:
+			up++
+			down = 1
+		case -1:
+			down++
+			up = 1
+		default:
+			up, down = 1, 1
+		}
+		if up >= n || down >= n {
+			return true
+		}
+	}
+	return false
 }
 
 // pbkdf2 derives the login hash exactly as the Perl version did.

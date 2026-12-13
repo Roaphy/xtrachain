@@ -356,7 +356,7 @@ func TestPasswordPolicyIsEnforced(t *testing.T) {
 		t.Errorf("a short password = %d, want 422", response.StatusCode)
 	}
 	answer := jsonOf(t, response)
-	if !strings.Contains(answer["error"].(string), "at least 10") {
+	if !strings.Contains(answer["error"].(string), "at least 12") {
 		t.Errorf("error = %v", answer["error"])
 	}
 }
@@ -468,4 +468,68 @@ func TestActivityLogAndClear(t *testing.T) {
 	if entries, _ := state["activity"].([]any); len(entries) != 0 {
 		t.Errorf("after clear = %v, want an empty list", state["activity"])
 	}
+}
+
+// TestLoginRateLimit: five wrong passwords lock one client out for a minute.
+func TestLoginRateLimit(t *testing.T) {
+	f := newFixture(t)
+
+	for i := 0; i < 5; i++ {
+		response := f.do(t, "POST", "/login", `{"user":"admin","password":"wrong"}`, map[string]string{
+			"X-Requested-With": "xtrachain",
+		})
+		if response.StatusCode != 401 {
+			t.Fatalf("attempt %d = %d, want 401", i+1, response.StatusCode)
+		}
+		bodyOf(t, response)
+	}
+
+	// Even the right password is refused while the lock stands.
+	response := f.do(t, "POST", "/login", `{"user":"admin","password":"admin"}`, map[string]string{
+		"X-Requested-With": "xtrachain",
+	})
+	if response.StatusCode != 429 {
+		t.Fatalf("a locked client = %d, want 429", response.StatusCode)
+	}
+	bodyOf(t, response)
+}
+
+// TestPasswordChangeEndsOtherSessions: a change keeps the session that made it
+// and drops every other one, so a stolen cookie does not survive the change.
+func TestPasswordChangeEndsOtherSessions(t *testing.T) {
+	f := newFixture(t)
+	first := f.signIn(t) // signed in, password now Xtra-backup-2026
+
+	response := f.do(t, "POST", "/login", `{"user":"admin","password":"Xtra-backup-2026"}`, map[string]string{
+		"X-Requested-With": "xtrachain",
+	})
+	if response.StatusCode != 200 {
+		t.Fatalf("second login = %d", response.StatusCode)
+	}
+	second := sessionCookie(response)
+	bodyOf(t, response)
+	if second == "" {
+		t.Fatal("the second login should set a cookie")
+	}
+
+	response = f.do(t, "POST", "/password", `{"current":"Xtra-backup-2026","new":"Other-pass-2027","confirm":"Other-pass-2027"}`, map[string]string{
+		"Cookie":           first,
+		"X-Requested-With": "xtrachain",
+	})
+	if response.StatusCode != 200 {
+		t.Fatalf("password change = %d: %s", response.StatusCode, bodyOf(t, response))
+	}
+	bodyOf(t, response)
+
+	response = f.do(t, "GET", "/api/state", "", map[string]string{"Cookie": first})
+	if response.StatusCode != 200 {
+		t.Errorf("the session that changed the password = %d, want 200", response.StatusCode)
+	}
+	bodyOf(t, response)
+
+	response = f.do(t, "GET", "/api/state", "", map[string]string{"Cookie": second})
+	if response.StatusCode != 401 {
+		t.Errorf("the other session = %d, want 401 after the change", response.StatusCode)
+	}
+	bodyOf(t, response)
 }

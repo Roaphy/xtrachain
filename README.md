@@ -290,11 +290,14 @@ A fresh install starts as **admin / admin**, and every page but the change form
 answers `password change required` until a new one is saved. Saving it keeps you
 signed in.
 
-The new password needs **at least 10 characters, mixing three of** lower case,
-upper case, digits and symbols. `admin123` is refused; `Xtra-backup-2026` is
-fine, and `xtrachain passwd` applies the same rule.
+The new password needs **at least 12 characters with upper case, lower case, a
+digit and a symbol**. It cannot repeat a character three times, contain a
+sequence like `abc` or `123`, contain the user name, or be a common word.
+`admin123` is refused; `Xtra-backup-2026` is fine, and `xtrachain passwd`
+applies the same rule.
 
-A sign-in lasts 12 hours and is renewed as you use the UI; `/logout` ends it.
+A sign-in ends after 30 minutes with no requests, and each request pushes that
+back; `/logout` ends it.
 Scripts can use HTTP basic auth (`curl -u admin:the-password …`), which creates
 no session.
 

@@ -171,9 +171,9 @@ like($body, qr/first sign-in/, 'and the first-sign-in wording');
 ($status, $body) = $post->('/password', { new => 'short', confirm => 'short' },
     cookie => $cookie, header => 1);
 is($status, 422, 'a short password is refused');
-like($body, qr/at least 10/, 'and says why');
+like($body, qr/at least 12/, 'and says why');
 
-($status) = $post->('/password', { new => 'wonderful-9', confirm => 'wonderful-8' },
+($status) = $post->('/password', { new => 'Wonderful-9x', confirm => 'wonderful-8' },
     cookie => $cookie, header => 1);
 is($status, 422, 'a mismatched confirmation is refused');
 
@@ -182,7 +182,7 @@ is($status, 422, 'a mismatched confirmation is refused');
 is($status, 422, 'the default password cannot be kept');
 
 ($status, $body) = $post->('/password',
-    { new => 'wonderful-9', confirm => 'wonderful-9' }, cookie => $cookie, header => 1);
+    { new => 'Wonderful-9x', confirm => 'Wonderful-9x' }, cookie => $cookie, header => 1);
 is($status, 200, 'a real password is accepted');
 $answer = eval { JSON::PP->new->utf8->decode($body) } || {};
 is($answer->{redirect}, '/', 'and sends the page back to the UI');
@@ -197,12 +197,12 @@ is($status, 200, 'the same session opens the API straight after the change');
 ($status, $body) = request('GET', '/', cookie => $cookie, accept => $html);
 is($status, 200, 'and the UI is served');
 like($body, qr/xtrachain/, 'as the real page');
-unlike($body, qr/wonderful-9/, 'which never carries the password');
+unlike($body, qr/Wonderful-9x/, 'which never carries the password');
 
 ($status, $body) = request('GET', '/api/state', auth => basic('admin', 'admin'));
 is($status, 401, 'the default password no longer works over basic auth');
 
-($status) = request('GET', '/api/state', auth => basic('admin', 'wonderful-9'));
+($status) = request('GET', '/api/state', auth => basic('admin', 'Wonderful-9x'));
 is($status, 200, 'the new password does, for scripts that use -u');
 
 # ----------------------------------------- changing the configuration ----
@@ -226,7 +226,7 @@ ok(-f $moved, 'the UI password moved with the state directory');
 ok(!-f File::Spec->catfile($ws, 'backups', '.xtrachain', 'ui-passwd.json'),
     'and the old record is gone');
 
-($status) = request('GET', '/api/state', auth => basic('admin', 'wonderful-9'));
+($status) = request('GET', '/api/state', auth => basic('admin', 'Wonderful-9x'));
 is($status, 200, 'the chosen password still signs a script in');
 
 ($status) = request('GET', '/api/state', auth => basic('admin', 'admin'));
@@ -250,7 +250,7 @@ is($status, 200, 'and the session still works afterwards');
 ($status) = request('GET', '/api/state', auth => basic('admin', $bytes));
 is($status, 200, 'while that password as UTF-8 bytes signs a script in');
 
-($status) = request('GET', '/api/state', auth => basic('admin', 'wonderful-9'));
+($status) = request('GET', '/api/state', auth => basic('admin', 'Wonderful-9x'));
 is($status, 401, 'and the previous one is gone');
 
 # ------------------------------------------------------------- signing out ---
@@ -266,7 +266,7 @@ is($status, 401, 'the old session is dead');
 # A script signed in with basic auth has no session of its own: the change must
 # hand it one, or it would have to sign in again for no reason.
 ($status, $body, $headers) = $post->('/password',
-    { new => 'script-chosen-9', confirm => 'script-chosen-9' },
+    { new => 'Script-chosen-9', confirm => 'Script-chosen-9' },
     auth => basic('admin', $bytes), header => 1);
 is($status, 200, 'a change over basic auth is accepted');
 my ($script_cookie) = ($headers->{'set-cookie'} || '') =~ /\A(xtrachain_session=[^;]+)/;
@@ -275,10 +275,10 @@ ok($script_cookie, 'and it returns a session cookie');
 ($status) = request('GET', '/api/state', cookie => $script_cookie);
 is($status, 200, 'which opens the API straight away');
 
-($status, $body) = $post->('/password', { new => 'admin123456', confirm => 'admin123456' },
+($status, $body) = $post->('/password', { new => 'admin1234567', confirm => 'admin1234567' },
     cookie => $script_cookie, header => 1);
 is($status, 422, 'a long but simple password is refused');
-like($body, qr/mix at least 3/, 'and says what is missing');
+like($body, qr/include upper case/, 'and says what is missing');
 
 stop_server();
 done_testing();

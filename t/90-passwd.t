@@ -69,7 +69,7 @@ ok(!defined Xtrachain::Passwd::load(File::Spec->catfile($dir, 'missing.json')),
 
 # A password with characters outside ASCII has to round-trip whichever form it
 # arrives in: JSON::PP hands back characters, a browser sends UTF-8 bytes.
-my $unicode = "P\x{e4}ssw\x{f6}rd-long-\x{663}";
+my $unicode = "P\x{e4}ssw\x{f6}rd-long-9\x{663}";
 my $wide    = Xtrachain::Passwd::record('admin', $unicode);
 ok(Xtrachain::Passwd::verify($wide, 'admin', $unicode),
     'a UTF-8 password verifies as characters');
@@ -82,18 +82,26 @@ ok(!Xtrachain::Passwd::verify($wide, 'admin', 'psswrd'),
 
 # ---------------------------------------------------------- password policy ---
 
-like(Xtrachain::Passwd::problem('short'), qr/at least 10/, 'a short password is refused');
-like(Xtrachain::Passwd::problem('admin123456'), qr/mix at least 3/,
+like(Xtrachain::Passwd::problem('short'), qr/at least 12/, 'a short password is refused');
+like(Xtrachain::Passwd::problem('admin1234567'), qr/include upper case/,
     'a long but simple password is refused');
-like(Xtrachain::Passwd::problem('lowercaseonly'), qr/mix at least 3/,
+like(Xtrachain::Passwd::problem('lowercaseonly'), qr/include upper case/,
     'one kind of character is not enough');
+like(Xtrachain::Passwd::problem('admin', 'Admin-pass-2026'), qr/user name/,
+    'the user name inside the password is refused');
+like(Xtrachain::Passwd::problem('Repeat-aaa-2026'), qr/repeat/,
+    'three equal characters in a row are refused');
+like(Xtrachain::Passwd::problem('Sequence-abc-2026'), qr/sequence/,
+    'a run like abc is refused');
+like(Xtrachain::Passwd::problem('My-Password-2026'), qr/common/,
+    'a common word is refused');
 ok(!defined Xtrachain::Passwd::problem('Xtra-backup-2026'), 'a mixed password is accepted');
 like(Xtrachain::Passwd::problem('admin'), qr/default password/, 'the default cannot be kept');
 like(Xtrachain::Passwd::problem("two\nlines"), qr/line break/, 'a line break is refused');
 like(Xtrachain::Passwd::problem(''), qr/empty/, 'an empty password is refused');
 like(Xtrachain::Passwd::problem('x' x 2000), qr/1024/, 'an absurdly long password is refused');
 ok(!defined Xtrachain::Passwd::problem($unicode), 'a non-ASCII password is allowed');
-ok(!defined Xtrachain::Passwd::problem('long-enough-1'), 'a sensible password is accepted');
+ok(!defined Xtrachain::Passwd::problem('Long-enough-1'), 'a sensible password is accepted');
 
 # -------------------------------------------------- the passwd CLI command ---
 
@@ -111,26 +119,26 @@ sub cli_passwd {
     return ($? >> 8, $out);
 }
 
-my ($rc, $out) = cli_passwd('cli-secret-1');
+my ($rc, $out) = cli_passwd('Cli-secret-1');
 is($rc, 0, 'xtrachain passwd exits 0') or diag $out;
 like($out, qr/password updated for user admin/, 'and names the user');
 
 my $stored = Xtrachain::Passwd::load(Xtrachain::Passwd::path(
     File::Spec->catdir($ws, 'backups', '.xtrachain')));
 ok($stored, 'the command wrote the record the server reads');
-ok(Xtrachain::Passwd::verify($stored, 'admin', 'cli-secret-1'), 'with the password it was given');
+ok(Xtrachain::Passwd::verify($stored, 'admin', 'Cli-secret-1'), 'with the password it was given');
 ok(!$stored->{must_change}, 'and without the change flag');
 
-($rc, $out) = cli_passwd('cli-secret-2', 'cli-secret-3');
+($rc, $out) = cli_passwd('Cli-secret-2', 'Cli-secret-3');
 is($rc, 2, 'mismatched passwords exit 2');
 like($out, qr/not the same/, 'and say so');
 
 ($rc, $out) = cli_passwd('short');
 is($rc, 2, 'a short password exits 2');
-like($out, qr/at least 10/, 'and says why');
+like($out, qr/at least 12/, 'and says why');
 
 # A name other than the stored one is allowed: the record carries the login.
-($rc, $out) = cli_passwd('another-secret-4');
+($rc, $out) = cli_passwd('Another-secret-4');
 is($rc, 0, 'the password can be set again');
 
 my $help = `"$^X" "$cli" --help 2>&1`;

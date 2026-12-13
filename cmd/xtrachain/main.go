@@ -375,7 +375,7 @@ func changePassword(cfg *config.Config, user string) int {
 		fmt.Fprintf(os.Stderr, "%s: the two passwords are not the same\n", Prog)
 		return 2
 	}
-	if problem := passwd.Problem(password); problem != "" {
+	if problem := passwd.Problem(user, password); problem != "" {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", Prog, problem)
 		return 2
 	}

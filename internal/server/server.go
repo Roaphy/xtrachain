@@ -5,6 +5,7 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -34,11 +35,25 @@ import (
 // SessionCookie is the name of the login cookie.
 const SessionCookie = "xtrachain_session"
 
-const sessionTTL = 12 * 60 * 60
+// sessionTTL is the idle timeout: a request pushes it back, but a tab left
+// alone for half an hour signs out (NCA Secure Coding Standard, A7-34).
+const sessionTTL = 30 * 60
+
+// loginLockout is how long one client address waits after five wrong passwords
+// (NCA Secure Coding Standard, A7-5).
+const loginLockout = 60 * time.Minute
 
 type session struct {
 	user    string
 	expires int64
+}
+
+// loginAttempt counts recent failed sign-ins from one client address, so a
+// password guesser is slowed down instead of answered forever.
+type loginAttempt struct {
+	count int
+	until time.Time
+	at    time.Time
 }
 
 // Server is the HTTP UI and the scheduler.
@@ -56,6 +71,9 @@ type Server struct {
 
 	mu       sync.Mutex
 	sessions map[string]session
+
+	loginMu    sync.Mutex
+	loginFails map[string]loginAttempt
 
 	xtrabackupVersion   *string
 	lastTick            int64
@@ -95,6 +113,7 @@ func New(cfg *config.Config, logger *log.Logger, assets, version, bind string, p
 		ScheduleEnabled: scheduleEnabled,
 		sessions:        map[string]session{},
 		authCache:       map[string]bool{},
+		loginFails:      map[string]loginAttempt{},
 	}
 	s.jobs = jobs.New(state, logger)
 	s.schedule = schedule.New(filepath.Join(state, "schedule.json"))
@@ -263,8 +282,9 @@ func (s *Server) sessionUser(r *http.Request) string {
 
 func (s *Server) newSession(user string) string {
 	token, err := crypto.RandomToken(32)
-	if err != nil {
-		token = fmt.Sprintf("%d", time.Now().UnixNano())
+	if err != nil || token == "" {
+		// A weak token is no session at all: fail closed.
+		return ""
 	}
 
 	s.mu.Lock()
@@ -292,6 +312,71 @@ func safeEqual(a, b string) bool {
 		diff |= int(a[i] ^ b[i])
 	}
 	return diff == 0
+}
+
+// authCacheKey is what the login cache is keyed by: a hash, so the cache never
+// keeps the typed password in memory.
+func authCacheKey(user, password string) string {
+	sum := sha256.Sum256([]byte(user + "\x00" + password))
+	return string(sum[:])
+}
+
+// clientIP is the network address a sign-in came from. X-Forwarded-For is not
+// trusted: the server does not run behind a proxy it knows.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// loginBlocked reports how long a client must wait after too many failures.
+func (s *Server) loginBlocked(ip string) (time.Duration, bool) {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	attempt, ok := s.loginFails[ip]
+	if !ok {
+		return 0, false
+	}
+	now := time.Now()
+	if !attempt.until.IsZero() {
+		if now.Before(attempt.until) {
+			return time.Until(attempt.until), true
+		}
+		delete(s.loginFails, ip)
+	}
+	return 0, false
+}
+
+// loginFailed counts one wrong password and locks the client for an hour after
+// five in a row.
+func (s *Server) loginFailed(ip string) {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+
+	now := time.Now()
+	for key, attempt := range s.loginFails {
+		if now.Sub(attempt.at) > 15*time.Minute && now.After(attempt.until) {
+			delete(s.loginFails, key)
+		}
+	}
+
+	attempt := s.loginFails[ip]
+	attempt.count++
+	attempt.at = now
+	if attempt.count >= 5 {
+		attempt.until = now.Add(loginLockout)
+		attempt.count = 0
+	}
+	s.loginFails[ip] = attempt
+}
+
+// loginSucceeded forgets a client's failures.
+func (s *Server) loginSucceeded(ip string) {
+	s.loginMu.Lock()
+	delete(s.loginFails, ip)
+	s.loginMu.Unlock()
 }
 
 // authUser is the user a request speaks for, or "". A session cookie wins; the
@@ -322,9 +407,15 @@ func (s *Server) authUser(r *http.Request) string {
 	if !ok {
 		return ""
 	}
+	ip := clientIP(r)
+	if _, blocked := s.loginBlocked(ip); blocked {
+		return ""
+	}
 	if s.CheckPassword(user, password) {
+		s.loginSucceeded(ip)
 		return user
 	}
+	s.loginFailed(ip)
 	return ""
 }
 
@@ -340,7 +431,7 @@ func (s *Server) CheckPassword(user, password string) bool {
 	}
 
 	cache := s.authCacheFor()
-	key := user + "\x00" + password
+	key := authCacheKey(user, password)
 	if cache[key] {
 		return true
 	}
@@ -384,6 +475,15 @@ func isIPLiteral(name string) bool { return ipLiteral.MatchString(name) }
 
 func isWildcardBind(addr string) bool {
 	return addr == "" || addr == "0.0.0.0" || addr == "::" || addr == "[::]" || addr == "*"
+}
+
+// isLoopbackBind is true only for an address no other host can reach.
+func isLoopbackBind(addr string) bool {
+	switch strings.ToLower(addr) {
+	case "127.0.0.1", "localhost", "::1", "[::1]":
+		return true
+	}
+	return false
 }
 
 func (s *Server) bindAddr() string {
@@ -730,14 +830,28 @@ func (s *Server) apiLogin(w http.ResponseWriter, r *http.Request, body []byte) {
 		return
 	}
 
-	if !s.CheckPassword(user, password) {
-		s.Log.Warnf("the UI login for user %s failed: wrong user or password", user)
-		s.respondJSON(w, 401, map[string]any{"error": "wrong user or password"})
+	ip := clientIP(r)
+	if wait, blocked := s.loginBlocked(ip); blocked {
+		s.respondJSON(w, 429, map[string]any{
+			"error": fmt.Sprintf("too many failed sign-ins; try again in %d seconds", int(wait.Seconds())+1),
+		})
 		return
 	}
 
+	if !s.CheckPassword(user, password) {
+		s.loginFailed(ip)
+		s.Log.Warnf("the UI login for user %q from %s failed: wrong user or password", user, ip)
+		s.respondJSON(w, 401, map[string]any{"error": "wrong user or password"})
+		return
+	}
+	s.loginSucceeded(ip)
+
 	token := s.newSession(user)
-	s.Log.Infof("the UI login for user %s succeeded", user)
+	if token == "" {
+		s.respondJSON(w, 500, map[string]any{"error": "could not start a session; try again"})
+		return
+	}
+	s.Log.Infof("the UI login for user %q from %s succeeded", user, ip)
 
 	redirect := "/"
 	if s.MustChange() {
@@ -761,7 +875,16 @@ func (s *Server) apiPassword(w http.ResponseWriter, r *http.Request, jsonBody ma
 		s.respondJSON(w, 422, map[string]any{"error": "the two passwords are not the same"})
 		return
 	}
-	if problem := passwd.Problem(password); problem != "" {
+	record := s.Credentials()
+	user := ui.User
+	if record != nil && record.User != "" {
+		user = record.User
+	}
+	if user == "" {
+		user = passwd.DefaultUser
+	}
+
+	if problem := passwd.Problem(user, password); problem != "" {
 		s.respondJSON(w, 422, map[string]any{"error": problem})
 		return
 	}
@@ -783,15 +906,6 @@ func (s *Server) apiPassword(w http.ResponseWriter, r *http.Request, jsonBody ma
 		}
 	}
 
-	record := s.Credentials()
-	user := ui.User
-	if record != nil && record.User != "" {
-		user = record.User
-	}
-	if user == "" {
-		user = passwd.DefaultUser
-	}
-
 	if _, err := passwd.SetPassword(s.PasswdFile(), user, password); err != nil {
 		s.Log.Warnf("cannot save the UI password: %v", err)
 		s.respondJSON(w, 500, map[string]any{"error": "the password could not be saved; see the service log"})
@@ -800,6 +914,14 @@ func (s *Server) apiPassword(w http.ResponseWriter, r *http.Request, jsonBody ma
 
 	s.mu.Lock()
 	s.authStamp = ""
+	// Every other session was opened under the old password: drop them. The
+	// session that made this change stays signed in.
+	current := s.cookie(r)
+	for token := range s.sessions {
+		if token != current {
+			delete(s.sessions, token)
+		}
+	}
 	s.mu.Unlock()
 	s.Log.Infof("the UI password for user %s was changed from the UI", user)
 	s.recordAction(user, "password", "password changed from the UI", "ok", "")
@@ -808,7 +930,9 @@ func (s *Server) apiPassword(w http.ResponseWriter, r *http.Request, jsonBody ma
 	// with basic auth has none, so it gets one here.
 	var extra []header
 	if s.sessionUser(r) == "" {
-		extra = append(extra, sessionHeader(s.newSession(user)))
+		if token := s.newSession(user); token != "" {
+			extra = append(extra, sessionHeader(token))
+		}
 	}
 
 	data, _ := encodeJSON(map[string]any{
@@ -1628,6 +1752,9 @@ func (s *Server) Run() error {
 	if port == 0 {
 		port = s.Config.UI().Port
 	}
+	if !s.Config.UI().Auth && !isLoopbackBind(addr) {
+		return fmt.Errorf("ui.auth is false (no login), but the UI is bound to %s. Set ui.auth to 1, or bind it to 127.0.0.1", addr)
+	}
 	listen := net.JoinHostPort(addr, strconv.Itoa(port))
 	if addr == "" {
 		listen = ":" + strconv.Itoa(port)
@@ -1653,6 +1780,9 @@ func (s *Server) Run() error {
 	httpServer := &http.Server{
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 20 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    32768,
 	}
 	return httpServer.Serve(listener)

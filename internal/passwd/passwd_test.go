@@ -126,19 +126,23 @@ func TestPasswordPolicy(t *testing.T) {
 		password string
 		want     string
 	}{
-		{"short", "at least 10"},
-		{"admin123456", "mix at least 3"},
-		{"lowercaseonly", "mix at least 3"},
+		{"short", "at least 12"},
+		{"admin1234567", "include upper case"},
+		{"lowercaseonly", "include upper case"},
 		{"admin", "default password"},
 		{"two\nlines", "line break"},
 		{"", "empty"},
 		{strings.Repeat("x", 2000), "1024"},
 		{"Xtra-backup-2026", ""},
-		{"long-enough-1", ""},
-		{"Pässwörd-long-٣", ""},
+		{"Long-enough-1", ""},
+		{"Pässwörd-long-9", ""},
+		{"My-Password-2026", "too common"},
+		{"Repeat-aaa-2026", "repeat"},
+		{"Sequence-abc-2026", "sequence"},
+		{"Admin-pass-2026", "user name"},
 	}
 	for _, item := range cases {
-		got := Problem(item.password)
+		got := Problem("admin", item.password)
 		if item.want == "" {
 			if got != "" {
 				t.Errorf("Problem(%q) = %q, want accepted", item.password, got)
