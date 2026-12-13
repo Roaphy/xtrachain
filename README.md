@@ -7,7 +7,8 @@
 
 Backup chain manager for Percona XtraBackup on RHEL 8/9, Debian and Ubuntu:
 one full backup plus any number of incrementals, a scheduler, a local web UI
-and a CLI. Core Perl only — no CPAN, no Node, no build step.
+and a CLI. Core Perl only — no CPAN, no Node, no build step. The Perl and Go
+builds share one config, one command line and one web UI.
 
 > **Status: beta, one host.** It manages the machine it runs on: there is no
 > central controller, no copy of a backup on another machine, and a restore
@@ -23,7 +24,7 @@ during an outage.
 ![xtrachain web UI: the backup list with a Duration column, restore point in time, and the configuration form](docs/xtrachain-ui.png)
 
 ```bash
-xtrachain gui                              # web UI on http://127.0.0.1:8765
+xtrachain gui                              # web UI on http://127.0.0.1:8080
 xtrachain full                             # a full backup
 xtrachain restore --at '2026-12-04 20:30' -d /var/lib/mysql-restore
 ```
@@ -42,7 +43,9 @@ What you get:
 - **Delete** one backup from its row, once nothing later builds on it;
 - scheduler: an incremental every 15 minutes, a full every 7 days;
 - the MySQL password encrypted in the config, never in clear;
-- web UI with its own login on loopback, and the same actions on the CLI.
+- web UI with its own login on loopback, and the same actions on the CLI;
+- replica-aware backups: `replica` adds `--slave-info` and records the source
+  position, so a restored copy can follow a new primary.
 
 **Not for you if:** your database is managed and has no filesystem to read
 (RDS, Aurora, Cloud SQL); you need the backups copied off the host to S3, GCS or
@@ -182,7 +185,7 @@ Edit `/etc/xtrachain/xtrachain.json`:
   "datadir_owner": "mysql:mysql",
   "restore_roots": ["/var/lib"],
   "mysql_restart_command": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart", "mysqld"],
-  "ui": { "bind": "127.0.0.1", "port": 8765 }
+  "ui": { "bind": "127.0.0.1", "port": 8080 }
 }
 ```
 
@@ -251,27 +254,27 @@ The service runs as `xtrachain` with `XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.
 
 ### 6. Log in
 
-Open `http://127.0.0.1:8765` on the server, or from your workstation through a
+Open `http://127.0.0.1:8080` on the server, or from your workstation through a
 tunnel:
 
 ```bash
-ssh -N -L 8765:127.0.0.1:8765 root@dbserver
+ssh -N -L 8080:127.0.0.1:8080 root@dbserver
 ```
 
-With `ui.bind` set to `0.0.0.0` you can open `http://<server-ip>:8765` on the
+With `ui.bind` set to `0.0.0.0` you can open `http://<server-ip>:8080` on the
 LAN. The Host header is checked: loopback, the `ui.bind` address and any name in
 `ui.hosts` are accepted, and a bare IP is accepted on a `0.0.0.0` bind.
 
-8765 is a default, not a constant: `ui.port` in `/etc/xtrachain/xtrachain.json`
+8080 is a default, not a constant: `ui.port` in `/etc/xtrachain/xtrachain.json`
 moves the UI to any free port (or `xtrachain gui -p N` for one run), and `ui.bind`
 says which address it listens on. The address is only half of it — a firewall
 still has to let the port through. On a host with firewalld enabled, open that
 one port and nothing else:
 
 ```bash
-firewall-cmd --add-port=8765/tcp --permanent   # your ui.port, if you changed it
+firewall-cmd --add-port=8080/tcp --permanent   # your ui.port, if you changed it
 firewall-cmd --reload
-firewall-cmd --list-ports                      # 8765/tcp
+firewall-cmd --list-ports                      # 8080/tcp
 ```
 
 Set the password before the port is reachable, and restart the service after
@@ -420,6 +423,11 @@ validate, restore). Starting another replaces the panel, and **Download log**
 saves exactly the job on screen. xtrabackup's duplicate `Done: Copying` lines
 are dropped, so a long chain does not double the size of the log.
 
+The **Activity** page lists who started a full, incremental, validate or
+restore, and how each one ended. A job that fails changes its line from
+`started` to `failed` by itself, even after a restart. **Clear** empties the
+page; the clear itself goes to the service log.
+
 ### What **Validate** does
 
 **Validate** on a backup's row checks that backup and the chain it belongs to.
@@ -523,6 +531,7 @@ xtrachain full                                      full backup
 xtrachain inc                                       incremental since the newest backup
 xtrachain prepare -b NAME                           prepare in place (ends the chain)
 xtrachain verify [-b NAME]                          check the chain
+xtrachain validate [-b NAME]                        prove the chain restores
 xtrachain restore -b NAME -d PATH                   staged prepare + copy-back
 xtrachain restore --at '2026-12-04 20:30' -d PATH   nearest backup to that time
 xtrachain list | xtrachain status
@@ -570,10 +579,11 @@ sudo XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 | `retention.max_age_days` | `30` | age: drop chains older than this, whatever the count |
 | `restore_backup` | `1` | keep the old datadir as `datadir.pre-restore-*` |
 | `restore_roots` | parent of `datadir` | where a restore may write |
+| `replica` | `auto` | `auto`, `on`, `off`: `--slave-info` on the backup of a replica |
 | `datadir_owner` | — | owner given to a restored datadir, e.g. `mysql:mysql` |
 | `mysql_restart_command` | `[]` | argv run after a restore; `[]` never restarts |
 | `ui.bind` | `127.0.0.1` | UI address; `0.0.0.0` listens everywhere |
-| `ui.port` | `8765` | UI port; any free port, or `xtrachain gui -p N` |
+| `ui.port` | `8080` | UI port; any free port, or `xtrachain gui -p N` |
 | `ui.hosts` | `[]` | DNS names the UI is served under |
 | `ui.auth` | `true` | require a login |
 | `ui.user` | `admin` | login name |
