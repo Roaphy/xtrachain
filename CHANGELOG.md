@@ -10,6 +10,12 @@ that GitHub release, with the packages attached there. Older releases are on the
 
 - **The web pages no longer carry inline CSS or JavaScript.** They load files
   from `/assets`, and the CSP allows no inline code.
+- **The password rule is stricter, and a session now ends after 30 idle
+  minutes.** A new password needs 12 characters, upper and lower case, a digit
+  and a symbol, no three equal characters, no run like `abc` or `123`, no user
+  name and no common word. A password change ends the other sessions, the auth
+  cache keeps only a hash, and the server refuses a no-auth UI on a public
+  bind.
 - **`ui.auth_token` is stored as a SHA-256 hash.** A plaintext token in an old
   config is hashed and removed on load; the new key is `ui.auth_token_hash`.
 - **Login lockouts survive a restart and resist many addresses.** Failures are
@@ -31,14 +37,19 @@ that GitHub release, with the packages attached there. Older releases are on the
 
 ### Changed
 
-- **The README says what the tool is for and what it is not**: a status line,
-  why the chain bookkeeping is worth automating, who should not use it, and how
-  much space `stage_root` needs.
+- **The web UI listens on port 8080 by default**, in place of 8765. A config
+  that already names `ui.port` keeps its own port.
+- **The README shows the web UI** and says what the tool is for and what it is
+  not: a status line, why the chain bookkeeping is worth automating, who should
+  not use it, and how much space `stage_root` needs.
 - **The MariaDB grant block is gone.** Percona XtraBackup 8.0 refuses a MariaDB
   server, so the README promised something the binary cannot do.
 
 ### Fixed
 
+- **An upgrade stops the old service before its files are replaced**, so the
+  new process can bind the port instead of failing with "address already in
+  use".
 - **A backup now checks the datadir before it starts.** If the account that
   runs xtrabackup cannot read or search a path, the backup stops at once and
   names the path. A restore with a bad ACL no longer leaves a partial backup

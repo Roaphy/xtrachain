@@ -204,6 +204,9 @@ systemctl daemon-reload >/dev/null 2>&1 || :
   and login lockouts survive a restart.
 - Backup keys are kept per backup and can be rotated without breaking an old
   backup.
+- The password rule is stricter, a session idles out, and the UI uses port 8080
+  by default.
+- An upgrade stops the old service before its files are replaced.
 - The Perl program has the Activity page, validate, the replica setting and the
   chain rules of the Go build.
 - A backup checks the datadir first and names a path the account cannot read.
