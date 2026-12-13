@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -2067,9 +2068,30 @@ func (b *Backup) DirNotEmpty(dir string) int {
 	return len(items)
 }
 
+// CheckDatadirRead fails before a backup when the account that runs
+// xtrabackup cannot search the MySQL datadir. A wrong group or an ACL that
+// allows read but not search makes InnoDB fail on the first tablespace; this
+// names the path instead of leaving a partial backup.
+func CheckDatadirRead(datadir, account string) error {
+	if datadir == "" || os.Geteuid() == 0 || !isDir(datadir) {
+		return nil
+	}
+	return filepath.WalkDir(datadir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return fmt.Errorf("the account %s cannot read %s: %v\n"+
+				"the backup runs as %s; add it to the mysql group (SupplementaryGroups=mysql) "+
+				"and remove any ACL that blocks search, then retry", account, path, err, account)
+		}
+		return nil
+	})
+}
+
 // TuningArgs are the compression and encryption flags for a backup run.
 func (b *Backup) TuningArgs() ([]string, error) {
 	cfg := b.Config
+	if err := CheckDatadirRead(cfg.Datadir(), accountName()); err != nil {
+		return nil, err
+	}
 	args := append([]string{}, cfg.ExtraArgs()...)
 
 	if parallel, ok := cfg.Parallel(); ok && parallel != 0 {
