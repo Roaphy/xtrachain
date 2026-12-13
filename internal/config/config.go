@@ -129,7 +129,7 @@ func New(data map[string]any, path string) (*Config, error) {
 	if cfg.str("xtrabackup_bin") == "" {
 		data["xtrabackup_bin"] = "xtrabackup"
 	}
-	for _, key := range []string{"datadir", "defaults_file", "user", "log_file", "compress", "encrypt", "encrypt_key_file", "age_recipient", "age_identity"} {
+	for _, key := range []string{"datadir", "defaults_file", "user", "log_file", "compress", "encrypt", "encrypt_key_file"} {
 		if value, ok := data[key]; !ok || value == nil {
 			data[key] = ""
 		}
@@ -294,7 +294,7 @@ func New(data map[string]any, path string) (*Config, error) {
 		}
 	}
 
-	for _, key := range []string{"stage_root", "state_dir", "socket", "password_enc", "password_key_file", "datadir_owner", "age_recipient", "age_identity"} {
+	for _, key := range []string{"stage_root", "state_dir", "socket", "password_enc", "password_key_file", "datadir_owner"} {
 		if value, present := data[key]; present && value != nil {
 			if _, ok := value.(string); !ok {
 				return nil, fmt.Errorf("%s must be a string", key)
@@ -590,27 +590,6 @@ func (c *Config) EncryptKeyFile() string {
 	return filepath.Join(filepath.Dir(c.path), "xtrachain-backup.key")
 }
 
-// AgeRecipient is the public key each backup key is wrapped for. When it is
-// set, the host only needs this public key: the private identity stays off the
-// host and is needed only to restore.
-func (c *Config) AgeRecipient() string { return strings.TrimSpace(c.str("age_recipient")) }
-
-// AgeIdentityFile is the private age key used to unwrap a backup key. It is
-// needed only for validate and restore; a backup runs with the public
-// recipient alone. XTRACHAIN_AGE_IDENTITY wins, so the path need not be saved.
-func (c *Config) AgeIdentityFile() string {
-	if file := strings.TrimSpace(os.Getenv("XTRACHAIN_AGE_IDENTITY")); file != "" {
-		return file
-	}
-	return strings.TrimSpace(c.str("age_identity"))
-}
-
-// AgeMode is true when a backup key is wrapped for an age recipient.
-func (c *Config) AgeMode() bool {
-	algorithm := c.Encrypt()
-	return algorithm != "" && algorithm != "none" && c.AgeRecipient() != ""
-}
-
 func (c *Config) EncryptKeyLength() (int, error) {
 	switch c.Encrypt() {
 	case "AES128":
@@ -670,15 +649,15 @@ func (c *Config) EncryptKey() (string, error) {
 	return key, nil
 }
 
-// NewEncryptKey makes a fresh key: one line of printable text, one character
+// writeEncryptKey makes a fresh key: one line of printable text, one character
 // per byte of entropy, so it can be copied by hand.
-func NewEncryptKey(want int) (string, error) {
+func writeEncryptKey(file string, want int) error {
 	raw, err := crypto.RandomBytes(128)
 	if err != nil {
-		return "", fmt.Errorf("cannot read random bytes to create the backup key: %w", err)
+		return fmt.Errorf("cannot read random bytes to create the backup key: %w", err)
 	}
 	if len(raw) < want {
-		return "", errors.New("cannot read random bytes to create the backup key")
+		return errors.New("cannot read random bytes to create the backup key")
 	}
 
 	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
@@ -686,21 +665,12 @@ func NewEncryptKey(want int) (string, error) {
 	for _, byteValue := range raw[:want] {
 		key.WriteByte(alphabet[int(byteValue)%len(alphabet)])
 	}
-	return key.String(), nil
-}
-
-// writeEncryptKey makes a fresh key and writes it with no trailing newline.
-func writeEncryptKey(file string, want int) error {
-	key, err := NewEncryptKey(want)
-	if err != nil {
-		return err
-	}
 
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return err
 	}
 	tmp := file + ".tmp"
-	if err := os.WriteFile(tmp, []byte(key), 0o600); err != nil {
+	if err := os.WriteFile(tmp, []byte(key.String()), 0o600); err != nil {
 		return fmt.Errorf("cannot write %s: %w", tmp, err)
 	}
 	if err := os.Chmod(tmp, 0o600); err != nil {

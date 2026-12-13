@@ -2,14 +2,12 @@ package backup_test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
 	bk "github.com/Roaphy/xtrachain/internal/backup"
-	"github.com/Roaphy/xtrachain/internal/crypto"
 	"github.com/Roaphy/xtrachain/internal/log"
 	"github.com/Roaphy/xtrachain/internal/run"
 	"github.com/Roaphy/xtrachain/internal/testutil"
@@ -819,80 +817,6 @@ func TestKeyRotationKeepsOldBackupsReadable(t *testing.T) {
 	newest := entries[len(entries)-1]
 	if got, _ := newest.Meta["encrypt_key_id"].(string); got != newID {
 		t.Errorf("the new backup key id = %q, want %q", got, newID)
-	}
-}
-
-// TestAgeWrappedKey: the per-backup key is encrypted to an age recipient, so
-// the host keeps no key that can read the backup. The private identity is
-// needed only to validate or restore.
-func TestAgeWrappedKey(t *testing.T) {
-	requireUnix(t)
-	if !crypto.AgeAvailable() {
-		t.Skip("age is not installed")
-	}
-
-	keyDir := t.TempDir()
-	identity := filepath.Join(keyDir, "identity.txt")
-	out, err := exec.Command("age-keygen", "-o", identity).CombinedOutput()
-	if err != nil {
-		t.Fatalf("age-keygen: %v (%s)", err, out)
-	}
-	public := ""
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.HasPrefix(line, "Public key: ") {
-			public = strings.TrimSpace(strings.TrimPrefix(line, "Public key: "))
-		}
-	}
-	if public == "" {
-		t.Fatalf("no public key in age-keygen output: %s", out)
-	}
-
-	dir := testutil.Workspace(t)
-	worker := newBackup(t, dir, map[string]any{
-		"encrypt":       "AES256",
-		"age_recipient": public,
-	}, false, false)
-	if rc, err := worker.TakeFull(); err != nil || rc != 0 {
-		t.Fatalf("take full = %d, %v", rc, err)
-	}
-	entry := mustEntries(t, worker)[0]
-
-	if got, _ := entry.Meta["encrypt_key_age"].(string); got != "key.age" {
-		t.Errorf("encrypt_key_age = %q, want key.age", got)
-	}
-	if _, ok := entry.Meta["encrypt_key_file"]; ok {
-		t.Error("an age backup should not record a plaintext key path")
-	}
-	if _, err := os.Stat(filepath.Join(entry.Dir, "key.age")); err != nil {
-		t.Errorf("the wrapped key is missing: %v", err)
-	}
-	left, _ := filepath.Glob(filepath.Join(worker.Config.StateDir(), "backup-key-*"))
-	if len(left) != 0 {
-		t.Errorf("a plaintext backup key was left behind: %v", left)
-	}
-
-	t.Setenv("XTRACHAIN_AGE_IDENTITY", "")
-	if rc, err := worker.Validate(entry.Name); rc == 0 {
-		t.Errorf("validate without the identity = %d, %v; want a failure", rc, err)
-	}
-	// The failed attempt leaves its staged copy; clear it before trying again.
-	leftovers, _ := filepath.Glob(filepath.Join(worker.Config.StageRoot(), entry.Name+"-*"))
-	for _, path := range leftovers {
-		_ = os.RemoveAll(path)
-	}
-
-	t.Setenv("XTRACHAIN_AGE_IDENTITY", identity)
-	if rc, err := worker.Validate(entry.Name); err != nil || rc != 0 {
-		t.Fatalf("validate with the identity = %d, %v", rc, err)
-	}
-
-	target := filepath.Join(dir, "restored-age")
-	preserve := false
-	if rc, err := worker.Restore(bk.RestoreOptions{Backup: entry.Name, Datadir: target, Preserve: &preserve}); err != nil || rc != 0 {
-		t.Fatalf("restore with the identity = %d, %v", rc, err)
-	}
-	if _, err := os.Stat(filepath.Join(target, "ibdata1")); err != nil {
-		t.Error("the age-wrapped backup should restore in clear")
 	}
 }
 

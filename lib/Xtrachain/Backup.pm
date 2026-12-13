@@ -19,8 +19,6 @@ use File::Basename ();
 use File::Find ();
 use File::Path qw(make_path remove_tree);
 use File::Spec ();
-use File::Temp ();
-use Digest::SHA qw(sha256_hex);
 use JSON::PP ();
 use POSIX qw(strftime mktime);
 
@@ -402,13 +400,9 @@ sub take_full {
     );
     $self->cleanup_defaults;
 
-    if ($self->run->dry_run) {
-        $self->_cleanup_age_key;
-        return 0;
-    }
+    return 0 if $self->run->dry_run;
 
     if ($rc != 0) {
-        $self->_cleanup_age_key;
         $self->write_meta($dir, {
             name => $name, type => 'full', status => 'failed', exit => $rc,
             started => $stamp, finished => strftime('%Y%m%d-%H%M%S', localtime),
@@ -473,13 +467,9 @@ sub take_incremental {
     );
     $self->cleanup_defaults;
 
-    if ($self->run->dry_run) {
-        $self->_cleanup_age_key;
-        return 0;
-    }
+    return 0 if $self->run->dry_run;
 
     if ($rc != 0) {
-        $self->_cleanup_age_key;
         $self->write_meta($dir, {
             name => $name, type => 'inc', status => 'failed', exit => $rc,
             basedir => $tip->{name},
@@ -530,29 +520,10 @@ sub record {
         encrypt  => $self->config->encrypt,
     };
     if ($self->config->encrypt ne 'none') {
-        if ($self->{age_key_file}) {
-            my $age_file = File::Spec->catfile($dir, 'key.age');
-            if (_age_encrypt($self->{age_key_file}, $age_file, $self->{age_recipient})) {
-                unlink $self->{age_key_file};
-                $meta->{encrypt_key_age} = 'key.age';
-                $meta->{encrypt_key_id} = $self->{encrypt_key_id};
-                $meta->{age_recipient} = $self->{age_recipient};
-            } else {
-                $self->log->error('cannot wrap the backup key with age; keeping it beside the backup');
-                my $keep = File::Spec->catfile($dir, 'key');
-                if (rename $self->{age_key_file}, $keep) {
-                    $self->{age_key_file} = $keep;
-                }
-                $meta->{encrypt_key_file} = $self->{age_key_file};
-                $self->log->warn("the backup key is in $self->{age_key_file}; move it off this host");
-            }
-            delete $self->{age_key_file};
-        } else {
-            $meta->{encrypt_key_file} = $self->config->encrypt_key_file;
-            my $id = $self->{encrypt_key_id};
-            $id = $self->config->encrypt_key_id unless defined $id && length $id;
-            $meta->{encrypt_key_id} = $id if defined $id && length $id;
-        }
+        $meta->{encrypt_key_file} = $self->config->encrypt_key_file;
+        my $id = $self->{encrypt_key_id};
+        $id = $self->config->encrypt_key_id unless defined $id && length $id;
+        $meta->{encrypt_key_id} = $id if defined $id && length $id;
     }
     $self->write_meta($dir, $meta);
     $self->log->info(sprintf '%s finished in %ds, %s, to_lsn %s',
@@ -1637,47 +1608,6 @@ sub dir_not_empty {
     return scalar @items;
 }
 
-sub _find_age {
-    my $path = $ENV{PATH};
-    for my $dir (split /:/, defined $path ? $path : '') {
-        next unless length $dir;
-        my $file = File::Spec->catfile($dir, 'age');
-        return $file if -x $file;
-    }
-    return undef;
-}
-
-sub _cleanup_age_key {
-    my $self = shift;
-    if ($self->{age_key_file}) {
-        unlink $self->{age_key_file};
-        delete $self->{age_key_file};
-    }
-    return 1;
-}
-
-sub _age_encrypt {
-    my ($in, $out, $recipient) = @_;
-    my $age = _find_age() or return 0;
-    my $tmp = "$out.tmp";
-    unlink $tmp;
-    return 0 if system($age, '-r', $recipient, '-o', $tmp, $in) != 0;
-    chmod 0600, $tmp;
-    return 0 unless rename $tmp, $out;
-    return 1;
-}
-
-sub _age_decrypt {
-    my ($in, $out, $identity) = @_;
-    my $age = _find_age() or return 0;
-    my $tmp = "$out.tmp";
-    unlink $tmp;
-    return 0 if system($age, '-d', '-i', $identity, '-o', $tmp, $in) != 0;
-    chmod 0600, $tmp;
-    return 0 unless rename $tmp, $out;
-    return 1;
-}
-
 sub tuning_args {
     my $self = shift;
     my $cfg  = $self->config;
@@ -1687,25 +1617,7 @@ sub tuning_args {
         push @args, '--compress=' . $cfg->compress;
         push @args, '--compress-threads=' . $cfg->parallel if $cfg->parallel;
     }
-    if ($cfg->age_mode) {
-        die "age is required to wrap a backup key (install the age package)\n"
-            unless _find_age();
-        my $want = $cfg->encrypt_key_length;
-        my $key  = $cfg->_new_encrypt_key($want);
-        my $state = $cfg->state_dir;
-        make_path($state) unless -d $state;
-        my ($fh, $file) = File::Temp::tempfile('backup-key-XXXXXX',
-            DIR => $state, UNLINK => 0);
-        binmode $fh;
-        print {$fh} $key;
-        close $fh;
-        chmod 0600, $file;
-        $self->{age_key_file}   = $file;
-        $self->{age_recipient}  = $cfg->age_recipient;
-        $self->{encrypt_key_id} = sha256_hex($key);
-        push @args, '--encrypt=' . $cfg->encrypt;
-        push @args, '--encrypt-key-file=' . $file;
-    } elsif ($cfg->encrypt ne 'none') {
+    if ($cfg->encrypt ne 'none') {
         # store_encrypt_key() creates and checks the key file, then keeps a copy
         # under its id, so a later rotation cannot make this backup unreadable.
         $self->{encrypt_key_id} = $cfg->store_encrypt_key;
@@ -1722,32 +1634,6 @@ sub entry_encrypt {
     my ($self, $entry) = @_;
     my $alg = ($entry->{meta} || {})->{encrypt};
     return (defined $alg && length $alg) ? $alg : 'none';
-}
-
-sub entry_encrypt_key {
-    my ($self, $entry) = @_;
-    my $meta = $entry->{meta} || {};
-    my $name = $meta->{encrypt_key_age};
-    if (defined $name && length $name) {
-        my $identity = $self->config->age_identity;
-        die "$entry->{name} is wrapped for an age recipient; set age_identity or "
-            . "XTRACHAIN_AGE_IDENTITY to the private key\n"
-            unless length $identity;
-        my $age_file = File::Spec->catfile($entry->{dir}, $name);
-        die "$entry->{name}: the wrapped key $age_file is missing\n" unless -f $age_file;
-
-        my $state = $self->config->state_dir;
-        make_path($state) unless -d $state;
-        my ($fh, $tmp) = File::Temp::tempfile('backup-key-XXXXXX',
-            DIR => $state, UNLINK => 0);
-        close $fh;
-        unless (_age_decrypt($age_file, $tmp, $identity)) {
-            unlink $tmp;
-            die "age could not unwrap the backup key for $entry->{name}\n";
-        }
-        return ($tmp, sub { unlink $tmp });
-    }
-    return ($self->entry_encrypt_key_file($entry), undef);
 }
 
 sub entry_encrypt_key_file {
@@ -1778,22 +1664,20 @@ sub decrypt_entry {
     my $alg = $self->entry_encrypt($entry);
     return 0 if $alg eq 'none';
 
-    my ($key_file, $cleanup) = $self->entry_encrypt_key($entry);
+    my $key_file = $self->entry_encrypt_key_file($entry);
     unless (-f $key_file && -r $key_file) {
         die "$entry->{name} is encrypted ($alg), but its key file $key_file "
             . "is not readable by this account\n";
     }
 
     $self->log->info("decrypting $entry->{name} ($alg)");
-    my $rc = $self->run->run(
+    return $self->run->run(
         $self->config->xtrabackup_bin, $self->defaults_args,
         '--decrypt=' . $alg,
         '--encrypt-key-file=' . $key_file,
         '--remove-original',
         '--target-dir=' . $entry->{dir},
     );
-    $cleanup->() if $cleanup;
-    return $rc;
 }
 
 sub decompress_entry {

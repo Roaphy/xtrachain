@@ -532,7 +532,6 @@ function fillForm() {
   $('c-compress').value = c.compress || 'none';
   $('c-encrypt').value = c.encrypt || 'none';
   $('c-encrypt_key_file').value = c.encrypt_key_file || '';
-  $('c-age_recipient').value = c.age_recipient || '';
   // Empty means "follow backup_root": a value that is just the default is not
   // shown, so changing the root moves the staging dir unless one was typed.
   $('c-stage_root').value = c.stage_root_set ? (c.stage_root || '') : '';
@@ -945,7 +944,6 @@ $('btn-save').onclick = async () => {
     compress: $('c-compress').value,
     encrypt: $('c-encrypt').value,
     encrypt_key_file: $('c-encrypt_key_file').value.trim(),
-    age_recipient: $('c-age_recipient').value.trim(),
     stage_root: $('c-stage_root').value.trim(),
     datadir_owner: $('c-datadir_owner').value.trim(),
     mysql_restart_command: $('c-mysql_restart_command').value.trim(),
