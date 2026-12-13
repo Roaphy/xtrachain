@@ -11,6 +11,13 @@ that GitHub release, with the packages attached there. Older releases are on the
 - **age wrapping is removed.** The symmetric key file is used again. Key
   rotation and the per-backup key ids stay.
 
+### Fixed
+
+- **A backup now checks the datadir before it starts.** If the account that
+  runs xtrabackup cannot read or search a path, the backup stops at once and
+  names the path. A restore with a bad ACL no longer leaves a partial backup
+  and an InnoDB error that does not name the cause.
+
 ## 0.3.2 — 2026-12-13
 
 ### Security
