@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/Roaphy/xtrachain/internal/config"
+	"github.com/Roaphy/xtrachain/internal/crypto"
 	"github.com/Roaphy/xtrachain/internal/log"
 	"github.com/Roaphy/xtrachain/internal/run"
 	"github.com/Roaphy/xtrachain/internal/schedule"
@@ -78,6 +79,11 @@ type Backup struct {
 	// encryptKeyID is the key this run used, stored before xtrabackup starts so
 	// manager.json names the right key even if the file is rotated mid-run.
 	encryptKeyID string
+
+	// In age mode, ageKeyFile is the plaintext per-backup key while the run is
+	// active. Record wraps it for the recipient and removes it.
+	ageKeyFile   string
+	ageRecipient string
 }
 
 // New builds a Backup.
@@ -470,10 +476,12 @@ func (b *Backup) TakeFull() (int, error) {
 	b.CleanupDefaults()
 
 	if b.Run.DryRun {
+		b.cleanupAgeKey()
 		return 0, nil
 	}
 
 	if rc != 0 {
+		b.cleanupAgeKey()
 		_ = b.WriteMeta(dir, map[string]any{
 			"name": name, "type": "full", "status": "failed", "exit": rc,
 			"started": stamp, "finished": time.Now().Format("20060102-150405"),
@@ -559,10 +567,12 @@ func (b *Backup) TakeIncremental() (int, error) {
 	b.CleanupDefaults()
 
 	if b.Run.DryRun {
+		b.cleanupAgeKey()
 		return 0, nil
 	}
 
 	if rc != 0 {
+		b.cleanupAgeKey()
 		_ = b.WriteMeta(dir, map[string]any{
 			"name": name, "type": "inc", "status": "failed", "exit": rc,
 			"basedir": tip.Name,
@@ -614,17 +624,40 @@ func (b *Backup) Record(name, dir, kind string, started int64, basedir string) m
 		"encrypt":  b.Config.Encrypt(),
 	}
 	if b.Config.Encrypt() != "none" {
-		meta["encrypt_key_file"] = b.Config.EncryptKeyFile()
-		id := b.encryptKeyID
-		if id == "" {
-			if got, err := b.Config.EncryptKeyID(); err == nil {
-				id = got
-			} else {
-				b.Log.Warnf("cannot record the backup key id: %v", err)
+		if b.ageKeyFile != "" {
+			recipient := b.ageRecipient
+			if recipient == "" {
+				recipient = b.Config.AgeRecipient()
 			}
-		}
-		if id != "" {
-			meta["encrypt_key_id"] = id
+			ageName := "key.age"
+			if err := crypto.AgeEncryptFile(recipient, b.ageKeyFile, filepath.Join(dir, ageName)); err != nil {
+				b.Log.Errorf("cannot wrap the backup key with age: %v", err)
+				keep := filepath.Join(dir, "key")
+				if err := os.Rename(b.ageKeyFile, keep); err != nil {
+					keep = b.ageKeyFile
+				}
+				meta["encrypt_key_file"] = keep
+				b.Log.Warnf("the backup key is in %s; keep it safe and move it off this host", keep)
+			} else {
+				_ = os.Remove(b.ageKeyFile)
+				meta["encrypt_key_age"] = ageName
+				meta["encrypt_key_id"] = b.encryptKeyID
+				meta["age_recipient"] = recipient
+			}
+			b.ageKeyFile = ""
+		} else {
+			meta["encrypt_key_file"] = b.Config.EncryptKeyFile()
+			id := b.encryptKeyID
+			if id == "" {
+				if got, err := b.Config.EncryptKeyID(); err == nil {
+					id = got
+				} else {
+					b.Log.Warnf("cannot record the backup key id: %v", err)
+				}
+			}
+			if id != "" {
+				meta["encrypt_key_id"] = id
+			}
 		}
 	}
 	_ = b.WriteMeta(dir, meta)
@@ -2067,6 +2100,14 @@ func (b *Backup) DirNotEmpty(dir string) int {
 	return len(items)
 }
 
+// cleanupAgeKey removes a per-backup key that was not wrapped into a backup.
+func (b *Backup) cleanupAgeKey() {
+	if b.ageKeyFile != "" {
+		_ = os.Remove(b.ageKeyFile)
+		b.ageKeyFile = ""
+	}
+}
+
 // TuningArgs are the compression and encryption flags for a backup run.
 func (b *Backup) TuningArgs() ([]string, error) {
 	cfg := b.Config
@@ -2081,7 +2122,44 @@ func (b *Backup) TuningArgs() ([]string, error) {
 			args = append(args, fmt.Sprintf("--compress-threads=%d", parallel))
 		}
 	}
-	if cfg.Encrypt() != "none" {
+	if cfg.AgeMode() {
+		if !crypto.AgeAvailable() {
+			return nil, errors.New("age is required to wrap a backup key; install the age package")
+		}
+		want, err := cfg.EncryptKeyLength()
+		if err != nil {
+			return nil, err
+		}
+		key, err := config.NewEncryptKey(want)
+		if err != nil {
+			return nil, err
+		}
+		dir := cfg.StateDir()
+		if dir == "" {
+			dir = os.TempDir()
+		} else if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("cannot create the state directory %s: %w", dir, err)
+		}
+		fh, err := os.CreateTemp(dir, "backup-key-*")
+		if err != nil {
+			return nil, fmt.Errorf("cannot write the per-backup key: %w", err)
+		}
+		if _, err := fh.WriteString(key); err != nil {
+			fh.Close()
+			_ = os.Remove(fh.Name())
+			return nil, err
+		}
+		_ = fh.Chmod(0o600)
+		if err := fh.Close(); err != nil {
+			_ = os.Remove(fh.Name())
+			return nil, err
+		}
+		b.ageKeyFile = fh.Name()
+		b.ageRecipient = cfg.AgeRecipient()
+		b.encryptKeyID = config.TokenHash(key)
+		args = append(args, "--encrypt="+cfg.Encrypt())
+		args = append(args, "--encrypt-key-file="+b.ageKeyFile)
+	} else if cfg.Encrypt() != "none" {
 		// StoreEncryptKey creates and validates the key file, then keeps a copy
 		// under its id, so a later rotation cannot make this backup unreadable.
 		id, err := cfg.StoreEncryptKey()
@@ -2102,6 +2180,38 @@ func (b *Backup) EntryEncrypt(entry *Entry) string {
 		return algorithm
 	}
 	return "none"
+}
+
+// EntryEncryptKey is the key file for an entry. An age-wrapped key is
+// decrypted to a temporary 0600 file, which the caller removes with cleanup.
+func (b *Backup) EntryEncryptKey(entry *Entry) (string, func(), error) {
+	noop := func() {}
+	if name, ok := metaString(entry.Meta, "encrypt_key_age"); ok && name != "" {
+		identity := b.Config.AgeIdentityFile()
+		if identity == "" {
+			return "", noop, fmt.Errorf("%s is wrapped for an age recipient; set age_identity or XTRACHAIN_AGE_IDENTITY to the private key", entry.Name)
+		}
+		ageFile := filepath.Join(entry.Dir, name)
+		if !isFile(ageFile) {
+			return "", noop, fmt.Errorf("%s: the wrapped key %s is missing", entry.Name, ageFile)
+		}
+		dir := b.Config.StateDir()
+		if dir == "" {
+			dir = os.TempDir()
+		}
+		fh, err := os.CreateTemp(dir, "backup-key-*")
+		if err != nil {
+			return "", noop, err
+		}
+		path := fh.Name()
+		fh.Close()
+		if err := crypto.AgeDecryptFile(identity, ageFile, path); err != nil {
+			_ = os.Remove(path)
+			return "", noop, err
+		}
+		return path, func() { _ = os.Remove(path) }, nil
+	}
+	return b.EntryEncryptKeyFile(entry), noop, nil
 }
 
 // EntryEncryptKeyFile is the key file an entry was written with. The stored
@@ -2135,7 +2245,11 @@ func (b *Backup) DecryptEntry(entry *Entry) (int, error) {
 		return 0, nil
 	}
 
-	keyFile := b.EntryEncryptKeyFile(entry)
+	keyFile, cleanup, err := b.EntryEncryptKey(entry)
+	if err != nil {
+		return 1, err
+	}
+	defer cleanup()
 	if !isFile(keyFile) || !readable(keyFile) {
 		return 1, fmt.Errorf("%s is encrypted (%s), but its key file %s is not readable by this account",
 			entry.Name, algorithm, keyFile)

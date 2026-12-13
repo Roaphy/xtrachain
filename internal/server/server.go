@@ -1376,8 +1376,8 @@ func (s *Server) apiConfig(w http.ResponseWriter, user string, jsonBody map[stri
 	delete(raw, "password_env") // obsolete: the password itself is stored encrypted
 
 	for _, key := range []string{"backup_root", "datadir", "defaults_file", "socket", "user",
-		"log_file", "xtrabackup_bin", "compress", "encrypt", "encrypt_key_file", "stage_root",
-		"state_dir", "datadir_owner", "replica"} {
+		"log_file", "xtrabackup_bin", "compress", "encrypt", "encrypt_key_file", "age_recipient",
+		"stage_root", "state_dir", "datadir_owner", "replica"} {
 		if value, ok := jsonBody[key]; ok {
 			raw[key] = value
 		}
@@ -1697,6 +1697,7 @@ func (s *Server) state() map[string]any {
 		"compress":         cfg.Compress(),
 		"encrypt":          cfg.Encrypt(),
 		"encrypt_key_file": cfg.EncryptKeyFile(),
+		"age_recipient":    cfg.AgeRecipient(),
 		"replica":          cfg.ReplicaMode(),
 		"extra_args":       append([]string{}, cfg.ExtraArgs()...),
 		"retention": map[string]any{
