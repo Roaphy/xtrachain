@@ -46,7 +46,10 @@ sub new {
     $self->{schedule} = Xtrachain::Schedule->new(
         file => File::Spec->catfile($state, 'schedule.json'),
     );
-    return bless $self, $class;
+    bless $self, $class;
+    $self->{login_fails} = $self->_load_login_fails;
+    $self->{login_save_warned} = 0;
+    return $self;
 }
 
 sub config   { $_[0]{config} }
@@ -65,13 +68,13 @@ sub passwd_file {
     return Xtrachain::Passwd::path($self->config->state_dir);
 }
 
-# The record the login is checked against. ui.auth_token, when the config sets
-# one, is the older shared-secret login and needs no file; otherwise the record
+# The record the login is checked against. ui.auth_token_hash, when the config
+# sets one, is the older shared-secret login and needs no file; otherwise the record
 # lives in the state directory, created as admin/admin on first use.
 sub credentials {
     my $self = shift;
     my $ui   = $self->config->ui;
-    return undef if defined $ui->{auth_token} && length $ui->{auth_token};
+    return undef if defined $ui->{auth_token_hash} && length $ui->{auth_token_hash};
 
     my $file = $self->passwd_file;
     return undef unless defined $file && length $file;
@@ -127,8 +130,8 @@ sub _log_login {
         return 1;
     }
 
-    if (defined $ui->{auth_token} && length $ui->{auth_token}) {
-        $self->log->info('the UI login is user ' . $ui->{user} . ', password ui.auth_token');
+    if (defined $ui->{auth_token_hash} && length $ui->{auth_token_hash}) {
+        $self->log->info('the UI login is user ' . $ui->{user} . ', password ui.auth_token_hash');
         return 1;
     }
 
@@ -246,9 +249,9 @@ sub check_password {
     return 0 unless $ui->{auth};
     return 0 unless defined $user && defined $password;
 
-    if (defined $ui->{auth_token} && length $ui->{auth_token}) {
-        my $user_ok     = _same($user,     $ui->{user});
-        my $password_ok = _same($password, $ui->{auth_token});
+    if (defined $ui->{auth_token_hash} && length $ui->{auth_token_hash}) {
+        my $user_ok     = _same($user, $ui->{user});
+        my $password_ok = _same(sha256_hex($password), lc $ui->{auth_token_hash});
         return ($user_ok && $password_ok) ? 1 : 0;
     }
 
@@ -272,7 +275,7 @@ sub _must_change {
     my $self = shift;
     my $ui   = $self->config->ui;
     return 0 unless $ui->{auth};
-    return 0 if defined $ui->{auth_token} && length $ui->{auth_token};
+    return 0 if defined $ui->{auth_token_hash} && length $ui->{auth_token_hash};
     my $record = $self->credentials;
     return ($record && $record->{must_change}) ? 1 : 0;
 }
@@ -498,6 +501,10 @@ sub _handle {
         return $self->respond($client, 405, 'text/plain', "method not allowed\n");
     }
 
+    if ($method eq 'GET' && $path =~ m{\A/assets/([A-Za-z0-9._-]+)\z}) {
+        return $self->serve_static($client, $1);
+    }
+
     my $ip        = eval { $client->peerhost } || '';
     my $auth_user = $self->_auth_user(\%headers, $ip);
 
@@ -603,8 +610,9 @@ sub respond {
     print {$client} "X-Frame-Options: DENY\r\n";
     print {$client} "Referrer-Policy: no-referrer\r\n";
     print {$client} "Content-Security-Policy: default-src 'self'; img-src 'self' data:; "
-        . "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
-        . "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n";
+        . "style-src 'self'; script-src 'self'; "
+        . "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; "
+        . "object-src 'none'\r\n";
     if (ref $extra eq 'ARRAY') {
         print {$client} grep { defined && length } @$extra;
     } else {
@@ -634,6 +642,29 @@ sub _wants_html {
     return $accept =~ m{text/html}i ? 1 : 0;
 }
 
+my %STATIC_TYPES = (
+    'index.css'    => 'text/css; charset=utf-8',
+    'index.js'     => 'application/javascript; charset=utf-8',
+    'login.css'    => 'text/css; charset=utf-8',
+    'login.js'     => 'application/javascript; charset=utf-8',
+    'password.css' => 'text/css; charset=utf-8',
+    'password.js'  => 'application/javascript; charset=utf-8',
+);
+
+sub serve_static {
+    my ($self, $client, $name) = @_;
+    my $type = $STATIC_TYPES{$name}
+        or return $self->respond($client, 404, 'text/plain', "not found\n");
+    my $file = File::Spec->catfile($self->{assets}, $name);
+    return $self->respond($client, 500, 'text/plain', "missing $file\n")
+        unless -f $file;
+    open my $fh, '<', $file
+        or return $self->respond($client, 500, 'text/plain', "cannot read $file\n");
+    my $body = do { local $/; <$fh> };
+    close $fh;
+    return $self->respond($client, 200, $type, $body);
+}
+
 sub serve_login_page {
     my ($self, $client) = @_;
     my $file = File::Spec->catfile($self->{assets}, 'login.html');
@@ -646,14 +677,68 @@ sub serve_login_page {
 }
 
 # A password guesser is slowed down: five wrong passwords from one address
-# lock it for an hour (NCA Secure Coding Standard, A7-5).
+# lock it for an hour (NCA Secure Coding Standard, A7-5). Thirty wrong
+# passwords from any addresses in ten minutes lock everyone for a minute, so a
+# distributed attack gains little. The counters survive a restart.
+sub _login_state_file {
+    my $self = shift;
+    return File::Spec->catfile($self->{config}->state_dir, 'login-fails.json');
+}
+
+sub _load_login_fails {
+    my $self = shift;
+    my $file = $self->_login_state_file;
+    my $fails = {};
+    if (-f $file) {
+        open my $fh, '<', $file or return $fails;
+        my $raw = do { local $/; <$fh> };
+        close $fh;
+        my $data = eval { JSON::PP->new->utf8->decode($raw) };
+        $fails = $data if ref $data eq 'HASH';
+    }
+    my $now = time;
+    for my $key (keys %$fails) {
+        my $record = $fails->{$key};
+        next unless ref $record eq 'HASH';
+        delete $fails->{$key}
+            if $now >= ($record->{until} || 0)
+                && (!defined $record->{at} || $now - $record->{at} > 900);
+    }
+    return $fails;
+}
+
+sub _save_login_fails {
+    my $self = shift;
+    my $file = $self->_login_state_file;
+    my $tmp  = "$file.tmp";
+    my $ok = eval {
+        open my $fh, '>', $tmp or die "cannot write $tmp: $!\n";
+        print {$fh} JSON::PP->new->canonical->encode($self->{login_fails});
+        close $fh or die "cannot close $tmp: $!\n";
+        chmod 0600, $tmp;
+        rename $tmp, $file or die "cannot replace $file: $!\n";
+        1;
+    };
+    if (!$ok && !$self->{login_save_warned}) {
+        $self->{login_save_warned} = 1;
+        $self->log->warn("cannot save the login failure state: $@");
+    }
+}
+
 sub _login_blocked {
     my ($self, $ip) = @_;
-    my $record = $self->{login_fails}{$ip} or return 0;
-    my $left = ($record->{until} || 0) - time;
-    return $left + 1 if $left > 0;
-    delete $self->{login_fails}{$ip} if $record->{until};
-    return 0;
+    my $now  = time;
+    my $wait = 0;
+    for my $key ('*', $ip) {
+        my $record = $self->{login_fails}{$key} or next;
+        my $left = ($record->{until} || 0) - $now;
+        if ($left > 0) {
+            $wait = $left if $left > $wait;
+            next;
+        }
+        delete $self->{login_fails}{$key} if $record->{until};
+    }
+    return $wait ? $wait + 1 : 0;
 }
 
 sub _login_failed {
@@ -662,7 +747,7 @@ sub _login_failed {
     for my $key (keys %{ $self->{login_fails} }) {
         my $record = $self->{login_fails}{$key};
         delete $self->{login_fails}{$key}
-            if $now - $record->{at} > 900 && $now >= $record->{until};
+            if $now - ($record->{at} || 0) > 900 && $now >= ($record->{until} || 0);
     }
     my $record = $self->{login_fails}{$ip}
         ||= { count => 0, until => 0, at => $now };
@@ -672,11 +757,25 @@ sub _login_failed {
         $record->{until} = $now + 3600;
         $record->{count} = 0;
     }
+
+    my $global = $self->{login_fails}{'*'};
+    if (!$global || $now - ($global->{at} || 0) > 600) {
+        $global = { count => 0, until => 0, at => $now };
+    }
+    $global->{count}++;
+    if ($global->{count} >= 30) {
+        $global->{until} = $now + 60;
+        $global->{count} = 0;
+    }
+    $self->{login_fails}{'*'} = $global;
+    $self->_save_login_fails;
 }
 
 sub _login_ok {
     my ($self, $ip) = @_;
     delete $self->{login_fails}{$ip};
+    delete $self->{login_fails}{'*'};
+    $self->_save_login_fails;
 }
 
 sub api_login {
@@ -775,9 +874,9 @@ sub api_password {
     $headers ||= {};
     my $ui = $self->config->ui;
 
-    if (defined $ui->{auth_token} && length $ui->{auth_token}) {
+    if (defined $ui->{auth_token_hash} && length $ui->{auth_token_hash}) {
         return $self->respond_json($client, 409, { error =>
-            'the password is fixed by ui.auth_token in the config; change it there' });
+            'the password is fixed by ui.auth_token_hash in the config; change it there' });
     }
 
     my $new     = ref $json->{new}     ? '' : ($json->{new}     // '');
@@ -1306,7 +1405,7 @@ sub api_config {
         );
     }
     $self->{xtrabackup_version} = undef;    # the binary or its path may have changed
-    $self->{auth_stamp} = undef;            # ui.auth_token may have changed
+    $self->{auth_stamp} = undef;            # ui.auth_token_hash may have changed
     $self->{log}->info('configuration saved from the UI');
     return $self->respond_json($client, 200, { ok => 1, config => $self->state->{config} });
 }

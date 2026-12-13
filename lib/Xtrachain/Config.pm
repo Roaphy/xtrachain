@@ -6,6 +6,7 @@ use warnings;
 use File::Basename ();
 use File::Path ();
 use File::Spec ();
+use Digest::SHA qw(sha256_hex);
 use JSON::PP ();
 
 my @DEFAULT_PATHS = ('xtrabackup.json', '/etc/xtrachain/xtrachain.json');
@@ -32,7 +33,33 @@ sub load {
     die "$path is not valid JSON: $@" if $@;
     die "$path must contain a JSON object\n" unless ref $data eq 'HASH';
 
-    return $class->new($data, $path);
+    my $migrated = _migrate_ui_auth_token($data);
+    my $cfg = $class->new($data, $path);
+    # A read-only config may refuse the write; the hash is already in memory,
+    # so this run no longer compares the plaintext token.
+    eval { $cfg->save } if $migrated;
+    return $cfg;
+}
+
+# A shared-secret ui.auth_token is kept as a SHA-256 digest only. The helper
+# is safe to call more than once.
+sub _migrate_ui_auth_token {
+    my $data = shift;
+    my $ui = ref $data eq 'HASH' ? $data->{ui} : undef;
+    return 0 unless ref $ui eq 'HASH';
+    my $token = $ui->{auth_token};
+    return 0 unless defined $token && !ref $token && length $token;
+
+    my $hash = $ui->{auth_token_hash};
+    undef $hash if defined $hash && (ref $hash || !length $hash);
+    if (!defined $hash) {
+        (my $digest = $token) =~ s/\Asha256://;
+        $hash = $digest =~ /\A[0-9a-fA-F]{64}\z/ ? lc $digest : sha256_hex($token);
+    }
+    $hash =~ s/\Asha256://;
+    $ui->{auth_token_hash} = lc $hash;
+    delete $ui->{auth_token};
+    return 1;
 }
 
 sub new {
@@ -160,9 +187,13 @@ sub new {
                 unless !ref $ui->{port} && $ui->{port} =~ /\A\d+\z/
                     && $ui->{port} >= 1 && $ui->{port} <= 65535;
         }
-        for my $key (qw(user auth_token)) {
+        for my $key (qw(user auth_token auth_token_hash)) {
             die "ui.$key must be a string\n"
                 if defined $ui->{$key} && ref $ui->{$key};
+        }
+        if (defined $ui->{auth_token_hash} && length $ui->{auth_token_hash}
+            && $ui->{auth_token_hash} !~ /\A(?:sha256:)?[0-9a-fA-F]{64}\z/) {
+            die "ui.auth_token_hash must be a SHA-256 hex digest\n";
         }
         my $hosts = $ui->{hosts};
         if (defined $hosts) {
@@ -197,6 +228,7 @@ sub new {
     }
 
     $data->{_path} = $path;
+    _migrate_ui_auth_token($data);
     return bless $data, $class;
 }
 
@@ -331,8 +363,8 @@ sub ui {
         # page that may be left open to whoever can reach the port.
         auth => (exists $ui->{auth} && !$ui->{auth}) ? 0 : 1,
         user => (defined $ui->{user} && length $ui->{user}) ? $ui->{user} : 'admin',
-        auth_token => (defined $ui->{auth_token} && length $ui->{auth_token})
-            ? $ui->{auth_token} : undef,
+        auth_token_hash => (defined $ui->{auth_token_hash} && length $ui->{auth_token_hash})
+            ? do { (my $hash = $ui->{auth_token_hash}) =~ s/\Asha256://; lc $hash } : undef,
         # The names the UI is served under, besides loopback and the bind
         # address. Empty unless the operator publishes it under a DNS name.
         hosts => ref $ui->{hosts} eq 'ARRAY' ? [ @{ $ui->{hosts} } ] : [],
@@ -642,6 +674,7 @@ sub save {
     $path ||= $self->{_path};
     die "no config path to save to\n" unless defined $path && length $path;
 
+    _migrate_ui_auth_token($self);
     my %copy = %$self;
     delete $copy{_path};
     delete $copy{_password};
