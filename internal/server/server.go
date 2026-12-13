@@ -1828,10 +1828,27 @@ func (s *Server) Tick() {
 	_ = id
 }
 
+// finishActivities ends activity lines whose jobs have finished. It runs on
+// every tick, not only for new history, so a line left "started" by a restart
+// is corrected without waiting for another action.
+func finishActivities(stateDir string, history []map[string]any) {
+	for _, entry := range history {
+		id, _ := entry["id"].(string)
+		status, _ := entry["status"].(string)
+		switch status {
+		case "ok", "failed", "cancelled":
+			if id != "" {
+				activity.Finish(stateDir, id, status)
+			}
+		}
+	}
+}
+
 // markFinishedJobs updates the schedule from jobs that finished since the last
 // tick, whether they were started by the UI, the CLI or the scheduler itself.
 func (s *Server) markFinishedJobs() {
 	history := s.jobs.HistoryList()
+	finishActivities(s.Config.StateDir(), history)
 	if len(history) < s.historySeen {
 		s.historySeen = 0 // the state directory moved
 	}
