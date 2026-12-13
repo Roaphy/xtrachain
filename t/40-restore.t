@@ -246,6 +246,13 @@ if ($^O =~ /MSWin32|cygwin|msys/i) {
 
     # Now the restore path: a datadir whose parent this account cannot write to
     # cannot be renamed, so the helper has to be used.
+    # Root may rename a directory inside a read-only parent, so the branch this
+    # block tests -- the helper does the move -- never runs for uid 0. The
+    # packaged service runs as a normal account, and there it runs.
+    SKIP: {
+        skip 'as root the rename never fails, so the helper is never used', 6
+            if $> == 0;
+
     my $locked = File::Spec->catdir($ws, 'locked');
     mkdir $locked or die "cannot create $locked: $!\n";
     my $kept_dir = File::Spec->catdir($locked, 'mysql');
@@ -297,6 +304,7 @@ if ($^O =~ /MSWin32|cygwin|msys/i) {
     like($@, qr{/no-such-helper}, 'and the helper path it looked for');
 
     chmod 0755, $locked;
+    }
 }
 
 done_testing();
