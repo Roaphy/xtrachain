@@ -382,8 +382,12 @@ sub record {
         compress => $self->config->compress,
         encrypt  => $self->config->encrypt,
     };
-    $meta->{encrypt_key_file} = $self->config->encrypt_key_file
-        if $self->config->encrypt ne 'none';
+    if ($self->config->encrypt ne 'none') {
+        $meta->{encrypt_key_file} = $self->config->encrypt_key_file;
+        my $id = $self->{encrypt_key_id};
+        $id = $self->config->encrypt_key_id unless defined $id && length $id;
+        $meta->{encrypt_key_id} = $id if defined $id && length $id;
+    }
     $self->write_meta($dir, $meta);
     $self->log->info(sprintf '%s finished in %ds, %s, to_lsn %s',
         $name, $meta->{seconds}, human_size($meta->{bytes}), $meta->{to_lsn} // '?');
@@ -1391,9 +1395,9 @@ sub tuning_args {
         push @args, '--compress-threads=' . $cfg->parallel if $cfg->parallel;
     }
     if ($cfg->encrypt ne 'none') {
-        # encrypt_key() creates the key file on first use and refuses one of the
-        # wrong length, so a bad key stops the backup before xtrabackup starts.
-        $cfg->encrypt_key;
+        # store_encrypt_key() creates and checks the key file, then keeps a copy
+        # under its id, so a later rotation cannot make this backup unreadable.
+        $self->{encrypt_key_id} = $cfg->store_encrypt_key;
         push @args, '--encrypt=' . $cfg->encrypt;
         push @args, '--encrypt-key-file=' . $cfg->encrypt_key_file;
     }
@@ -1411,7 +1415,13 @@ sub entry_encrypt {
 
 sub entry_encrypt_key_file {
     my ($self, $entry) = @_;
-    my $file = ($entry->{meta} || {})->{encrypt_key_file};
+    my $meta = $entry->{meta} || {};
+    my $id = $meta->{encrypt_key_id};
+    if (defined $id && length $id) {
+        my $stored = $self->config->stored_encrypt_key($id);
+        return $stored if defined $stored && length $stored;
+    }
+    my $file = $meta->{encrypt_key_file};
     return $file if defined $file && length $file;
     return $self->config->encrypt_key_file;
 }

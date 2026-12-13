@@ -144,6 +144,12 @@ my $rc = eval {
     elsif ($command eq 'list')    { $backup->list_backups }
     elsif ($command eq 'status')  { $backup->status }
     elsif ($command eq 'prune')   { $backup->prune(keep => $opt{keep}) }
+    elsif ($command eq 'rotate-key') {
+        my ($old, $new) = $config->rotate_encrypt_key;
+        print "old key $old is kept in " . $config->encrypt_key_store_dir . "\n";
+        print "new key $new is now in " . $config->encrypt_key_file . "\n";
+        0;
+    }
     elsif ($command eq 'passwd')  { change_password($config, $opt{user}) }
     elsif ($command eq 'gui' || $command eq 'serve') {
         require Xtrachain::Server;
@@ -302,6 +308,7 @@ Commands:
   prune             Delete chains beyond the retention policy
   gui               Start the web UI (http://127.0.0.1:8765) with the scheduler
   passwd            Set the web UI login password (hashed, in the state dir)
+  rotate-key        Keep the old backup key and write a new one
 
 Options:
   -c, --config PATH    config file (default: ./xtrabackup.json, \$XTRACHAIN_CONFIG,
