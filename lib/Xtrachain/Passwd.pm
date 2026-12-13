@@ -21,11 +21,20 @@ use POSIX qw(strftime);
 
 my $ALGO       = 'pbkdf2-sha256';
 my $ITERATIONS = 120_000;
-my $MIN_LENGTH  = 10;
-my $MIN_CLASSES = 3;
+my $MIN_LENGTH  = 12;
+my $MIN_CLASSES = 4;
 my $DEFAULT_USER     = 'admin';
 my $DEFAULT_PASSWORD = 'admin';
 my $FILE             = 'ui-passwd.json';
+
+# The obvious choices the NCA Secure Coding Standard names (A7-28). The list is
+# short on purpose: it is a floor, not a dictionary. A word of six or more
+# letters is also refused inside a longer password.
+my %COMMON = map { $_ => 1 } qw(
+    password passw0rd p@ssw0rd secret123 admin administrator qwerty
+    letmein welcome changeme iloveyou monkey dragon football baseball
+    sunshine princess shadow master xtrachain
+);
 
 sub default_user     { $DEFAULT_USER }
 sub default_password { $DEFAULT_PASSWORD }
@@ -46,6 +55,29 @@ sub _classes {
     return $kinds;
 }
 sub iterations       { $ITERATIONS }
+
+# Three or more characters in order, as in "abc" or "321".
+sub _has_sequence {
+    my $text = lc _bytes(shift);
+    my ($up, $down) = (1, 1);
+    for my $i (1 .. length($text) - 1) {
+        my $step = ord(substr($text, $i, 1)) - ord(substr($text, $i - 1, 1));
+        $up   = $step == 1  ? $up + 1   : 1;
+        $down = $step == -1 ? $down + 1 : 1;
+        return 1 if $up >= 3 || $down >= 3;
+    }
+    return 0;
+}
+
+# A listed word, alone or inside a longer password.
+sub _common {
+    my $lower = lc _bytes(shift);
+    return 1 if $COMMON{$lower};
+    for my $word (keys %COMMON) {
+        return 1 if length($word) >= 6 && index($lower, $word) >= 0;
+    }
+    return 0;
+}
 
 sub path {
     my $dir = shift;
@@ -152,9 +184,13 @@ sub set_password {
     return save($file, $record);
 }
 
-# A reason to refuse a new password, or undef when it is acceptable.
+# A reason to refuse a new password, or undef when it is acceptable. The rule
+# follows the NCA Secure Coding Standard (Table A, A7-28 and A7-29): four
+# character kinds, no run of three equal characters, no simple sequence, not
+# the user name and not a common password.
 sub problem {
-    my $password = shift;
+    my ($first, $second) = @_;
+    my ($user, $password) = defined $second ? ($first, $second) : (undef, $first);
     $password = '' unless defined $password;
     return 'the password is empty' unless length $password;
     return 'the default password cannot be kept: choose another one'
@@ -165,9 +201,17 @@ sub problem {
         if length($password) < $MIN_LENGTH;
     return 'the password must be 1024 bytes or fewer'
         if length(_bytes($password)) > 1024;
-    return 'the password must mix at least ' . $MIN_CLASSES
-        . ' of: lower case, upper case, digits, symbols'
+    return 'the password must include upper case, lower case, a digit and a symbol'
         if _classes($password) < $MIN_CLASSES;
+    return 'the password must not repeat the same character three times in a row'
+        if $password =~ /(.)\1\1/s;
+    return 'the password must not contain a sequence like abc or 123'
+        if _has_sequence($password);
+    return 'the password must not contain the user name'
+        if defined $user && length $user
+        && index(lc(_bytes($password)), lc(_bytes($user))) >= 0;
+    return 'the password is too common: choose another one'
+        if _common($password);
     return undef;
 }
 

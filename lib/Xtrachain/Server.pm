@@ -9,6 +9,7 @@ use IO::Select ();
 use IO::Socket::INET ();
 use JSON::PP ();
 use MIME::Base64 ();
+use Digest::SHA qw(sha256_hex);
 use File::Basename ();
 use File::Path ();
 use File::Spec ();
@@ -154,7 +155,9 @@ sub _log_login {
 # which turned every password change into a prompt loop. A successful post sets
 # an HttpOnly session cookie; basic auth stays available for scripts.
 my $SESSION_COOKIE = 'xtrachain_session';
-my $SESSION_TTL    = 12 * 60 * 60;
+# A session ends after half an hour with no requests (NCA Secure Coding
+# Standard, A7-34); each request pushes the end back.
+my $SESSION_TTL    = 30 * 60;
 
 sub session_cookie_name { $SESSION_COOKIE }
 
@@ -203,7 +206,7 @@ sub session_header {
 # The user a request speaks for, or undef. A session cookie wins; the Authorization
 # header is still accepted so curl and the tests can skip the form.
 sub _auth_user {
-    my ($self, $headers) = @_;
+    my ($self, $headers, $ip) = @_;
     my $ui = $self->config->ui;
     return $ui->{user} unless $ui->{auth};
 
@@ -220,7 +223,15 @@ sub _auth_user {
     my ($user, $password) = split /:/, $decoded, 2;
     return undef unless defined $password;
 
-    return $self->check_password($user, $password) ? $user : undef;
+    if (defined $ip && length $ip) {
+        return undef if $self->_login_blocked($ip);
+    }
+    if ($self->check_password($user, $password)) {
+        $self->_login_ok($ip) if defined $ip && length $ip;
+        return $user;
+    }
+    $self->_login_failed($ip) if defined $ip && length $ip;
+    return undef;
 }
 
 sub _authorized {
@@ -241,7 +252,8 @@ sub check_password {
         return ($user_ok && $password_ok) ? 1 : 0;
     }
 
-    my $key   = "$user\0$password";
+    # Keyed by a hash, so the cache never keeps the typed password in memory.
+    my $key   = sha256_hex("$user\0$password");
     my $cache = $self->_auth_cache;
     return 1 if $cache->{$key};
 
@@ -363,6 +375,12 @@ sub run {
     my $addr = (defined $self->{bind} && length $self->{bind}) ? $self->{bind} : $ui->{bind};
     my $port = $self->{port} || $ui->{port};
 
+    if (!$ui->{auth} && $addr ne '127.0.0.1' && $addr ne 'localhost'
+        && $addr ne '::1' && $addr ne '[::1]') {
+        die "ui.auth is false (no login), but the UI is bound to $addr. "
+            . "Set ui.auth to 1, or bind it to 127.0.0.1\n";
+    }
+
     my $sock = IO::Socket::INET->new(
         LocalAddr => $addr,
         LocalPort => $port,
@@ -480,7 +498,8 @@ sub _handle {
         return $self->respond($client, 405, 'text/plain', "method not allowed\n");
     }
 
-    my $auth_user = $self->_auth_user(\%headers);
+    my $ip        = eval { $client->peerhost } || '';
+    my $auth_user = $self->_auth_user(\%headers, $ip);
 
     if ($method eq 'GET' && $path eq '/login') {
         return $self->respond_redirect($client, '/')
@@ -572,7 +591,7 @@ sub respond {
         200 => 'OK', 204 => 'No Content', 302 => 'Found', 303 => 'See Other',
         400 => 'Bad Request', 401 => 'Unauthorized',
         403 => 'Forbidden', 404 => 'Not Found', 405 => 'Method Not Allowed',
-        409 => 'Conflict', 422 => 'Unprocessable Entity',
+        409 => 'Conflict', 422 => 'Unprocessable Entity', 429 => 'Too Many Requests',
         431 => 'Request Header Fields Too Large', 500 => 'Internal Server Error',
     );
     $body = '' unless defined $body;
@@ -626,6 +645,40 @@ sub serve_login_page {
     return $self->respond($client, 200, 'text/html; charset=utf-8', $html);
 }
 
+# A password guesser is slowed down: five wrong passwords from one address
+# lock it for an hour (NCA Secure Coding Standard, A7-5).
+sub _login_blocked {
+    my ($self, $ip) = @_;
+    my $record = $self->{login_fails}{$ip} or return 0;
+    my $left = ($record->{until} || 0) - time;
+    return $left + 1 if $left > 0;
+    delete $self->{login_fails}{$ip} if $record->{until};
+    return 0;
+}
+
+sub _login_failed {
+    my ($self, $ip) = @_;
+    my $now = time;
+    for my $key (keys %{ $self->{login_fails} }) {
+        my $record = $self->{login_fails}{$key};
+        delete $self->{login_fails}{$key}
+            if $now - $record->{at} > 900 && $now >= $record->{until};
+    }
+    my $record = $self->{login_fails}{$ip}
+        ||= { count => 0, until => 0, at => $now };
+    $record->{count}++;
+    $record->{at} = $now;
+    if ($record->{count} >= 5) {
+        $record->{until} = $now + 3600;
+        $record->{count} = 0;
+    }
+}
+
+sub _login_ok {
+    my ($self, $ip) = @_;
+    delete $self->{login_fails}{$ip};
+}
+
 sub api_login {
     my ($self, $client, $body, $headers) = @_;
 
@@ -650,13 +703,25 @@ sub api_login {
             { error => 'enter the user and the password' });
     }
 
-    if (!$self->check_password($user, $password)) {
-        $self->log->warn("the UI login for user $user failed: wrong user or password");
-        return $self->respond_json($client, 401, { error => 'wrong user or password' });
+    my $ip = eval { $client->peerhost } || '';
+    if (my $wait = $self->_login_blocked($ip)) {
+        return $self->respond_json($client, 429,
+            { error => "too many failed sign-ins; try again in $wait seconds" });
     }
 
+    if (!$self->check_password($user, $password)) {
+        $self->_login_failed($ip);
+        my $shown = $user;
+        $shown =~ s/[\r\n]+/ /g;
+        $self->log->warn("the UI login for user $shown from $ip failed: wrong user or password");
+        return $self->respond_json($client, 401, { error => 'wrong user or password' });
+    }
+    $self->_login_ok($ip);
+
     my $token = $self->_new_session($user);
-    $self->log->info("the UI login for user $user succeeded");
+    my $shown = $user;
+    $shown =~ s/[\r\n]+/ /g;
+    $self->log->info("the UI login for user $shown from $ip succeeded");
     my $redirect = $self->_must_change ? '/password' : '/';
     return $self->respond($client, 200, 'application/json; charset=utf-8',
         JSON::PP->new->utf8->canonical->encode({ ok => 1, redirect => $redirect }),
@@ -723,12 +788,12 @@ sub api_password {
             { error => 'the two passwords are not the same' });
     }
 
-    my $problem = Xtrachain::Passwd::problem($new);
-    return $self->respond_json($client, 422, { error => $problem }) if $problem;
-
     my $record = $self->credentials;
     my $user   = $record && defined $record->{user} ? $record->{user} : $ui->{user};
     $user = Xtrachain::Passwd::default_user() unless defined $user && length $user;
+
+    my $problem = Xtrachain::Passwd::problem($user, $new);
+    return $self->respond_json($client, 422, { error => $problem }) if $problem;
 
     my $saved = eval { Xtrachain::Passwd::set_password($self->passwd_file, $user, $new) };
     if (!$saved) {
@@ -743,6 +808,12 @@ sub api_password {
     }
 
     $self->{auth_stamp} = undef;    # the cached hashes belong to the old password
+    # Every other session was opened under the old password: drop them. The
+    # session that made this change stays signed in.
+    my $current = $self->_cookie($headers);
+    for my $token (keys %{ $self->{sessions} }) {
+        delete $self->{sessions}{$token} if !length($current) || $token ne $current;
+    }
     $self->log->info("the UI password for user $user was changed from the UI");
 
     # A form user already has a session and keeps it. A script that signed in
