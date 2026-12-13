@@ -122,9 +122,20 @@ ok(!exists $headers->{'www-authenticate'},
 is($status, 302, 'a page without a session redirects');
 is($headers->{location}, '/login', 'to the login form');
 
-($status, $body) = request('GET', '/login');
+($status, $body, $headers) = request('GET', '/login');
 is($status, 200, 'the form itself is served');
 like($body, qr/\QSign in\E/, 'and it is the sign-in page');
+like($headers->{'content-security-policy'}, qr{script-src 'self'},
+    'the CSP allows only same-origin scripts');
+unlike($headers->{'content-security-policy'}, qr/unsafe-inline/,
+    'and no inline code');
+
+# The page fetches its CSS and JS from /assets, before any sign-in.
+($status, $body, $headers) = request('GET', '/assets/login.css');
+is($status, 200, 'the login stylesheet is served without a session');
+like($headers->{'content-type'}, qr{text/css}, 'as CSS');
+($status) = request('GET', '/assets/nope.js');
+is($status, 404, 'an unknown asset is refused');
 
 # --------------------------------------------------------------- the form ---
 
@@ -166,7 +177,7 @@ is($headers->{location}, '/password', 'to the change form');
 ($status, $body) = request('GET', '/password', cookie => $cookie);
 is($status, 200, 'the change form is served');
 like($body, qr/\QSet a new password\E/, 'with its heading');
-like($body, qr/first sign-in/, 'and the first-sign-in wording');
+like($body, qr/data-mode="first"/, 'and the first-sign-in mode');
 
 ($status, $body) = $post->('/password', { new => 'short', confirm => 'short' },
     cookie => $cookie, header => 1);

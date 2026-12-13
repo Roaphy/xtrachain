@@ -313,9 +313,11 @@ neither the config nor clear text anywhere — `/var/backups/mysql/.xtrachain/ui
 (mode `0600`) holds the user, a random salt and a PBKDF2-SHA256 hash, and an
 upgrade never resets it.
 
-`ui.auth_token` is the older shared-secret login and still works: when it is set
-it is the password (with `ui.user`), and both the change form and `xtrachain
-passwd` refuse to touch it. `"ui": { "auth": false }` removes the login
+`ui.auth_token_hash` is the older shared-secret login and still works: set it
+to the SHA-256 hex digest of the password (`printf %s "$PASSWORD" | sha256sum`),
+and it is the password (with `ui.user`). An old plain `ui.auth_token` is hashed
+and removed the first time the config loads, so the secret is never stored in
+clear text. Both the change form and `xtrachain passwd` refuse to touch it. `"ui": { "auth": false }` removes the login
 entirely — anyone who can reach the port can then restore over your data, so
 keep that for a loopback bind or a firewalled port.
 
@@ -562,7 +564,7 @@ sudo XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 | `ui.hosts` | `[]` | DNS names the UI is served under |
 | `ui.auth` | `true` | require a login |
 | `ui.user` | `admin` | login name |
-| `ui.auth_token` | — | fixed login password; overrides the stored record |
+| `ui.auth_token_hash` | — | fixed login password as a SHA-256 hex digest; overrides the stored record |
 
 ---
 

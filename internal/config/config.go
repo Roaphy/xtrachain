@@ -7,6 +7,8 @@ package config
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,12 +42,12 @@ type Config struct {
 
 // UISettings is the ui block with its defaults applied.
 type UISettings struct {
-	Bind      string
-	Port      int
-	Auth      bool
-	User      string
-	AuthToken string
-	Hosts     []string
+	Bind          string
+	Port          int
+	Auth          bool
+	User          string
+	AuthTokenHash string
+	Hosts         []string
 }
 
 // ScheduleSettings is the schedule block with its defaults applied.
@@ -88,7 +90,16 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("%s must contain a JSON object", path)
 	}
 
-	return New(data, path)
+	cfg, err := New(data, path)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.migrateAuthToken() {
+		// A read-only config may refuse the write; the hash is already in
+		// memory, so this run no longer compares the plaintext token.
+		_ = cfg.Save()
+	}
+	return cfg, nil
 }
 
 func New(data map[string]any, path string) (*Config, error) {
@@ -254,12 +265,15 @@ func New(data map[string]any, path string) (*Config, error) {
 				return nil, errors.New("ui.port must be a number between 1 and 65535")
 			}
 		}
-		for _, key := range []string{"user", "auth_token"} {
+		for _, key := range []string{"user", "auth_token", "auth_token_hash"} {
 			if value, present := block[key]; present && value != nil {
 				if _, ok := value.(string); !ok {
 					return nil, fmt.Errorf("ui.%s must be a string", key)
 				}
 			}
+		}
+		if value, present := block["auth_token_hash"].(string); present && value != "" && !validTokenHash(value) {
+			return nil, errors.New("ui.auth_token_hash must be a SHA-256 hex digest")
 		}
 		if hosts, present := block["hosts"]; present && hosts != nil {
 			list, ok := hosts.([]any)
@@ -527,8 +541,17 @@ func (c *Config) UI() UISettings {
 	if user, ok := block["user"].(string); ok && user != "" {
 		settings.User = user
 	}
-	if token, ok := block["auth_token"].(string); ok && token != "" {
-		settings.AuthToken = token
+	if hash, ok := block["auth_token_hash"].(string); ok && hash != "" {
+		settings.AuthTokenHash = normalizeTokenHash(hash)
+	}
+	// An old plaintext token still works, but only as a hash in memory. Load
+	// and Save replace it in the file; this fallback covers New callers.
+	if token, ok := block["auth_token"].(string); ok && token != "" && settings.AuthTokenHash == "" {
+		if validTokenHash(token) {
+			settings.AuthTokenHash = normalizeTokenHash(token)
+		} else {
+			settings.AuthTokenHash = tokenHash(token)
+		}
 	}
 	if hosts, ok := block["hosts"].([]any); ok {
 		for _, item := range hosts {
@@ -767,6 +790,7 @@ func (c *Config) Save() error {
 		return errors.New("no config path to save to")
 	}
 
+	c.migrateAuthToken()
 	body, err := json.MarshalIndent(c.data, "", "   ")
 	if err != nil {
 		return err
@@ -789,6 +813,51 @@ func (c *Config) Save() error {
 		return fmt.Errorf("cannot replace %s: %w", c.path, err)
 	}
 	return nil
+}
+
+// TokenHash is the SHA-256 hex digest of a shared-secret login.
+func TokenHash(token string) string { return tokenHash(token) }
+
+func tokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func normalizeTokenHash(value string) string {
+	value = strings.TrimSpace(value)
+	value = strings.TrimPrefix(value, "sha256:")
+	return strings.ToLower(value)
+}
+
+func validTokenHash(value string) bool {
+	hash := normalizeTokenHash(value)
+	if len(hash) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(hash)
+	return err == nil
+}
+
+// migrateAuthToken replaces a legacy plaintext ui.auth_token with its hash.
+// Save calls it too, so a token is never written back in clear text.
+func (c *Config) migrateAuthToken() bool {
+	block, ok := c.data["ui"].(map[string]any)
+	if !ok {
+		return false
+	}
+	token, ok := block["auth_token"].(string)
+	if !ok || token == "" {
+		return false
+	}
+	if hash, ok := block["auth_token_hash"].(string); !ok || hash == "" {
+		if validTokenHash(token) {
+			block["auth_token_hash"] = normalizeTokenHash(token)
+		} else {
+			block["auth_token_hash"] = tokenHash(token)
+		}
+	}
+	delete(block, "auth_token")
+	return true
 }
 
 // ConnectionArgs are the arguments every xtrabackup invocation shares. The

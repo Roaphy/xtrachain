@@ -99,6 +99,12 @@ if (!$up) {
     plan skip_all => 'the UI server did not start';
 }
 
+# The shared secret is hashed when the config loads, so the file holds no
+# plaintext token even though the fixture writes one.
+my $stored = slurp($conf);
+unlike($stored, qr/"auth_token"\s*:/, 'the shared secret is not stored in clear text');
+like($stored, qr/"auth_token_hash"\s*:/, 'it is stored as a SHA-256 hash');
+
 # A process monitor names a script 'perl'; the listener should carry the command.
 SKIP: {
     skip 'no /proc on this host', 1 unless -r "/proc/$pid/comm";
@@ -175,11 +181,13 @@ ok($state->{needs_mysql_password}, 'so the API asks for the MySQL password first
 ($status, $body) = request('GET', '/');
 is($status, 200, 'GET / serves the UI');
 like($body, qr/xtrachain/, 'and the page mentions the tool');
-like($body, qr/'Name', 'Type', 'Stored'/, 'the backups table has a column for how a backup was written');
-like($body, qr/className = 'tag zip'/, 'and a tag for a compressed row');
-like($body, qr/className = 'tag enc'/, 'and one for an encrypted row');
-like($body, qr/server not reachable/, 'the poller retries a bad answer instead of dying on it');
-like($body, qr/window.location = '\/login'/, 'and returns to the login when the session ends');
+my ($script_status, $script) = request('GET', '/assets/index.js');
+is($script_status, 200, 'the page script is served');
+like($script, qr/'Name', 'Type', 'Stored'/, 'the backups table has a column for how a backup was written');
+like($script, qr/className = 'tag zip'/, 'and a tag for a compressed row');
+like($script, qr/className = 'tag enc'/, 'and one for an encrypted row');
+like($script, qr/server not reachable/, 'the poller retries a bad answer instead of dying on it');
+like($script, qr/window.location = '\/login'/, 'and returns to the login when the session ends');
 
 ($status) = request('GET', '/nope');
 is($status, 404, 'an unknown path is a 404');

@@ -40,20 +40,29 @@ const SessionCookie = "xtrachain_session"
 const sessionTTL = 30 * 60
 
 // loginLockout is how long one client address waits after five wrong passwords
-// (NCA Secure Coding Standard, A7-5).
-const loginLockout = 60 * time.Minute
+// (NCA Secure Coding Standard, A7-5). A distributed attack that spreads its
+// guesses over many addresses still hits the global cap below.
+const (
+	loginLockout      = 60 * time.Minute
+	loginGlobalLimit  = 30
+	loginGlobalWindow = 10 * time.Minute
+	loginGlobalLock   = time.Minute
+	loginFailsFile    = "login-fails.json"
+)
 
 type session struct {
 	user    string
 	expires int64
 }
 
-// loginAttempt counts recent failed sign-ins from one client address, so a
-// password guesser is slowed down instead of answered forever.
+// loginAttempt counts recent failed sign-ins, so a password guesser is slowed
+// down instead of answered forever. The map keeps one entry per address and one
+// under the key "*" for every address together. The fields are exported so the
+// counters survive a restart in login-fails.json.
 type loginAttempt struct {
-	count int
-	until time.Time
-	at    time.Time
+	Count int       `json:"count"`
+	Until time.Time `json:"until,omitempty"`
+	At    time.Time `json:"at"`
 }
 
 // Server is the HTTP UI and the scheduler.
@@ -72,8 +81,9 @@ type Server struct {
 	mu       sync.Mutex
 	sessions map[string]session
 
-	loginMu    sync.Mutex
-	loginFails map[string]loginAttempt
+	loginMu         sync.Mutex
+	loginFails      map[string]loginAttempt
+	loginSaveWarned bool
 
 	xtrabackupVersion   *string
 	lastTick            int64
@@ -113,7 +123,7 @@ func New(cfg *config.Config, logger *log.Logger, assets, version, bind string, p
 		ScheduleEnabled: scheduleEnabled,
 		sessions:        map[string]session{},
 		authCache:       map[string]bool{},
-		loginFails:      map[string]loginAttempt{},
+		loginFails:      loadLoginFails(state),
 	}
 	s.jobs = jobs.New(state, logger)
 	s.schedule = schedule.New(filepath.Join(state, "schedule.json"))
@@ -158,13 +168,13 @@ func (s *Server) PasswdFile() string {
 	return passwd.Path(s.Config.StateDir())
 }
 
-// Credentials is the record the login is checked against. ui.auth_token, when
-// the config sets one, is the older shared-secret login and needs no file;
+// Credentials is the record the login is checked against. ui.auth_token_hash,
+// when the config sets one, is the older shared-secret login and needs no file;
 // otherwise the record lives in the state directory, created as admin/admin on
 // first use.
 func (s *Server) Credentials() *passwd.Record {
 	ui := s.Config.UI()
-	if ui.AuthToken != "" {
+	if ui.AuthTokenHash != "" {
 		return nil
 	}
 
@@ -226,8 +236,8 @@ func (s *Server) logLogin() {
 		return
 	}
 
-	if ui.AuthToken != "" {
-		s.Log.Infof("the UI login is user %s, password ui.auth_token", ui.User)
+	if ui.AuthTokenHash != "" {
+		s.Log.Infof("the UI login is user %s, password ui.auth_token_hash", ui.User)
 		return
 	}
 
@@ -331,52 +341,122 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
-// loginBlocked reports how long a client must wait after too many failures.
+// loginBlocked reports how long a client must wait after too many failures. A
+// global lock applies to every address, on top of the one for this address.
 func (s *Server) loginBlocked(ip string) (time.Duration, bool) {
 	s.loginMu.Lock()
 	defer s.loginMu.Unlock()
-	attempt, ok := s.loginFails[ip]
-	if !ok {
-		return 0, false
-	}
+
 	now := time.Now()
-	if !attempt.until.IsZero() {
-		if now.Before(attempt.until) {
-			return time.Until(attempt.until), true
+	var wait time.Duration
+	for _, key := range []string{"*", ip} {
+		attempt, ok := s.loginFails[key]
+		if !ok {
+			continue
 		}
-		delete(s.loginFails, ip)
+		if !attempt.Until.IsZero() {
+			if now.Before(attempt.Until) {
+				if left := time.Until(attempt.Until); left > wait {
+					wait = left
+				}
+				continue
+			}
+			delete(s.loginFails, key)
+		}
 	}
-	return 0, false
+	return wait, wait > 0
 }
 
-// loginFailed counts one wrong password and locks the client for an hour after
-// five in a row.
+// loginFailed counts one wrong password. Five from one address lock that
+// address for an hour; thirty from any addresses in ten minutes lock every
+// address for a minute, so a botnet gains little.
 func (s *Server) loginFailed(ip string) {
 	s.loginMu.Lock()
 	defer s.loginMu.Unlock()
 
 	now := time.Now()
 	for key, attempt := range s.loginFails {
-		if now.Sub(attempt.at) > 15*time.Minute && now.After(attempt.until) {
+		if now.Sub(attempt.At) > 15*time.Minute && !now.Before(attempt.Until) {
 			delete(s.loginFails, key)
 		}
 	}
 
 	attempt := s.loginFails[ip]
-	attempt.count++
-	attempt.at = now
-	if attempt.count >= 5 {
-		attempt.until = now.Add(loginLockout)
-		attempt.count = 0
+	attempt.Count++
+	attempt.At = now
+	if attempt.Count >= 5 {
+		attempt.Until = now.Add(loginLockout)
+		attempt.Count = 0
 	}
 	s.loginFails[ip] = attempt
+
+	global := s.loginFails["*"]
+	if global.At.IsZero() || now.Sub(global.At) > loginGlobalWindow {
+		global = loginAttempt{At: now}
+	}
+	global.Count++
+	if global.Count >= loginGlobalLimit {
+		global.Until = now.Add(loginGlobalLock)
+		global.Count = 0
+	}
+	s.loginFails["*"] = global
+	s.saveLoginFailsLocked()
 }
 
 // loginSucceeded forgets a client's failures.
 func (s *Server) loginSucceeded(ip string) {
 	s.loginMu.Lock()
 	delete(s.loginFails, ip)
+	delete(s.loginFails, "*")
+	s.saveLoginFailsLocked()
 	s.loginMu.Unlock()
+}
+
+// saveLoginFailsLocked keeps the lockout across a restart. The caller holds
+// loginMu. A failure is logged once, not on every attempt.
+func (s *Server) saveLoginFailsLocked() {
+	dir := s.Config.StateDir()
+	if dir == "" {
+		return
+	}
+	body, err := json.Marshal(s.loginFails)
+	if err == nil {
+		file := filepath.Join(dir, loginFailsFile)
+		tmp := file + ".tmp"
+		err = os.WriteFile(tmp, body, 0o600)
+		if err == nil {
+			err = os.Chmod(tmp, 0o600)
+		}
+		if err == nil {
+			err = os.Rename(tmp, file)
+		}
+	}
+	if err != nil && !s.loginSaveWarned {
+		s.loginSaveWarned = true
+		s.Log.Warnf("cannot save the login failure state: %v", err)
+	}
+}
+
+// loadLoginFails reads the persisted counters and drops the expired ones.
+func loadLoginFails(dir string) map[string]loginAttempt {
+	fails := map[string]loginAttempt{}
+	if dir == "" {
+		return fails
+	}
+	body, err := os.ReadFile(filepath.Join(dir, loginFailsFile))
+	if err != nil {
+		return fails
+	}
+	if err := json.Unmarshal(body, &fails); err != nil {
+		return map[string]loginAttempt{}
+	}
+	now := time.Now()
+	for key, attempt := range fails {
+		if !now.Before(attempt.Until) && (attempt.At.IsZero() || now.Sub(attempt.At) > 15*time.Minute) {
+			delete(fails, key)
+		}
+	}
+	return fails
 }
 
 // authUser is the user a request speaks for, or "". A session cookie wins; the
@@ -426,8 +506,8 @@ func (s *Server) CheckPassword(user, password string) bool {
 		return false
 	}
 
-	if ui.AuthToken != "" {
-		return safeEqual(user, ui.User) && safeEqual(password, ui.AuthToken)
+	if ui.AuthTokenHash != "" {
+		return safeEqual(user, ui.User) && safeEqual(config.TokenHash(password), ui.AuthTokenHash)
 	}
 
 	cache := s.authCacheFor()
@@ -451,7 +531,7 @@ func (s *Server) CheckPassword(user, password string) bool {
 // MustChange is true while the install still uses the default password.
 func (s *Server) MustChange() bool {
 	ui := s.Config.UI()
-	if !ui.Auth || ui.AuthToken != "" {
+	if !ui.Auth || ui.AuthTokenHash != "" {
 		return false
 	}
 	record := s.Credentials()
@@ -577,9 +657,9 @@ func (s *Server) respond(w http.ResponseWriter, status int, contentType, body st
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy",
-		"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "+
-			"script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; "+
-			"base-uri 'none'; form-action 'none'")
+		"default-src 'self'; img-src 'self' data:; style-src 'self'; "+
+			"script-src 'self'; connect-src 'self'; frame-ancestors 'none'; "+
+			"base-uri 'none'; form-action 'none'; object-src 'none'")
 	for _, item := range extra {
 		if item.name != "" {
 			w.Header().Add(item.name, item.value)
@@ -633,6 +713,11 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			s.respond(w, 400, "text/plain", "bad content length\n")
 			return
 		}
+	}
+
+	if method == "GET" && strings.HasPrefix(path, "/assets/") {
+		s.serveStatic(w, strings.TrimPrefix(path, "/assets/"))
+		return
 	}
 
 	authUser := s.authUser(r)
@@ -767,6 +852,32 @@ func (s *Server) serveAsset(w http.ResponseWriter, name string) {
 	s.respond(w, 200, "text/html; charset=utf-8", string(body))
 }
 
+// staticAssets are the only files served from /assets. The pages no longer
+// carry inline script or style, so the CSP can forbid both.
+var staticAssets = map[string]string{
+	"index.css":    "text/css; charset=utf-8",
+	"index.js":     "application/javascript; charset=utf-8",
+	"login.css":    "text/css; charset=utf-8",
+	"login.js":     "application/javascript; charset=utf-8",
+	"password.css": "text/css; charset=utf-8",
+	"password.js":  "application/javascript; charset=utf-8",
+}
+
+func (s *Server) serveStatic(w http.ResponseWriter, name string) {
+	contentType, ok := staticAssets[name]
+	if !ok {
+		s.respond(w, 404, "text/plain", "not found\n")
+		return
+	}
+	file := filepath.Join(s.Assets, name)
+	body, err := os.ReadFile(file)
+	if err != nil {
+		s.respond(w, 500, "text/plain", "missing "+file+"\n")
+		return
+	}
+	s.respond(w, 200, contentType, string(body))
+}
+
 func (s *Server) servePasswordPage(w http.ResponseWriter) {
 	file := filepath.Join(s.Assets, "password.html")
 	if !isFile(file) {
@@ -863,8 +974,8 @@ func (s *Server) apiLogin(w http.ResponseWriter, r *http.Request, body []byte) {
 
 func (s *Server) apiPassword(w http.ResponseWriter, r *http.Request, jsonBody map[string]any) {
 	ui := s.Config.UI()
-	if ui.AuthToken != "" {
-		s.respondJSON(w, 409, map[string]any{"error": "the password is fixed by ui.auth_token in the config; change it there"})
+	if ui.AuthTokenHash != "" {
+		s.respondJSON(w, 409, map[string]any{"error": "the password is fixed by ui.auth_token_hash in the config; change it there"})
 		return
 	}
 

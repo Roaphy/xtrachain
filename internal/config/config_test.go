@@ -54,6 +54,51 @@ func errorOf(t *testing.T, dir string, overrides map[string]any) string {
 	return err.Error()
 }
 
+func TestAuthTokenIsHashed(t *testing.T) {
+	dir := t.TempDir()
+	path := writeConfig(t, dir, map[string]any{
+		"ui": map[string]any{"auth_token": "legacy-secret"},
+	})
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cfg.UI().AuthTokenHash, TokenHash("legacy-secret"); got != want {
+		t.Fatalf("AuthTokenHash = %q, want %q", got, want)
+	}
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"auth_token"`) {
+		t.Errorf("the loaded config still holds the plaintext token: %s", raw)
+	}
+	if !strings.Contains(string(raw), `"auth_token_hash"`) {
+		t.Errorf("the loaded config has no hash: %s", raw)
+	}
+
+	// A token added in memory is hashed by Save too.
+	cfg.data["ui"].(map[string]any)["auth_token"] = "second-secret"
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"auth_token"`) {
+		t.Errorf("Save wrote the plaintext token: %s", raw)
+	}
+
+	if got := errorOf(t, t.TempDir(), map[string]any{
+		"ui": map[string]any{"auth_token_hash": "not-a-hash"},
+	}); !strings.Contains(got, "auth_token_hash") {
+		t.Errorf("bad hash error = %q", got)
+	}
+}
+
 func newConfig(t *testing.T, dir string, overrides map[string]any) *Config {
 	t.Helper()
 	cfg, err := loadWith(t, dir, overrides)

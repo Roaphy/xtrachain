@@ -247,8 +247,12 @@ func TestLoginFlow(t *testing.T) {
 	if response.StatusCode != 200 || !strings.Contains(response.Header.Get("Content-Type"), "text/html") {
 		t.Errorf("the page = %d %q", response.StatusCode, response.Header.Get("Content-Type"))
 	}
-	if !strings.Contains(response.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+	csp := response.Header.Get("Content-Security-Policy")
+	if !strings.Contains(csp, "frame-ancestors 'none'") {
 		t.Error("the page should carry the CSP header")
+	}
+	if strings.Contains(csp, "unsafe-inline") {
+		t.Errorf("the page CSP still allows inline code: %q", csp)
 	}
 	bodyOf(t, response)
 
@@ -258,6 +262,33 @@ func TestLoginFlow(t *testing.T) {
 	}
 	if !strings.Contains(response.Header.Get("Set-Cookie"), "Max-Age=0") {
 		t.Error("logout should expire the cookie")
+	}
+	bodyOf(t, response)
+}
+
+// TestStaticAssets: the pages load their CSS and JS from /assets, so the CSP
+// can forbid inline code.
+func TestStaticAssets(t *testing.T) {
+	f := newFixture(t)
+
+	for _, item := range []struct{ name, want string }{
+		{"index.css", "text/css"},
+		{"index.js", "javascript"},
+		{"login.css", "text/css"},
+		{"login.js", "javascript"},
+		{"password.css", "text/css"},
+		{"password.js", "javascript"},
+	} {
+		response := f.do(t, "GET", "/assets/"+item.name, "", nil)
+		if response.StatusCode != 200 || !strings.Contains(response.Header.Get("Content-Type"), item.want) {
+			t.Errorf("%s = %d %q", item.name, response.StatusCode, response.Header.Get("Content-Type"))
+		}
+		bodyOf(t, response)
+	}
+
+	response := f.do(t, "GET", "/assets/nope.js", "", nil)
+	if response.StatusCode != 404 {
+		t.Errorf("an unknown asset = %d, want 404", response.StatusCode)
 	}
 	bodyOf(t, response)
 }
