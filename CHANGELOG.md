@@ -24,6 +24,9 @@ that GitHub release, with the packages attached there. Older releases are on the
 
 ### Fixed
 
+- **A backup checks the datadir before it starts.** If the account running
+  xtrabackup cannot read or search a path, the backup stops at once and names
+  the path, instead of leaving a partial backup and an InnoDB error.
 - **A failed or cancelled full backup no longer stops the chain.** The failed
   run is never a base and not part of the chain, so the next increment goes on
   from the last backup that finished. Before it starts, the increment checks
