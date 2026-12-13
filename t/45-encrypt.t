@@ -181,4 +181,51 @@ my $tolerated = XtrachainTest::new_config($ws_wrong,
     encrypt => 'AES256', encrypt_key_file => $trailing);
 is(length $tolerated->encrypt_key, 32, 'a trailing newline in the key file is ignored');
 
+# ------------------------------------------------------------- age wrapping ---
+
+{
+    my @dirs = split /:/, defined $ENV{PATH} ? $ENV{PATH} : '';
+    my ($age_ok) = grep {
+        -x File::Spec->catfile($_, 'age') && -x File::Spec->catfile($_, 'age-keygen')
+    } @dirs;
+
+    SKIP: {
+        skip 'age is not installed', 11 unless $age_ok;
+
+        my $ws_age = workspace();
+        my $id = File::Spec->catfile($ws_age, 'age-identity.txt');
+        is(system('age-keygen', '-o', $id), 0, 'age-keygen writes an identity');
+
+        my $public = '';
+        if (open my $fh, '-|', 'age-keygen', '-y', $id) {
+            local $/;
+            $public = <$fh>;
+            close $fh;
+        }
+        chomp $public;
+        like($public, qr/\Aage1/, 'and a public recipient');
+
+        my $age_backup = new_backup($ws_age, encrypt => 'AES256', age_recipient => $public);
+        is($age_backup->take_full, 0, 'an age-wrapped backup succeeds');
+        my $entry = $age_backup->entries->[0];
+        is($entry->{meta}{encrypt_key_age}, 'key.age', 'the backup records the wrapped key');
+        ok(-f File::Spec->catfile($entry->{dir}, 'key.age'), 'the wrapped key is beside the backup');
+        ok(!exists $entry->{meta}{encrypt_key_file}, 'no plaintext key path is recorded');
+        my @left = glob(File::Spec->catfile($age_backup->config->state_dir, 'backup-key-*'));
+        is(scalar @left, 0, 'no plaintext key is left in the state directory');
+
+        local $ENV{XTRACHAIN_AGE_IDENTITY} = '';
+        ok(!eval { $age_backup->entry_encrypt_key($entry); 1 },
+            'without the identity the key stays shut');
+
+        $ENV{XTRACHAIN_AGE_IDENTITY} = $id;
+        is($age_backup->validate($entry->{name}), 0,
+            'with the identity the chain validates');
+        my $target = File::Spec->catdir($ws_age, 'restored-age');
+        is($age_backup->restore(backup => $entry->{name}, datadir => $target, preserve => 0), 0,
+            'and restores');
+        ok(-f File::Spec->catfile($target, 'ibdata1'), 'the data came back in clear');
+    }
+}
+
 done_testing();
