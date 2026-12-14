@@ -309,8 +309,47 @@ func (s *Server) newSession(user string) string {
 	return token
 }
 
-func sessionHeader(token string) header {
-	return header{"Set-Cookie", fmt.Sprintf("%s=%s; Path=/; HttpOnly; SameSite=Lax", SessionCookie, token)}
+func (s *Server) sessionHeader(r *http.Request, token string) header {
+	value := fmt.Sprintf("%s=%s; Path=/; HttpOnly; SameSite=Lax", SessionCookie, token)
+	if isHTTPS(r) {
+		value += "; Secure"
+	}
+	return header{"Set-Cookie", value}
+}
+
+func clearCookie(r *http.Request) header {
+	value := SessionCookie + "=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+	if isHTTPS(r) {
+		value += "; Secure"
+	}
+	return header{"Set-Cookie", value}
+}
+
+// isHTTPS: the panel speaks plain HTTP by itself. A TLS proxy in front of it is
+// the one case where the cookie can carry Secure, and only the proxy on this
+// host may say so: a client on the network must not set the flag itself.
+func isHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		return false
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func (s *Server) apiLogout(w http.ResponseWriter, r *http.Request) {
+	if token := s.cookie(r); token != "" {
+		s.mu.Lock()
+		delete(s.sessions, token)
+		s.mu.Unlock()
+	}
+	s.respondRedirect(w, "/login", clearCookie(r))
 }
 
 func safeEqual(a, b string) bool {
@@ -693,6 +732,11 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, 400, "text/plain", "unexpected Host header\n")
 		return
 	}
+	w.Header().Set("Permissions-Policy",
+		"camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+	if isHTTPS(r) {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+	}
 
 	method := strings.ToUpper(r.Method)
 	if method != "GET" && method != "POST" {
@@ -715,12 +759,29 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	authUser := s.authUser(r)
+
+	// The sign-in page needs its own files before a session exists. Every other
+	// file in /assets names the panel, so it waits for a session like the page.
 	if method == "GET" && strings.HasPrefix(path, "/assets/") {
-		s.serveStatic(w, strings.TrimPrefix(path, "/assets/"))
+		name := strings.TrimPrefix(path, "/assets/")
+		if !strings.HasPrefix(name, "login.") {
+			if authUser == "" {
+				if wantsHTML(r.Header.Get("Accept")) {
+					s.respondRedirect(w, "/login")
+					return
+				}
+				s.respond(w, 401, "text/plain", "login required\n")
+				return
+			}
+			if s.MustChange() && !strings.HasPrefix(name, "password.") {
+				s.respond(w, 403, "text/plain", "password change required\n")
+				return
+			}
+		}
+		s.serveStatic(w, name)
 		return
 	}
-
-	authUser := s.authUser(r)
 
 	if method == "GET" && path == "/login" {
 		if authUser != "" {
@@ -731,15 +792,21 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Signing out changes state, so it is a POST like every other action: a
+	// page on another site cannot end the session with a link or an image.
 	if method == "GET" && path == "/logout" {
-		token := s.cookie(r)
-		if token != "" {
-			s.mu.Lock()
-			delete(s.sessions, token)
-			s.mu.Unlock()
+		s.respond(w, 405, "text/plain", "signing out needs a POST\n")
+		return
+	}
+
+	// A sign-out works without a session: a stale cookie is cleared the same
+	// way, and the browser lands on the form. The custom header still applies.
+	if method == "POST" && path == "/logout" {
+		if r.Header.Get("X-Requested-With") != "xtrachain" {
+			s.respond(w, 403, "text/plain", "missing X-Requested-With: xtrachain\n")
+			return
 		}
-		s.respondRedirect(w, "/login", header{"Set-Cookie",
-			SessionCookie + "=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"})
+		s.apiLogout(w, r)
 		return
 	}
 
@@ -762,7 +829,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	// Until the default password is replaced nothing but the change form is
 	// reachable: the UI can restore over a live datadir, so an install left on
 	// admin/admin is an open data-loss button on whatever port it listens on.
-	if path != "/password" && s.MustChange() {
+	if path != "/password" && path != "/logout" && s.MustChange() {
 		if method == "GET" && wantsHTML(r.Header.Get("Accept")) {
 			s.respondRedirect(w, "/password")
 			return
@@ -943,9 +1010,13 @@ func (s *Server) apiLogin(w http.ResponseWriter, r *http.Request, body []byte) {
 
 	ip := clientIP(r)
 	if wait, blocked := s.loginBlocked(ip); blocked {
-		s.respondJSON(w, 429, map[string]any{
-			"error": fmt.Sprintf("too many failed sign-ins; try again in %d seconds", int(wait.Seconds())+1),
+		// No exact second in the body: the wait is the server's business. The
+		// header tells a browser when to try again.
+		answer, _ := encodeJSON(map[string]any{
+			"error": "too many failed sign-ins; try again later",
 		})
+		s.respond(w, 429, "application/json; charset=utf-8", answer,
+			header{"Retry-After", strconv.Itoa(int(wait.Seconds()) + 1)})
 		return
 	}
 
@@ -969,7 +1040,7 @@ func (s *Server) apiLogin(w http.ResponseWriter, r *http.Request, body []byte) {
 		redirect = "/password"
 	}
 	body2, _ := encodeJSON(map[string]any{"ok": 1, "redirect": redirect})
-	s.respond(w, 200, "application/json; charset=utf-8", body2, sessionHeader(token))
+	s.respond(w, 200, "application/json; charset=utf-8", body2, s.sessionHeader(r, token))
 }
 
 func (s *Server) apiPassword(w http.ResponseWriter, r *http.Request, jsonBody map[string]any) {
@@ -1042,7 +1113,7 @@ func (s *Server) apiPassword(w http.ResponseWriter, r *http.Request, jsonBody ma
 	var extra []header
 	if s.sessionUser(r) == "" {
 		if token := s.newSession(user); token != "" {
-			extra = append(extra, sessionHeader(token))
+			extra = append(extra, s.sessionHeader(r, token))
 		}
 	}
 
@@ -1164,6 +1235,12 @@ func (s *Server) apiBackup(w http.ResponseWriter, user string, jsonBody map[stri
 
 func (s *Server) apiValidate(w http.ResponseWriter, user string, jsonBody map[string]any) {
 	name, _ := jsonBody["backup"].(string)
+	// An empty name means the newest backup. Anything else must be one name,
+	// the same rule /api/delete uses, so a path never reaches the job.
+	if name != "" && !regexp.MustCompile(`^[A-Za-z0-9._-]+$`).MatchString(name) {
+		s.respondJSON(w, 400, map[string]any{"error": "backup must name one backup"})
+		return
+	}
 	label := "validate newest"
 	if name != "" {
 		label = "validate " + name
@@ -1683,6 +1760,11 @@ func (s *Server) state() map[string]any {
 
 	data := s.schedule.Data
 	passwordKey := cfg.PasswordKeyFile()
+	// the file name only: the folder layout stays on the server
+	keyName := ""
+	if passwordKey != "" {
+		keyName = filepath.Base(passwordKey)
+	}
 
 	configBlock := map[string]any{
 		"backup_root":      cfg.BackupRoot(),
@@ -1733,11 +1815,10 @@ func (s *Server) state() map[string]any {
 			"on":   boolInt(replica.On),
 			"why":  replica.Why,
 		},
-		"config_path":          cfg.Path(),
 		"now":                  now,
 		"password_set":         boolInt(cfg.PasswordSet()),
 		"needs_mysql_password": boolInt(s.NeedsMysqlPassword()),
-		"password_key_file":    passwordKey,
+		"password_key_file":    keyName,
 		"password_source":      passwordSource,
 		"xtrabackup":           s.XtrabackupVersion(),
 		"config":               configBlock,

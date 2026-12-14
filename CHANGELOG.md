@@ -6,6 +6,21 @@ that GitHub release, with the packages attached there. Older releases are on the
 
 ## Unreleased
 
+### Security
+
+- **Signing out is a POST.** A link or an image on another page can no longer
+  end the session. `GET /logout` answers `405`.
+- **The panel page and its script need a session.** `/assets/index.js` and the
+  other panel files answer `401` without one; only the sign-in files stay public.
+- **A lockout answer no longer counts down in public.** It says "try again
+  later" and gives the wait in a `Retry-After` header.
+- **The session cookie gets `Secure` behind a TLS proxy on this host**, and
+  every answer carries `Permissions-Policy`. HSTS follows HTTPS.
+- **`/api/validate` checks the backup name** with the same rule as
+  `/api/delete`, so a path never reaches a job.
+- **`/api/state` no longer gives the config path**, and the password key file
+  is a name, not a path.
+
 ### Added
 
 - **Replica backups.** On a host that copies from another MySQL server the

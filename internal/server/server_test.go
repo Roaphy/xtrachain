@@ -238,6 +238,12 @@ func TestLoginFlow(t *testing.T) {
 	if _, ok := state["backups"].([]any); !ok {
 		t.Errorf("backups = %v, want a list", state["backups"])
 	}
+	if _, ok := state["config_path"]; ok {
+		t.Error("the state should not name the config file")
+	}
+	if key, _ := state["password_key_file"].(string); strings.ContainsAny(key, `/\\`) {
+		t.Errorf("the key file should be a name, not a path: %q", key)
+	}
 	config, ok := state["config"].(map[string]any)
 	if !ok || config["backup_root"] != filepath.Join(f.dir, "backups") {
 		t.Errorf("config block = %v", state["config"])
@@ -257,6 +263,20 @@ func TestLoginFlow(t *testing.T) {
 	bodyOf(t, response)
 
 	response = f.do(t, "GET", "/logout", "", map[string]string{"Cookie": cookie})
+	if response.StatusCode != 405 {
+		t.Errorf("a GET logout = %d, want 405", response.StatusCode)
+	}
+	bodyOf(t, response)
+
+	response = f.do(t, "POST", "/logout", `{}`, map[string]string{"Cookie": cookie})
+	if response.StatusCode != 403 {
+		t.Errorf("a logout without the header = %d, want 403", response.StatusCode)
+	}
+	bodyOf(t, response)
+
+	response = f.do(t, "POST", "/logout", `{}`, map[string]string{
+		"Cookie": cookie, "X-Requested-With": "xtrachain",
+	})
 	if response.StatusCode != 302 || response.Header.Get("Location") != "/login" {
 		t.Errorf("logout = %d %q", response.StatusCode, response.Header.Get("Location"))
 	}
@@ -271,6 +291,20 @@ func TestLoginFlow(t *testing.T) {
 func TestStaticAssets(t *testing.T) {
 	f := newFixture(t)
 
+	// The panel files name every route, so they wait for a session; the sign-in
+	// page needs its own files before one exists.
+	response := f.do(t, "GET", "/assets/index.js", "", nil)
+	if response.StatusCode != 401 {
+		t.Errorf("the panel script without a session = %d, want 401", response.StatusCode)
+	}
+	bodyOf(t, response)
+	response = f.do(t, "GET", "/assets/login.js", "", nil)
+	if response.StatusCode != 200 {
+		t.Errorf("the sign-in script = %d, want 200", response.StatusCode)
+	}
+	bodyOf(t, response)
+
+	cookie := f.signIn(t)
 	for _, item := range []struct{ name, want string }{
 		{"index.css", "text/css"},
 		{"index.js", "javascript"},
@@ -279,14 +313,14 @@ func TestStaticAssets(t *testing.T) {
 		{"password.css", "text/css"},
 		{"password.js", "javascript"},
 	} {
-		response := f.do(t, "GET", "/assets/"+item.name, "", nil)
+		response := f.do(t, "GET", "/assets/"+item.name, "", map[string]string{"Cookie": cookie})
 		if response.StatusCode != 200 || !strings.Contains(response.Header.Get("Content-Type"), item.want) {
 			t.Errorf("%s = %d %q", item.name, response.StatusCode, response.Header.Get("Content-Type"))
 		}
 		bodyOf(t, response)
 	}
 
-	response := f.do(t, "GET", "/assets/nope.js", "", nil)
+	response = f.do(t, "GET", "/assets/nope.js", "", map[string]string{"Cookie": cookie})
 	if response.StatusCode != 404 {
 		t.Errorf("an unknown asset = %d, want 404", response.StatusCode)
 	}
@@ -522,7 +556,12 @@ func TestLoginRateLimit(t *testing.T) {
 	if response.StatusCode != 429 {
 		t.Fatalf("a locked client = %d, want 429", response.StatusCode)
 	}
-	bodyOf(t, response)
+	if response.Header.Get("Retry-After") == "" {
+		t.Error("a locked client should get Retry-After")
+	}
+	if body := bodyOf(t, response); strings.Contains(body, "seconds") {
+		t.Errorf("the lockout answer should not count down: %q", body)
+	}
 }
 
 // TestPasswordChangeEndsOtherSessions: a change keeps the session that made it
