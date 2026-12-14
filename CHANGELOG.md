@@ -4,7 +4,7 @@ What changed in each release, newest first. Every section is also the text of
 that GitHub release, with the packages attached there. Older releases are on the
 [releases page](https://github.com/Roaphy/xtrachain/releases).
 
-## Unreleased
+## 0.3.2 — 2026-12-13
 
 ### Security
 
@@ -20,11 +20,6 @@ that GitHub release, with the packages attached there. Older releases are on the
   `/api/delete`, so a path never reaches a job.
 - **`/api/state` no longer gives the config path**, and the password key file
   is a name, not a path.
-
-## 0.3.2 — 2026-12-13
-
-### Security
-
 - **The web pages no longer carry inline CSS or JavaScript.** They load files
   from `/assets`, and the CSP allows no inline code.
 - **The password rule is stricter, and a session now ends after 30 idle
@@ -44,9 +39,8 @@ that GitHub release, with the packages attached there. Older releases are on the
   `xtrachain rotate-key` stores the old key before writing a new one.
 ### Added
 
-- **The Perl program has the same functions as the Go build.** It gains the
-  Activity page, `validate` on the command line, the replica setting, and the
-  chain rules; both share the same web UI and API.
+- **The Activity page, `validate` on the command line, the replica setting and
+  the chain rules are in this release.**
 - **A Duration column on every backup row**: the exact time a finished backup
   took, the time so far for one still being written, and `—` for a backup from
   before timings were recorded.
