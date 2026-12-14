@@ -40,59 +40,48 @@ that GitHub release, with the packages attached there. Older releases are on the
 
 ## 0.3.1 — 2026-12-07
 
+State that follows the backup root, delete for a single backup, honest job statuses, a Debian package beside the two RPMs, and a config form that checks what it saves.
+
 ### Added
 
-- **Delete one backup from its row**, refused for a full backup that later
-  increments were taken from.
-- **A backup root the service account cannot use is refused on save**, with the
-  `install -d` or `chown` line to run instead of a permission error from inside
-  the save.
-- **A `.deb` for Debian and Ubuntu**, built with `dpkg-deb` or, when that is
-  missing, with `ar` and `tar`.
+- **Delete one backup from its row**, with the same job log and notice as the other actions. A full backup that later increments were taken from is refused until those increments are gone, so a chain is never left without a base.
+- **A backup root the service account cannot use is refused when the form is saved**, with the command to run instead of a permission error from inside the save. A missing root the account may create is created by the save.
+- **A Debian package for Debian and Ubuntu**, built without extra tools, with the same layout as the RPM, a unit that names the MySQL service, conffiles for the config and the sudoers file, and maintainer scripts that create the account and the folders.
 
 ### Changed
 
-- **The state directory moves with `backup_root`**, so the login and the job
-  history survive a changed root; an upgrade moves an existing directory.
-- **Staging and state follow `backup_root`** unless set explicitly.
-- **The MySQL socket field behaves like the staging directory**: it stays empty
-  while the socket is found, and only a typed value is stored.
-- **Typed paths are stored cleaned** — no trailing or doubled separator.
-- **Retention defaults to 7 full chains and 30 days**; 0 is refused.
-- **A config that still names its log through the old name** is moved to
-  `/var/log/xtrachain/xtrachain.log` on the next start.
+- **The state folder moves with the backup root**, so job history, the schedule and the UI password are no longer left behind when the root changes on the form, and the login survives it. An upgrade moves an existing state folder instead of starting empty.
+- **The staging folder and the state folder follow the backup root** by default and are fixed only once one is typed in the form.
+- **The MySQL socket field behaves like the staging folder**: it stays empty while the socket is found, shows that path as a hint, and only a typed value is saved.
+- **A path typed with a trailing or a doubled slash is saved cleaned**, so the staging hint no longer shows a doubled slash, and a value that only differs by a slash still counts as the default it equals.
+- **Retention defaults are 7 full chains and 30 days**; 0 is refused for either, and the form says which rule counts chains and which counts days.
+- **A config that still names its log through the old name** is moved to the new log file on the next start, so nothing keeps writing into the old folder.
 
 ### Fixed
 
-- **A config save that cannot finish no longer loses the login**: copy, write,
-  then remove, and a failed save puts the copy back.
-- **A backup being written shows as `running`**, a half-written directory as
-  `incomplete`.
-- **The MySQL password is required before the first job**, in the UI and with a
-  409 from the API.
-- **Polling recovers from a bad answer** instead of stopping on a parse error.
-
+- **A config save that cannot finish no longer loses the login**: the state folder is copied, the config written, and only then the old copy removed, so a save that fails puts the copy back. That was what turned a failed save into "password change required" with the default login.
+- **A backup being written shows as running** in amber instead of unknown, and a folder a job left half-written shows incomplete.
+- **The MySQL password is required before the first job**: with neither a stored password nor one from the environment, the UI disables every job button and says why, the API refuses every job with a 409 naming the setting, and the scheduler stays paused instead of failing a connection.
+- **Polling recovers from a bad answer** instead of stopping on a parse error, and a forced password change moves the page to the form instead of stacking a notice on every poll.
 ## 0.3.0 — 2026-12-06
 
+One name, `xtrachain`, end to end — the command, the modules and the state folder — plus encryption and compression, and a backup row that says how each backup was stored.
+
 ### Added
 
-- **Encryption with xtrabackup's own support** (AES128/192/256) from a key file
-  created on first use, with every backup recording the cipher it was written
-  with.
-- **A Stored column** showing `plain`, the compressor, or both, read from that
-  backup's metadata.
+- **Encryption with xtrabackup's own support**: none, AES128, AES192 or AES256, using a key file created on first use.
+- **Every backup records the cipher it was written with and the key it used**, and a restore reads both before it decompresses, so an encrypted, compressed chain opens again.
+- **A Stored column on every backup row**: plain, or the compressor and cipher it was written with, read from that backup's own metadata.
 - **An RPM for RHEL 8** as well as RHEL 9.
+- **A README that describes the grants a backup user actually needs**, split by server, with the UI port and its firewall rule spelled out.
 
 ### Changed
 
-- **One name, `xtrachain`, end to end** — command, modules, state directory and
-  cookie; the old `xbm` names are no longer read.
-- **Compression is chosen per backup** (`zstd`, `lz4`), and a config still
-  saying `quicklz` is read as `zstd`.
+- **One name everywhere**: the command, the modules, the state folder, the config, the environment and the cookie. The old `xbm` names are no longer read.
+- **The listener reports itself as `xtrachain`** in `ss -p` and `ps`, not `perl`, so a process check finds it by name.
+- **Compression is chosen per backup** — zstd or lz4, as XtraBackup 8.0 has them — and a config that still says quicklz is read as zstd.
 
 ### Fixed
 
-- **Validate no longer calls a compressed or encrypted full backup incomplete**
-  because `ibdata1` is stored under a different name.
-- **A backup checks the service account can read the datadir** and prints the
-  `usermod`/`chmod` line when it cannot.
+- **Validate no longer calls a compressed or encrypted full backup incomplete** because the data file has a different name.
+- **A backup checks that the service account can read the datadir**, and prints the ownership command to run when it cannot.
