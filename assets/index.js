@@ -1019,6 +1019,13 @@ $('btn-open-schedule').onclick = () => {
   $('sched-info').scrollIntoView({ block: 'center' });
 };
 
+// Signing out is a POST like every other action, so no other page can do it
+// with a link. The server clears the cookie and sends the browser to the form.
+$('signout').onclick = async () => {
+  try { await api('/logout', {}); } catch (e) { /* the session may be gone already */ }
+  window.location = '/login';
+};
+
 addSteppers();
 showTab((location.hash || '').replace('#', '') || 'backups');
 refresh();

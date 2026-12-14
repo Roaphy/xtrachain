@@ -176,6 +176,9 @@ is($state->{backups}[0]{encrypt}, 'none', 'and not encrypted');
 unlike($body, qr/\Q$token\E/, 'the state never hands back the login token');
 ok(exists $state->{schedule}{next_inc_at}, 'and the schedule countdown');
 ok(!$state->{password_set}, 'no password is stored');
+ok(!exists $state->{config_path}, 'the state does not name the config file');
+unlike($state->{password_key_file} || '', qr{[/\\]},
+    'and gives the key file as a name, not a path');
 ok($state->{needs_mysql_password}, 'so the API asks for the MySQL password first');
 
 ($status, $body) = request('GET', '/');
@@ -196,6 +199,11 @@ is($status, 404, 'an unknown path is a 404');
 
 ($status) = request('POST', '/api/pitr', JSON::PP->new->encode({ at => time }), 0);
 is($status, 403, 'a POST without X-Requested-With is refused');
+
+($status, $body) = request('POST', '/api/validate',
+    JSON::PP->new->encode({ backup => '../../../etc/passwd' }), 1);
+is($status, 400, 'a backup name with a path is refused');
+like($body, qr/backup must name one backup/, 'and says what is wrong');
 
 my ($pitr_status, $pitr_body) =
     request('POST', '/api/pitr', JSON::PP->new->encode({ at => time }), 1);

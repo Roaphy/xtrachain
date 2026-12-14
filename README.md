@@ -281,6 +281,12 @@ Set the password before the port is reachable, and restart the service after
 editing `ui.port` or `ui.bind` (`systemctl restart xtrachain`). Without
 firewalld, nothing else is needed: the port is open as soon as it is bound.
 
+The panel speaks plain HTTP. For anything beyond a loopback tunnel, put a TLS
+proxy in front of it (nginx, Caddy, stunnel) and forward to `127.0.0.1:8080`.
+When the proxy on this host sends `X-Forwarded-Proto: https`, the session cookie
+gets the `Secure` flag and the answer gets HSTS. A proxy on another host is not
+trusted for that header.
+
 The UI has its own sign-in page, `/login`, so the browser's credential dialog
 never appears:
 

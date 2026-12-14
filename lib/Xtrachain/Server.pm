@@ -205,7 +205,31 @@ sub _new_session {
 
 sub session_header {
     my ($self, $token) = @_;
-    return "Set-Cookie: $SESSION_COOKIE=$token; Path=/; HttpOnly; SameSite=Lax\r\n";
+    return "Set-Cookie: $SESSION_COOKIE=$token; Path=/; HttpOnly; SameSite=Lax"
+        . ($self->{secure} ? '; Secure' : '') . "\r\n";
+}
+
+sub clear_cookie {
+    my $self = shift;
+    return "Set-Cookie: $SESSION_COOKIE=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+        . ($self->{secure} ? '; Secure' : '') . "\r\n";
+}
+
+# The panel speaks plain HTTP by itself. A TLS proxy in front of it is the one
+# case where the cookie can carry Secure, and only the proxy on this host may
+# say so: a client on the network must not be able to set the flag itself.
+sub _secure_request {
+    my ($self, $headers, $ip) = @_;
+    my $proto = $headers->{'x-forwarded-proto'} || '';
+    return 1 if $proto =~ /\Ahttps\b/i && ($ip eq '127.0.0.1' || $ip eq '::1');
+    return 0;
+}
+
+sub api_logout {
+    my ($self, $client, $headers) = @_;
+    my $token = $self->_cookie($headers);
+    delete $self->{sessions}{$token} if length $token;
+    return $self->respond_redirect($client, '/login', $self->clear_cookie);
 }
 
 # The user a request speaks for, or undef. A session cookie wins; the Authorization
@@ -503,13 +527,25 @@ sub _handle {
         return $self->respond($client, 405, 'text/plain', "method not allowed\n");
     }
 
-    if ($method eq 'GET' && $path =~ m{\A/assets/([A-Za-z0-9._-]+)\z}) {
-        return $self->serve_static($client, $1);
-    }
-
     my $ip        = eval { $client->peerhost } || '';
+    $self->{secure} = $self->_secure_request(\%headers, $ip);
     my $auth_user = $self->_auth_user(\%headers, $ip);
     $self->{current_user} = defined $auth_user ? $auth_user : '';
+
+    # The sign-in page needs its own files before a session exists. Every other
+    # file in /assets names the panel, so it waits for a session like the page.
+    if ($method eq 'GET' && $path =~ m{\A/assets/([A-Za-z0-9._-]+)\z}) {
+        my $name = $1;
+        if ($name !~ /\Alogin\./) {
+            return $self->respond_redirect($client, '/login')
+                if !defined $auth_user && _wants_html($headers{accept});
+            return $self->respond($client, 401, 'text/plain', "login required\n")
+                unless defined $auth_user;
+            return $self->respond($client, 403, 'text/plain', "password change required\n")
+                if $name !~ /\Apassword\./ && $self->_must_change;
+        }
+        return $self->serve_static($client, $name);
+    }
 
     if ($method eq 'GET' && $path eq '/login') {
         return $self->respond_redirect($client, '/')
@@ -517,11 +553,20 @@ sub _handle {
         return $self->serve_login_page($client);
     }
 
+    # Signing out changes state, so it is a POST like every other action: a
+    # page on another site cannot end the session with a link or an image.
     if ($method eq 'GET' && $path eq '/logout') {
-        my $token = $self->_cookie(\%headers);
-        delete $self->{sessions}{$token} if length $token;
-        return $self->respond_redirect($client, '/login',
-            "Set-Cookie: $SESSION_COOKIE=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0\r\n");
+        return $self->respond($client, 405, 'text/plain', "signing out needs a POST\n");
+    }
+
+    # A sign-out works without a session: a stale cookie is cleared the same
+    # way, and the browser lands on the form. The custom header still applies.
+    if ($method eq 'POST' && $path eq '/logout') {
+        unless (($headers{'x-requested-with'} || '') eq 'xtrachain') {
+            return $self->respond($client, 403, 'text/plain',
+                "missing X-Requested-With: xtrachain\n");
+        }
+        return $self->api_logout($client, \%headers);
     }
 
     if ($method eq 'POST' && $path eq '/login') {
@@ -539,7 +584,7 @@ sub _handle {
     # Until the default password is replaced nothing but the change form is
     # reachable: the UI can restore over a live datadir, so an install left on
     # admin/admin is an open data-loss button on whatever port it listens on.
-    if ($path ne '/password' && $self->_must_change) {
+    if ($path ne '/password' && $path ne '/logout' && $self->_must_change) {
         return $self->respond_redirect($client, '/password')
             if $method eq 'GET' && _wants_html($headers{accept});
         return $self->respond($client, 403, 'text/plain', "password change required\n");
@@ -613,6 +658,10 @@ sub respond {
     print {$client} "X-Content-Type-Options: nosniff\r\n";
     print {$client} "X-Frame-Options: DENY\r\n";
     print {$client} "Referrer-Policy: no-referrer\r\n";
+    print {$client} "Permissions-Policy: camera=(), microphone=(), geolocation=(), "
+        . "payment=(), usb=()\r\n";
+    print {$client} "Strict-Transport-Security: max-age=31536000; includeSubDomains\r\n"
+        if $self->{secure};
     print {$client} "Content-Security-Policy: default-src 'self'; img-src 'self' data:; "
         . "style-src 'self'; script-src 'self'; "
         . "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; "
@@ -808,8 +857,12 @@ sub api_login {
 
     my $ip = eval { $client->peerhost } || '';
     if (my $wait = $self->_login_blocked($ip)) {
-        return $self->respond_json($client, 429,
-            { error => "too many failed sign-ins; try again in $wait seconds" });
+        # No exact second in the body: the wait is the server's business. The
+        # header tells a browser when to try again.
+        return $self->respond($client, 429, 'application/json; charset=utf-8',
+            JSON::PP->new->utf8->canonical->encode(
+                { error => 'too many failed sign-ins; try again later' }),
+            "Retry-After: $wait\r\n");
     }
 
     if (!$self->check_password($user, $password)) {
@@ -1042,6 +1095,12 @@ sub api_backup {
 sub api_validate {
     my ($self, $client, $json) = @_;
     my $name = $json->{backup};
+    # An empty name means the newest backup. Anything else must be one name,
+    # the same rule /api/delete uses, so a path never reaches the job.
+    if (defined $name && (ref $name
+            || (length $name && $name !~ /\A[A-Za-z0-9._-]+\z/))) {
+        return $self->respond_json($client, 400, { error => 'backup must name one backup' });
+    }
     return $self->_job(
         $client, 'validate', 'validate ' . (defined $name && length $name ? $name : 'newest'),
         sub {
@@ -1547,11 +1606,14 @@ sub state {
         version     => $self->{version},
         activity    => $self->{activity}->list(100),
         replica     => $self->replica_info,
-        config_path => $config->path,
         now         => $now,
         password_set      => $config->password_set ? 1 : 0,
         needs_mysql_password => $self->needs_mysql_password ? 1 : 0,
-        password_key_file => $config->password_key_file,
+        # the file name only: the folder layout stays on the server
+        password_key_file => do {
+            my $key = $config->password_key_file;
+            $key =~ m{([^/\\]+)\z} ? $1 : $key;
+        },
         password_source   => $config->password_set ? 'stored'
             : ($ENV{MYSQL_PWD} ? 'env' : 'none'),
         xtrabackup  => $self->xtrabackup_version,

@@ -68,6 +68,9 @@ sub request {
     $request .= 'Authorization: ' . $args{auth} . "\r\n" if defined $args{auth};
     $request .= 'Cookie: ' . $args{cookie} . "\r\n" if defined $args{cookie};
     $request .= "X-Requested-With: xtrachain\r\n" if $args{header};
+    for my $name (sort keys %{ $args{headers} || {} }) {
+        $request .= "$name: $args{headers}{$name}\r\n";
+    }
     if (defined $body) {
         $request .= "Content-Type: application/json\r\n";
         $request .= 'Content-Length: ' . length($body) . "\r\n";
@@ -122,11 +125,18 @@ ok(!exists $headers->{'www-authenticate'},
 is($status, 302, 'a page without a session redirects');
 is($headers->{location}, '/login', 'to the login form');
 
+($status) = request('GET', '/assets/index.js');
+is($status, 401, 'the panel script needs a session');
+($status) = request('GET', '/assets/login.js');
+is($status, 200, 'the sign-in script does not');
+
 ($status, $body, $headers) = request('GET', '/login');
 is($status, 200, 'the form itself is served');
 like($body, qr/\QSign in\E/, 'and it is the sign-in page');
 like($headers->{'content-security-policy'}, qr{script-src 'self'},
     'the CSP allows only same-origin scripts');
+like($headers->{'permissions-policy'}, qr/camera=\(\)/,
+    'and a Permissions-Policy header');
 unlike($headers->{'content-security-policy'}, qr/unsafe-inline/,
     'and no inline code');
 
@@ -135,7 +145,7 @@ unlike($headers->{'content-security-policy'}, qr/unsafe-inline/,
 is($status, 200, 'the login stylesheet is served without a session');
 like($headers->{'content-type'}, qr{text/css}, 'as CSS');
 ($status) = request('GET', '/assets/nope.js');
-is($status, 404, 'an unknown asset is refused');
+is($status, 401, 'an unknown asset is refused without a session');
 
 # --------------------------------------------------------------- the form ---
 
@@ -266,13 +276,26 @@ is($status, 401, 'and the previous one is gone');
 
 # ------------------------------------------------------------- signing out ---
 
-($status, undef, $headers) = request('GET', '/logout', cookie => $cookie);
+($status) = request('GET', '/logout', cookie => $cookie);
+is($status, 405, 'a GET does not sign out');
+
+($status) = request('POST', '/logout', cookie => $cookie);
+is($status, 403, 'and a POST without X-Requested-With is refused');
+
+($status, undef, $headers) = request('POST', '/logout', cookie => $cookie, header => 1);
 is($status, 302, 'signing out redirects');
 is($headers->{location}, '/login', 'to the form');
 like($headers->{'set-cookie'}, qr/Max-Age=0/, 'and clears the cookie');
+unlike($headers->{'set-cookie'}, qr/Secure/, 'with no Secure flag on plain HTTP');
 
 ($status) = request('GET', '/api/state', cookie => $cookie);
 is($status, 401, 'the old session is dead');
+
+# A TLS proxy on this host is the one case where the cookie can carry Secure.
+($status, undef, $headers) = request('POST', '/logout', header => 1,
+    headers => { 'X-Forwarded-Proto' => 'https' });
+like($headers->{'set-cookie'}, qr/Secure/,
+    'a TLS proxy on this host gets a Secure cookie');
 
 # A script signed in with basic auth has no session of its own: the change must
 # hand it one, or it would have to sign in again for no reason.
