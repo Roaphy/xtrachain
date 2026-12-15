@@ -84,13 +84,32 @@ func (b *Backup) DirManifest(dir string) (map[string]any, bool) {
 	return b.TreeDigest(dir, manifestSkip)
 }
 
-// FileHashes is the SHA-256 and size of every data file under dir.
+// copySkip names the files that xtrabackup --copy-back does not put in the
+// datadir: its own backup records, backup-my.cnf, and the binlog index it
+// writes again for the binlogs it copied. They are not database data, so the
+// check after a restore leaves them out.
+func copySkip(rel string) bool {
+	if strings.Contains(rel, "/") {
+		return false
+	}
+	switch rel {
+	case "manager.json", "backup-my.cnf":
+		return true
+	}
+	return strings.HasPrefix(rel, "xtrabackup_") || strings.HasSuffix(rel, ".index")
+}
+
+// FileHashes is the SHA-256 and size of every file a restore copies into the
+// datadir.
 func (b *Backup) FileHashes(dir string) (map[string]string, bool) {
 	if !isDir(dir) {
 		return nil, false
 	}
 	out := map[string]string{}
-	for _, rel := range treeFiles(dir, manifestSkip) {
+	for _, rel := range treeFiles(dir, nil) {
+		if copySkip(rel) {
+			continue
+		}
 		full := filepath.Join(dir, filepath.FromSlash(rel))
 		fh, err := os.Open(full)
 		if err != nil {

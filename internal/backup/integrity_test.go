@@ -350,3 +350,44 @@ func TestStaleJobDoesNotBlock(t *testing.T) {
 		t.Fatalf("a stale job record blocked a new job: %v", err)
 	}
 }
+
+// TestVerifyCopyIgnoresBackupRecords: real xtrabackup --copy-back does not
+// copy manager.json, backup-my.cnf and the xtrabackup_* records, and writes
+// binlog.index again. The copy check compares the data files only.
+func TestVerifyCopyIgnoresBackupRecords(t *testing.T) {
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, nil, false, false)
+	src := filepath.Join(dir, "prepared")
+	dst := filepath.Join(dir, "datadir")
+	for _, d := range []string{src, dst} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"manager.json", "backup-my.cnf", "binlog.index",
+		"xtrabackup_binlog_info", "xtrabackup_checkpoints", "xtrabackup_info",
+		"xtrabackup_logfile", "xtrabackup_tablespaces"} {
+		put(filepath.Join(src, name), "source "+name+"\n")
+	}
+	for _, name := range []string{"ibdata1", "users.ibd"} {
+		put(filepath.Join(src, name), "data "+name+"\n")
+		put(filepath.Join(dst, name), "data "+name+"\n")
+	}
+	put(filepath.Join(dst, "binlog.index"), "written again\n")
+
+	bad, checked, ok := worker.VerifyCopy(src, dst)
+	if !ok || len(bad) != 0 || checked != 2 {
+		t.Fatalf("copy check: bad=%v checked=%d ok=%v, want no bad file and 2 files checked", bad, checked, ok)
+	}
+	put(filepath.Join(dst, "ibdata1"), "changed\n")
+	bad, _, _ = worker.VerifyCopy(src, dst)
+	if len(bad) != 1 || bad[0] != "ibdata1" {
+		t.Fatalf("copy check on a changed file = %v, want [ibdata1]", bad)
+	}
+}
