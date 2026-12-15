@@ -20,6 +20,17 @@ that GitHub release, with the packages attached there. Older releases are on the
 - **Login lockouts survive a restart and resist many addresses.** Failures are saved in a file in the state directory: five from one address lock it for an hour, and thirty from any addresses in ten minutes lock every address for a minute.
 - **Backup keys can be rotated without breaking old backups.** Each backup records a key id, and `xtrachain rotate-key` keeps the old key in a folder next to the key file before it writes a new one.
 
+### Reliability
+
+- **A backup is ready only when its files are hashed and checked.** Each backup records a SHA-256 hash of its data, and verify, validate and restore compare it with the files on disk and refuse a backup that changed or lost a file.
+- **A backup that ends without checkpoints is marked failed.** A run that exits cleanly but leaves no end position, or a full backup without its system tablespace, is no longer shown as `ok`.
+- **A restore is checked after the copy.** Every file of the prepared backup must be in the data directory with the same hash; a short or broken copy fails the restore.
+- **A failed restore puts the old data directory back.** If the copy fails or does not match, the data directory kept before the restore is moved back in place.
+- **Only one backup or restore runs at a time.** A second one is refused with a clear message, so two jobs cannot work on the same chain.
+- **A backup checks for free space before it starts.** It refuses to run when the target has less room than the data directory needs.
+- **An incremental backup that does not continue its chain is marked failed.** Before, it only logged a warning and stayed `ok`.
+- **Job and schedule state is written safely.** State files go to a temporary file and are renamed, so a crash cannot leave half a file, and a job record left by a dead process no longer blocks new jobs.
+
 ### Added
 
 - **The Activity page, `validate` on the command line, the replica setting and the chain rules are in this release.**
