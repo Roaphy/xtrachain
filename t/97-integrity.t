@@ -229,4 +229,38 @@ closedir $sdh;
 is(scalar @stmp, 0, 'no temporary file is left in the state directory');
 is($sched->full_required, 'test reset', 'the full-required marker was written');
 
+# ------------------------------- copy check with the backup records --------
+# Real xtrabackup --copy-back does not copy manager.json, backup-my.cnf and
+# xtrabackup_* records, and writes binlog.index again. The copy check compares
+# the data files only.
+{
+    my $ws10 = workspace();
+    my $b10  = new_backup($ws10);
+    my $src  = File::Spec->catdir($ws10, 'prepared');
+    my $dst  = File::Spec->catdir($ws10, 'datadir');
+    make_path($src, $dst);
+    my $put = sub {
+        my ($path, $text) = @_;
+        open my $fh, '>', $path or die "cannot write $path: $!\n";
+        print {$fh} $text;
+        close $fh;
+    };
+    for my $name (qw(manager.json backup-my.cnf binlog.index xtrabackup_binlog_info
+                     xtrabackup_checkpoints xtrabackup_info xtrabackup_logfile
+                     xtrabackup_tablespaces)) {
+        $put->(File::Spec->catfile($src, $name), "source $name\n");
+    }
+    for my $name (qw(ibdata1 users.ibd)) {
+        $put->(File::Spec->catfile($src, $name), "data $name\n");
+        $put->(File::Spec->catfile($dst, $name), "data $name\n");
+    }
+    $put->(File::Spec->catfile($dst, 'binlog.index'), "written again\n");
+    my ($bad, $checked) = $b10->verify_copy($src, $dst);
+    is_deeply($bad, [], 'a copy without the backup records and binlog index passes');
+    is($checked, 2, 'only the data files are checked');
+    $put->(File::Spec->catfile($dst, 'ibdata1'), "changed\n");
+    ($bad, $checked) = $b10->verify_copy($src, $dst);
+    is_deeply($bad, ['ibdata1'], 'a changed data file still fails the copy check');
+}
+
 done_testing();

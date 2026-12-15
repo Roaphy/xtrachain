@@ -158,13 +158,24 @@ sub dir_manifest {
 }
 
 # The files a restore has to place in the datadir, for the check after the
-# copy: the backup's own records are not part of the restored database.
-# Per-file SHA-256 and size of the data files, for the copy check after a restore.
+# copy: the backup's own records, backup-my.cnf and the binlog index that
+# xtrabackup --copy-back skips or writes again are not part of the restored
+# database and are left out.
+sub _copy_skip {
+    my ($self, $rel) = @_;
+    return 0 if $rel =~ m{/};
+    return 1 if $rel eq 'manager.json' || $rel eq 'backup-my.cnf';
+    return 1 if $rel =~ /\Axtrabackup_/ || $rel =~ /\.index\z/;
+    return 0;
+}
+
+# Per-file SHA-256 and size of the files a restore copies, for the copy check.
 sub _file_hashes {
     my ($self, $dir) = @_;
     return undef unless -d $dir;
     my %out;
-    for my $rel ($self->_tree_files($dir, \%MANIFEST_SKIP)) {
+    for my $rel ($self->_tree_files($dir, undef)) {
+        next if $self->_copy_skip($rel);
         my $file = File::Spec->catfile($dir, split m{/}, $rel);
         open my $fh, '<:raw', $file or return undef;
         my $sha = Digest::SHA->new(256);
