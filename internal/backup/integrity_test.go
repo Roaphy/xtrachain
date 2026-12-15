@@ -349,6 +349,12 @@ func TestStaleJobDoesNotBlock(t *testing.T) {
 	if err != nil || id == "" {
 		t.Fatalf("a stale job record blocked a new job: %v", err)
 	}
+	// Wait for the job to finish before the test ends: the test folder cleanup
+	// removes the jobs folder, and a job still writing its final state races it.
+	deadline := time.Now().Add(2 * time.Second)
+	for mgr.Poll() != nil && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // TestVerifyCopyIgnoresBackupRecords: real xtrabackup --copy-back does not
