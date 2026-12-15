@@ -37,11 +37,13 @@ sub require_full {
     my $dir = File::Basename::dirname($path);
     File::Path::make_path($dir) unless -d $dir;
     eval { chmod 0700, $dir };
-    sysopen my $fh, $path, O_WRONLY | O_CREAT | O_TRUNC, 0600
-        or die "cannot write $path: $!\n";
+    my $tmp = "$path.tmp.$$";
+    sysopen my $fh, $tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600
+        or die "cannot write $tmp: $!\n";
     print {$fh} ($reason || 'chain reset') . "\n";
     close $fh;
-    chmod 0600, $path;
+    chmod 0600, $tmp;
+    rename $tmp, $path or do { unlink $tmp; die "cannot write $path: $!\n" };
     return 1;
 }
 
@@ -83,11 +85,15 @@ sub save {
     my $dir = File::Basename::dirname($path);
     File::Path::make_path($dir) unless -d $dir;
     eval { chmod 0700, $dir };
-    sysopen my $fh, $path, O_WRONLY | O_CREAT | O_TRUNC, 0600
-        or die "cannot write $path: $!\n";
+    # A temporary file and a rename: an interrupted save keeps the old state
+    # instead of leaving half a JSON file that reads as no state at all.
+    my $tmp = "$path.tmp.$$";
+    sysopen my $fh, $tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600
+        or die "cannot write $tmp: $!\n";
     print {$fh} JSON::PP->new->utf8->canonical->pretty->encode($self->{data});
     close $fh;
-    chmod 0600, $path;
+    chmod 0600, $tmp;
+    rename $tmp, $path or do { unlink $tmp; die "cannot write $path: $!\n" };
     return 1;
 }
 

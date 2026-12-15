@@ -19,6 +19,8 @@ use File::Basename ();
 use File::Find ();
 use File::Path qw(make_path remove_tree);
 use File::Spec ();
+use Digest::SHA ();
+use Fcntl qw(O_RDWR O_CREAT LOCK_EX LOCK_NB LOCK_UN);
 use JSON::PP ();
 use POSIX qw(strftime mktime);
 
@@ -88,14 +90,128 @@ sub read_meta {
     return ref $data eq 'HASH' ? $data : undef;
 }
 
+# Written to a temporary file and renamed into place, so an interrupted write
+# leaves the old record (or no record) and never half a JSON file.
 sub write_meta {
     my ($self, $dir, $meta) = @_;
     make_path($dir) unless -d $dir;
     my $file = File::Spec->catfile($dir, 'manager.json');
-    open my $fh, '>', $file or die "cannot write $file: $!\n";
+    my $tmp  = "$file.tmp.$$";
+    open my $fh, '>', $tmp or die "cannot write $tmp: $!\n";
     print {$fh} JSON::PP->new->utf8->canonical->pretty->encode($meta);
-    close $fh;
+    close $fh or do { unlink $tmp; die "cannot write $tmp: $!\n" };
+    rename $tmp, $file or do { unlink $tmp; die "cannot write $file: $!\n" };
     return 1;
+}
+
+# A backup holds a directory tree that no one else can complete for us. The
+# manifest is the SHA-256 of every data file, recorded when the backup ends, so
+# a later verify or restore can prove the bytes are still the ones written.
+# Files that xtrabackup or this tool rewrites after that point are left out.
+my %MANIFEST_SKIP = map { $_ => 1 }
+    qw(manager.json xtrabackup_checkpoints xtrabackup_info xtrabackup_logfile);
+
+sub _tree_files {
+    my ($self, $dir, $skip) = @_;
+    my @paths;
+    File::Find::find(
+        {   no_chdir => 1,
+            wanted   => sub {
+                return unless -f $_;
+                my $rel = File::Spec->abs2rel($_, $dir);
+                $rel =~ tr{\\}{/};
+                return if $skip && $skip->{$rel};
+                return if $rel =~ /(?:\A|\/)\./ || $rel =~ /\.tmp\.\d+\z/;
+                push @paths, $rel;
+            },
+        },
+        $dir,
+    );
+    return sort @paths;
+}
+
+# SHA-256 over the sorted "hash size path" lines of every file under $dir.
+sub tree_digest {
+    my ($self, $dir, $skip) = @_;
+    return undef unless -d $dir;
+    my $ctx = Digest::SHA->new(256);
+    my ($files, $bytes) = (0, 0);
+    for my $rel ($self->_tree_files($dir, $skip)) {
+        my $file = File::Spec->catfile($dir, split m{/}, $rel);
+        open my $fh, '<:raw', $file or return undef;
+        my $sha = Digest::SHA->new(256);
+        $sha->addfile($fh);
+        close $fh;
+        my $size = -s $file;
+        $ctx->add($sha->hexdigest . '  ' . $size . '  ' . $rel . "\n");
+        $files++;
+        $bytes += $size;
+    }
+    return { algorithm => 'sha256', files => $files, bytes => $bytes,
+             digest => $ctx->hexdigest };
+}
+
+# The manifest of one backup: its data files only.
+sub dir_manifest {
+    my ($self, $dir) = @_;
+    return $self->tree_digest($dir, \%MANIFEST_SKIP);
+}
+
+# The files a restore has to place in the datadir, for the check after the
+# copy: the backup's own records are not part of the restored database.
+# Per-file SHA-256 and size of the data files, for the copy check after a restore.
+sub _file_hashes {
+    my ($self, $dir) = @_;
+    return undef unless -d $dir;
+    my %out;
+    for my $rel ($self->_tree_files($dir, \%MANIFEST_SKIP)) {
+        my $file = File::Spec->catfile($dir, split m{/}, $rel);
+        open my $fh, '<:raw', $file or return undef;
+        my $sha = Digest::SHA->new(256);
+        $sha->addfile($fh);
+        close $fh;
+        $out{$rel} = $sha->hexdigest . ' ' . (-s $file);
+    }
+    return \%out;
+}
+
+# Every data file of the prepared backup must be in the datadir with the same
+# hash. Extra files that were already in the datadir are not part of the check.
+sub verify_copy {
+    my ($self, $source, $datadir) = @_;
+    my $want = $self->_file_hashes($source);
+    my $got  = $self->_file_hashes($datadir);
+    return (undef, 0) unless $want && $got;
+    my @bad;
+    for my $rel (sort keys %$want) {
+        push @bad, $rel if !defined $got->{$rel} || $got->{$rel} ne $want->{$rel};
+    }
+    return (\@bad, scalar keys %$want);
+}
+
+# One lock for the backup root: two backups or a backup and a restore must
+# never work on the same chain at the same time, whether they come from the UI,
+# the scheduler or the command line.
+sub with_lock {
+    my ($self, $what, $code) = @_;
+    return $code->() if $self->run->dry_run;
+    my $root = $self->root;
+    my $path = File::Spec->catfile($root, '.lock');
+    sysopen my $fh, $path, O_RDWR | O_CREAT, 0600
+        or die "cannot open the lock file $path: $!\n";
+    unless (flock $fh, LOCK_EX | LOCK_NB) {
+        close $fh;
+        die "another backup or restore is already running; wait for it to finish\n";
+    }
+    print {$fh} "$$\n";
+    my $want = wantarray;
+    my @result;
+    my $ok = eval { @result = $code->(); 1 };
+    my $err = $@;
+    flock $fh, LOCK_UN;
+    close $fh;
+    die $err unless $ok;
+    return $want ? @result : $result[0];
 }
 
 sub read_checkpoints {
@@ -379,8 +495,14 @@ sub note_slave_info {
 
 sub take_full {
     my ($self) = @_;
+    return $self->with_lock('full backup', sub { $self->_take_full(@_) });
+}
+
+sub _take_full {
+    my ($self) = @_;
     $self->apply_password_env;
     $self->check_datadir_access;
+    $self->check_free_space($self->root, $self->config->datadir, 'full backup');
     my $cfg   = $self->config;
     my $name  = $self->_backup_name('full');
     my $stamp = substr $name, 0, 15;
@@ -419,14 +541,24 @@ sub take_full {
 
     my $full_meta = $self->record($name, $dir, 'full', $started, undef);
     $self->note_slave_info($dir, $full_meta);
+    if (($full_meta->{status} || '') ne 'ok') {
+        $self->log->error("full backup $name did not leave a complete backup; marked failed");
+        return 1;
+    }
     $self->chain_state->clear_full_required;    # a full backup starts a new chain
     return 0;
 }
 
 sub take_incremental {
     my ($self) = @_;
+    return $self->with_lock('incremental backup', sub { $self->_take_incremental(@_) });
+}
+
+sub _take_incremental {
+    my ($self) = @_;
     $self->apply_password_env;
     $self->check_datadir_access;
+    $self->check_free_space($self->root, $self->config->datadir, 'incremental backup');
     my $cfg = $self->config;
 
     if (my $why = $self->chain_state->full_required) {
@@ -479,16 +611,31 @@ sub take_incremental {
         return 1;
     }
 
+    # The increment must continue the chain it was built on. A mismatch means
+    # another backup ran in between or the data is not what we asked for: such
+    # an increment cannot be applied, so it is failed here and never offered as
+    # a restore point.
+    my $cp       = $self->read_checkpoints($dir);
+    my $expected = $tip->{checkpoints}{to_lsn};
+    my $actual   = $cp->{from_lsn};
+    if (defined $expected && defined $actual && $expected ne $actual) {
+        $self->write_meta($dir, {
+            name => $name, type => 'inc', status => 'failed', reason => 'lsn-mismatch',
+            basedir => $tip->{name}, from_lsn => $actual, to_lsn => $cp->{to_lsn},
+            started => $stamp, finished => strftime('%Y%m%d-%H%M%S', localtime),
+        });
+        $self->log->error(
+            "LSN mismatch: $tip->{name} ends at $expected but $name starts at $actual; "
+            . 'marked failed, the chain still ends at the last good backup'
+        );
+        return 1;
+    }
+
     my $meta = $self->record($name, $dir, 'inc', $started, $tip->{name});
     $self->note_slave_info($dir, $meta);
-
-    my $expected = $tip->{checkpoints}{to_lsn};
-    my $actual   = $self->read_checkpoints($dir)->{from_lsn};
-    if (defined $expected && defined $actual && $expected ne $actual) {
-        $self->log->warn(
-            "LSN mismatch: $tip->{name} ends at $expected but $name starts at $actual; "
-            . 'check that no other backup ran in between'
-        );
+    if (($meta->{status} || '') ne 'ok') {
+        $self->log->error("incremental $name did not leave a complete backup; marked failed");
+        return 1;
     }
 
     return 0;
@@ -524,6 +671,21 @@ sub record {
         my $id = $self->{encrypt_key_id};
         $id = $self->config->encrypt_key_id unless defined $id && length $id;
         $meta->{encrypt_key_id} = $id if defined $id && length $id;
+    }
+    # A backup is only ok when the tool can prove what it wrote: the checkpoints
+    # must name an end LSN, a full must hold its system tablespace, and every
+    # data file goes into the SHA-256 manifest.
+    my $ours = $self->dir_manifest($dir);
+    $meta->{manifest} = $ours if $ours;
+    if (!defined $cp->{to_lsn} || !length $cp->{to_lsn}) {
+        $meta->{status} = 'failed';
+        $meta->{reason} = 'no-checkpoints';
+    } elsif ($type eq 'full' && !$self->has_system_tablespace($dir)) {
+        $meta->{status} = 'failed';
+        $meta->{reason} = 'missing-system-tablespace';
+    } elsif (!$ours) {
+        $meta->{status} = 'failed';
+        $meta->{reason} = 'unreadable-backup';
     }
     $self->write_meta($dir, $meta);
     $self->log->info(sprintf '%s finished in %ds, %s, to_lsn %s',
@@ -586,6 +748,11 @@ sub _prepare_dirs {
 }
 
 sub prepare {
+    my ($self, $name) = @_;
+    return $self->with_lock('prepare', sub { $self->_prepare($name) });
+}
+
+sub _prepare {
     my ($self, $name) = @_;
     my $entry = $self->find($name);
     die "$name did not finish, so it has nothing to prepare\n"
@@ -695,6 +862,7 @@ sub verify {
     if (!$entry) { return $self->_verify_fail("no backup named $name"); }
 
     my @problems = $self->_chain_problems($name);
+    push @problems, $self->_checksum_problems($name) unless @problems;
     if (!@problems) {
         my $chain = $self->chain_for($name);
         $self->log->info("$name and its chain look consistent (" . scalar(@$chain) . ' backups)');
@@ -786,7 +954,41 @@ sub _verify_fail {
     return 1;
 }
 
+# Check the SHA-256 manifest of each backup in the chain against the files on
+# disk. A backup taken before manifests existed has none and is not failed for
+# that; a prepared base had its data rewritten on purpose and is skipped.
+sub _checksum_problems {
+    my ($self, $name) = @_;
+    my $chain = eval { $self->chain_for($name) };
+    return () unless $chain && @$chain;
+
+    my @problems;
+    for my $item (@$chain) {
+        my $meta = $item->{meta} || {};
+        my $manifest = $meta->{manifest};
+        next unless ref $manifest eq 'HASH';
+        next unless ($manifest->{digest} || '') =~ /\A[0-9a-f]{64}\z/;
+        next if $self->_is_prepared($item);
+
+        my $now = $self->dir_manifest($item->{dir});
+        if (!$now) {
+            push @problems, "$item->{name}: cannot read the backup files to check the checksum";
+            next;
+        }
+        if ($now->{digest} ne $manifest->{digest}
+            || (defined $manifest->{files} && $now->{files} != $manifest->{files})) {
+            push @problems, "$item->{name}: checksum mismatch (the backup is corrupt or was changed)";
+        }
+    }
+    return @problems;
+}
+
 sub prune {
+    my ($self, %opt) = @_;
+    return $self->with_lock('prune', sub { $self->_prune(%opt) });
+}
+
+sub _prune {
     my ($self, %opt) = @_;
     my $entries = $self->entries;
     if (!@$entries) {
@@ -886,6 +1088,11 @@ sub _prune_chains {
 # they are deleted first and the message says which ones.
 sub delete_backup {
     my ($self, $name) = @_;
+    return $self->with_lock('delete', sub { $self->_delete_backup($name) });
+}
+
+sub _delete_backup {
+    my ($self, $name) = @_;
     if (!defined $name || ref $name || $name !~ /\A[A-Za-z0-9._-]+\z/) {
         $self->log->error('delete needs one backup name');
         return 1;
@@ -984,6 +1191,25 @@ sub free_bytes {
     return $fields[3] * 1024;
 }
 
+# A full or incremental backup writes a whole second copy of the data. Refuse
+# to start when the target filesystem has less room than the source needs,
+# instead of failing half way with a full disk and a partial backup.
+sub check_free_space {
+    my ($self, $dest, $source, $what) = @_;
+    return 1 if $self->run->dry_run;
+    return 1 unless defined $dest && length $dest && -d $dest;
+    return 1 unless defined $source && length $source && -d $source;
+    my $needed = $self->dir_size($source);
+    return 1 unless $needed > 0;
+    my $free = $self->free_bytes($dest);
+    return 1 unless defined $free;
+    if ($free < $needed) {
+        die sprintf("not enough space for the %s: %s holds %s, only %s is free in %s\n",
+            $what, $source, human_size($needed), human_size($free), $dest);
+    }
+    return 1;
+}
+
 sub copy_tree {
     my ($self, $from, $to) = @_;
     return 1 if $self->run->dry_run;
@@ -1037,6 +1263,11 @@ sub stage_chain {
 # backup actually restorable?" check.
 sub validate {
     my ($self, $name) = @_;
+    return $self->with_lock('validate', sub { $self->_validate($name) });
+}
+
+sub _validate {
+    my ($self, $name) = @_;
     if (!defined $name || $name eq '') {
         my $latest = $self->latest_entry;
         die "no backups to validate\n" unless $latest;
@@ -1079,6 +1310,11 @@ sub validate {
 }
 
 sub restore {
+    my ($self, %opt) = @_;
+    return $self->with_lock('restore', sub { $self->_restore(%opt) });
+}
+
+sub _restore {
     my ($self, %opt) = @_;
     $self->apply_password_env;
 
@@ -1125,6 +1361,15 @@ sub restore {
 
     if ($opt{verify}) {
         return 1 if $self->verify($name) != 0;
+    }
+
+    # The files on disk must match the SHA-256 manifest the backup recorded
+    # before any of them is used.
+    my @bad = $self->_checksum_problems($name);
+    if (@bad) {
+        $self->log->error("  - $_") for @bad;
+        $self->log->error('the backup is damaged or was changed; nothing was restored');
+        return 1;
     }
 
     my $cp = $self->read_checkpoints($base->{dir});
@@ -1175,12 +1420,30 @@ sub restore {
         '--datadir=' . $datadir,
     );
 
+    if ($rc == 0 && !$self->run->dry_run) {
+        # The copy is only trusted when every file of the prepared backup is in
+        # the datadir with the same SHA-256. A short or partial copy is a failed
+        # restore, not a success.
+        my ($bad, $checked) = $self->verify_copy($source, $datadir);
+        if (!$bad) {
+            $self->log->error('could not read the restored files to verify the copy');
+            $rc = 1;
+        } elsif (@$bad) {
+            $self->log->error('the copied datadir does not match the prepared backup');
+            $self->log->error(sprintf 'SHA-256 does not match for %d of %d file(s): %s',
+                scalar(@$bad), $checked, join(', ', @$bad[0 .. ($#$bad > 4 ? 4 : $#$bad)]));
+            $rc = 1;
+        } else {
+            $self->log->info(sprintf 'copy verified: %d file(s) match the prepared backup (SHA-256)',
+                $checked);
+        }
+    }
+
     if ($rc != 0) {
         $self->log->error("copy-back failed (exit $rc)");
         $self->log->error("staged copy kept: $staged->{root}") if $staged;
         if ($kept) {
-            $self->log->error("your original datadir is untouched at $kept");
-            $self->log->error("move it back with: rm -rf '$datadir' && mv '$kept' '$datadir'");
+            $self->rollback_restore($datadir, $kept);
         }
         return 1;
     }
@@ -1550,6 +1813,30 @@ sub _check_datadir_owner {
         . ", so the restored files would stay owned by this account (exit $rc)");
     $self->log->warn('allow it in /etc/sudoers.d/xtrachain, e.g.');
     $self->log->warn('  xtrachain ALL=(root) NOPASSWD: ' . $helper . ' *');
+    return 0;
+}
+
+# Put the datadir a failed restore replaced back where it was. The preserved
+# copy is renamed back, so the host returns to the state it had before the
+# restore started.
+sub rollback_restore {
+    my ($self, $datadir, $kept) = @_;
+    return 0 if $self->run->dry_run;
+    $self->log->warn("rolling back: putting back $datadir from $kept");
+    remove_tree($datadir, { error => \my $err });
+    if ($err && @$err) {
+        for my $diag (@$err) {
+            my ($file, $message) = %$diag;
+            $self->log->error("could not remove $file: $message");
+        }
+        $self->log->error("rollback failed: the original datadir is still at $kept");
+        return 0;
+    }
+    if (rename $kept, $datadir) {
+        $self->log->info("rollback done: the original datadir is back in place");
+        return 1;
+    }
+    $self->log->error("rollback failed: move '$kept' back to '$datadir' by hand");
     return 0;
 }
 

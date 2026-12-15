@@ -48,13 +48,17 @@ sub _decode {
     return $data;
 }
 
+# Write to a temporary file and rename it over the old one, so a crash or a
+# full disk never leaves a half-written job list behind.
 sub _encode {
     my ($self, $path, $data) = @_;
-    sysopen my $fh, $path, O_WRONLY | O_CREAT | O_TRUNC, 0600
-        or die "cannot write $path: $!\n";
+    my $tmp = "$path.tmp.$$";
+    sysopen my $fh, $tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600
+        or die "cannot write $tmp: $!\n";
     print {$fh} JSON::PP->new->utf8->canonical->pretty->encode($data);
     close $fh;
-    chmod 0600, $path;
+    chmod 0600, $tmp;
+    rename $tmp, $path or do { unlink $tmp; die "cannot write $path: $!\n" };
     return 1;
 }
 
@@ -98,6 +102,11 @@ sub alive {
 sub start {
     my ($self, %job) = @_;
 
+    # A job recorded as current may have died with a server restart: reap it
+    # before refusing, so a stale record cannot block every job for good.
+    if ($self->current) {
+        $self->poll;
+    }
     if (my $cur = $self->current) {
         return (undef, "a job is already running: $cur->{kind} ($cur->{id})");
     }
