@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,10 +49,25 @@ func (s *Schedule) RequireFull(reason string) error {
 	if reason == "" {
 		reason = "chain reset"
 	}
-	if err := os.WriteFile(path, []byte(reason+"\n"), 0o600); err != nil {
+	return writeAtomic(path, []byte(reason+"\n"))
+}
+
+// writeAtomic writes a temporary file and renames it into place, so an
+// interrupted write keeps the old file instead of half a one.
+func writeAtomic(path string, body []byte) error {
+	tmp := path + ".tmp." + strconv.Itoa(os.Getpid())
+	if err := os.WriteFile(tmp, body, 0o600); err != nil {
 		return err
 	}
-	return os.Chmod(path, 0o600)
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // FullRequired returns why a full backup is needed, or "" when none is.
@@ -107,10 +123,7 @@ func (s *Schedule) Save() error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(s.File, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Chmod(s.File, 0o600)
+	return writeAtomic(s.File, raw)
 }
 
 // Mark records that a backup of this kind finished.

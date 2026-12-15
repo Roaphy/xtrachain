@@ -148,7 +148,14 @@ func (b *Backup) WriteMeta(dir string, meta map[string]any) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(file, body, 0o644); err != nil {
+	// A temporary file renamed into place: an interrupted write keeps the old
+	// record instead of leaving half a JSON file.
+	tmp := fmt.Sprintf("%s.tmp.%d", file, os.Getpid())
+	if err := os.WriteFile(tmp, body, 0o644); err != nil {
+		return fmt.Errorf("cannot write %s: %v", tmp, err)
+	}
+	if err := os.Rename(tmp, file); err != nil {
+		_ = os.Remove(tmp)
 		return fmt.Errorf("cannot write %s: %v", file, err)
 	}
 	return nil
@@ -429,6 +436,10 @@ func (b *Backup) backupName(kind string) string {
 
 // TakeFull runs a full backup. The result is the exit code the CLI returns.
 func (b *Backup) TakeFull() (int, error) {
+	return b.WithLock("full backup", b.takeFull)
+}
+
+func (b *Backup) takeFull() (int, error) {
 	b.ApplyPasswordEnv()
 	if err := b.CheckDatadirAccess(); err != nil {
 		return 1, err
@@ -442,6 +453,9 @@ func (b *Backup) TakeFull() (int, error) {
 	}
 	root, err := b.Root()
 	if err != nil {
+		return 1, err
+	}
+	if err := b.CheckFreeSpace(root, cfg.Datadir(), "full backup"); err != nil {
 		return 1, err
 	}
 	dir := filepath.Join(root, name)
@@ -490,18 +504,29 @@ func (b *Backup) TakeFull() (int, error) {
 
 	meta := b.Record(name, dir, "full", started, "")
 	b.noteSlaveInfo(dir, meta)
+	if status, _ := metaString(meta, "status"); status != "ok" {
+		b.Log.Errorf("full backup %s did not leave a complete backup; marked failed", name)
+		return 1, nil
+	}
 	b.ChainState().ClearFullRequired() // a full backup starts a new chain
 	return 0, nil
 }
 
 // TakeIncremental runs an incremental backup on the newest usable base.
 func (b *Backup) TakeIncremental() (int, error) {
+	return b.WithLock("incremental backup", b.takeIncremental)
+}
+
+func (b *Backup) takeIncremental() (int, error) {
 	b.ApplyPasswordEnv()
 	if err := b.CheckDatadirAccess(); err != nil {
 		return 1, err
 	}
 
 	cfg := b.Config
+	if err := b.CheckFreeSpace(b.Config.BackupRoot(), cfg.Datadir(), "incremental backup"); err != nil {
+		return 1, err
+	}
 
 	if why := b.ChainState().FullRequired(); why != "" {
 		return 1, fmt.Errorf("a full backup must come first (%s); the chain was reset by that restore and the datadir changed, so the old chain cannot continue — run `xtrachain full`", why)
@@ -573,14 +598,28 @@ func (b *Backup) TakeIncremental() (int, error) {
 		return 1, nil
 	}
 
+	// The increment must continue the chain it was built on. A mismatch means
+	// another backup ran in between or the data is not what was asked for: such
+	// an increment cannot be applied, so it is failed here.
+	expected := tip.Checkpoints["to_lsn"]
+	checkpoints := b.ReadCheckpoints(dir)
+	actual := checkpoints["from_lsn"]
+	if expected != "" && actual != "" && expected != actual {
+		_ = b.WriteMeta(dir, map[string]any{
+			"name": name, "type": "inc", "status": "failed", "reason": "lsn-mismatch",
+			"basedir": tip.Name, "from_lsn": actual, "to_lsn": checkpoints["to_lsn"],
+			"started": stamp, "finished": time.Now().Format("20060102-150405"),
+		})
+		b.Log.Errorf("LSN mismatch: %s ends at %s but %s starts at %s; marked failed, the chain still ends at the last good backup",
+			tip.Name, expected, name, actual)
+		return 1, nil
+	}
+
 	meta := b.Record(name, dir, "inc", started, tip.Name)
 	b.noteSlaveInfo(dir, meta)
-
-	expected := tip.Checkpoints["to_lsn"]
-	actual := b.ReadCheckpoints(dir)["from_lsn"]
-	if expected != "" && actual != "" && expected != actual {
-		b.Log.Warnf("LSN mismatch: %s ends at %s but %s starts at %s; check that no other backup ran in between",
-			tip.Name, expected, name, actual)
+	if status, _ := metaString(meta, "status"); status != "ok" {
+		b.Log.Errorf("incremental %s did not leave a complete backup; marked failed", name)
+		return 1, nil
 	}
 
 	return 0, nil
@@ -627,6 +666,23 @@ func (b *Backup) Record(name, dir, kind string, started int64, basedir string) m
 		if id != "" {
 			meta["encrypt_key_id"] = id
 		}
+	}
+	// A backup is only ok when the tool can prove what it wrote: the
+	// checkpoints must name an end LSN, a full must hold its system tablespace,
+	// and every data file goes into the SHA-256 manifest.
+	manifest, hasManifest := b.DirManifest(dir)
+	if hasManifest {
+		meta["manifest"] = manifest
+	}
+	if toLSN, _ := optional(checkpoints, "to_lsn").(string); toLSN == "" {
+		meta["status"] = "failed"
+		meta["reason"] = "no-checkpoints"
+	} else if kind == "full" && !b.HasSystemTablespace(dir) {
+		meta["status"] = "failed"
+		meta["reason"] = "missing-system-tablespace"
+	} else if !hasManifest {
+		meta["status"] = "failed"
+		meta["reason"] = "unreadable-backup"
 	}
 	_ = b.WriteMeta(dir, meta)
 
@@ -708,6 +764,10 @@ func (b *Backup) prepareArgs() ([]string, error) {
 // Prepare applies the log of a chain in place. Without a name it takes the
 // newest backup, as the command's help says.
 func (b *Backup) Prepare(name string) (int, error) {
+	return b.WithLock("prepare", func() (int, error) { return b.prepare(name) })
+}
+
+func (b *Backup) prepare(name string) (int, error) {
 	if name == "" {
 		latest := b.LatestEntry()
 		if latest == nil {
@@ -970,6 +1030,9 @@ func (b *Backup) Verify(name string) (int, error) {
 		b.Log.Error(err.Error())
 		return 1, nil
 	}
+	if len(problems) == 0 {
+		problems = append(problems, b.ChecksumProblems(name)...)
+	}
 	prepared := isPrepared(chain[0])
 
 	if len(problems) == 0 {
@@ -991,6 +1054,10 @@ func (b *Backup) Verify(name string) (int, error) {
 
 // Prune deletes chains beyond the retention policy.
 func (b *Backup) Prune(keep int64, hasKeep bool) (int, error) {
+	return b.WithLock("prune", func() (int, error) { return b.prune(keep, hasKeep) })
+}
+
+func (b *Backup) prune(keep int64, hasKeep bool) (int, error) {
 	entries, err := b.Entries()
 	if err != nil {
 		return 1, err
@@ -1101,6 +1168,10 @@ func (b *Backup) pruneChains(entries []*Entry) [][]*Entry {
 // DeleteBackup deletes one backup directory. A backup a later incremental was
 // taken from is refused: removing it would leave those increments with no base.
 func (b *Backup) DeleteBackup(name string) (int, error) {
+	return b.WithLock("delete", func() (int, error) { return b.deleteBackup(name) })
+}
+
+func (b *Backup) deleteBackup(name string) (int, error) {
 	if name == "" || !safeNamePattern.MatchString(name) {
 		b.Log.Error("delete needs one backup name")
 		return 1, nil
@@ -1297,6 +1368,10 @@ func (b *Backup) StageChain(name string) (*Staged, error) {
 
 // Validate prepares a staged copy and proves it applies cleanly.
 func (b *Backup) Validate(name string) (int, error) {
+	return b.WithLock("validate", func() (int, error) { return b.validate(name) })
+}
+
+func (b *Backup) validate(name string) (int, error) {
 	if name == "" {
 		latest := b.LatestEntry()
 		if latest == nil {
@@ -1387,6 +1462,10 @@ type RestoreOptions struct {
 
 // Restore copies a prepared chain back into a datadir.
 func (b *Backup) Restore(opts RestoreOptions) (int, error) {
+	return b.WithLock("restore", func() (int, error) { return b.restore(opts) })
+}
+
+func (b *Backup) restore(opts RestoreOptions) (int, error) {
 	b.ApplyPasswordEnv()
 
 	name := opts.Backup
@@ -1463,6 +1542,16 @@ func (b *Backup) Restore(opts RestoreOptions) (int, error) {
 		}
 	}
 
+	// The files on disk must match the SHA-256 manifest the backup recorded
+	// before any of them is used.
+	if bad := b.ChecksumProblems(name); len(bad) > 0 {
+		for _, problem := range bad {
+			b.Log.Errorf("  - %s", problem)
+		}
+		b.Log.Error("the backup is damaged or was changed; nothing was restored")
+		return 1, nil
+	}
+
 	checkpoints := b.ReadCheckpoints(base.Dir)
 	alreadyPrepared := strings.Contains(checkpoints["backup_type"], "prepared")
 
@@ -1526,14 +1615,34 @@ func (b *Backup) Restore(opts RestoreOptions) (int, error) {
 		"--datadir="+datadir,
 	)
 
+	if rc == 0 && !b.Run.DryRun {
+		// The copy is only trusted when every file of the prepared backup is in
+		// the datadir with the same SHA-256. A short or partial copy is a failed
+		// restore, not a success.
+		bad, checked, ok := b.VerifyCopy(source, datadir)
+		if !ok {
+			b.Log.Error("could not read the restored files to verify the copy")
+			rc = 1
+		} else if len(bad) > 0 {
+			shown := bad
+			if len(shown) > 5 {
+				shown = shown[:5]
+			}
+			b.Log.Error("the copied datadir does not match the prepared backup")
+			b.Log.Errorf("SHA-256 does not match for %d of %d file(s): %s", len(bad), checked, strings.Join(shown, ", "))
+			rc = 1
+		} else {
+			b.Log.Infof("copy verified: %d file(s) match the prepared backup (SHA-256)", checked)
+		}
+	}
+
 	if rc != 0 {
 		b.Log.Errorf("copy-back failed (exit %d)", rc)
 		if staged != nil {
 			b.Log.Errorf("staged copy kept: %s", staged.Root)
 		}
 		if kept != "" {
-			b.Log.Errorf("your original datadir is untouched at %s", kept)
-			b.Log.Errorf("move it back with: rm -rf '%s' && mv '%s' '%s'", datadir, kept, datadir)
+			b.RollbackRestore(datadir, kept)
 		}
 		return 1, nil
 	}

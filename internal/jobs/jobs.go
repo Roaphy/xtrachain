@@ -72,10 +72,18 @@ func (m *Manager) encode(path string, data any) error {
 		return err
 	}
 	body = append(body, '\n')
-	if err := os.WriteFile(path, body, 0o600); err != nil {
+	// A temporary file renamed into place, so a crash or a full disk never
+	// leaves half-written job state behind.
+	tmp := fmt.Sprintf("%s.tmp.%d", path, os.Getpid())
+	if err := os.WriteFile(tmp, body, 0o600); err != nil {
+		return fmt.Errorf("cannot write %s: %w", tmp, err)
+	}
+	_ = os.Chmod(tmp, 0o600)
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
 		return fmt.Errorf("cannot write %s: %w", path, err)
 	}
-	return os.Chmod(path, 0o600)
+	return nil
 }
 
 func (m *Manager) load() {
@@ -154,6 +162,12 @@ func (m *Manager) Start(kind, label string, code func(ctx context.Context, out *
 	}
 
 	m.mu.Lock()
+	// A job recorded as current may be left over from a previous process: it
+	// cannot block every new job for good.
+	if m.current != nil && !m.owned {
+		m.current = nil
+		m.saveCurrent()
+	}
 	if m.current != nil {
 		id, _ := m.current["id"].(string)
 		runningKind, _ := m.current["kind"].(string)
