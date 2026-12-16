@@ -119,7 +119,7 @@ GitHub runs these automated checks on the repository:
 
 | Control | What it does | When it runs |
 | --- | --- | --- |
-| CodeQL code scanning | Finds code security issues and uploads SARIF to Code Scanning | Push, pull request and weekly schedule |
+| CodeQL code scanning | Runs the pinned advanced workflow in `.github/workflows/codeql.yml`, finds code security issues and uploads SARIF to Code Scanning | Push, pull request and weekly schedule |
 | CodeQL Code Quality | Finds maintainability and quality issues | Push, pull request and weekly schedule |
 | OSV-Scanner | Scans Go module dependencies, uploads SARIF to Code Scanning, and fails a pull request that adds a new vulnerability | Push to `main`, pull requests and weekly schedule |
 | OSSF Scorecard | Checks repository security practices, publishes results and uploads SARIF | Push to `main`, weekly schedule and branch protection changes |
@@ -130,6 +130,10 @@ Repository settings also enable the dependency graph, Dependabot alerts and
 security updates, private vulnerability reporting, and secret scanning push
 protection. Non-provider secret patterns and validity checks need GitHub Secret
 Protection on an organization-owned repository, so they stay disabled here.
+
+The Go code includes a native fuzz target (`FuzzCleanPath` in
+`internal/config`) for path cleaning checks. Run a short fuzz session with
+`go test -fuzz=FuzzCleanPath -fuzztime=30s ./internal/config`.
 
 All workflow actions are pinned to full commit SHAs with version comments.
 Workflows use read-only default permissions, and write permissions apply only
