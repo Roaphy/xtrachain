@@ -45,13 +45,11 @@ xtrachain restore --at '2026-12-04 20:30' -d /var/lib/mysql-restore
 
 ## Requirements
 
-- x86_64 Linux
-- RHEL, Rocky Linux, AlmaLinux or Oracle Linux 8 or 9
-- Debian 12 or newer, or Ubuntu 22.04 or newer (amd64 package)
-- Percona XtraBackup 8.0 or 8.4 on MySQL, or `mariadb-backup` on MariaDB
-- MySQL or Percona Server 8.0/8.4, or MariaDB 10.x/11.x, on the same host
+- Linux x86_64: RHEL, Rocky Linux, AlmaLinux or Oracle Linux 8/9; Debian 12+ or Ubuntu 22.04+.
+- MySQL or Percona Server 8.0/8.4, or MariaDB 10.x/11.x.
+- Percona XtraBackup 8.0/8.4, or `mariadb-backup` for MariaDB.
 - Disk for the backup root, plus free space in `stage_root` (default
-  `backup_root/.stage`) at least the size of the largest chain
+  `backup_root/.stage`) for the largest chain.
 
 ---
 
