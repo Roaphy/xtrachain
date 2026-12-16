@@ -10,6 +10,8 @@ that GitHub release, with the packages attached there. Older releases are on the
 - **Automatic tool detection.** The new default `xtrabackup_bin: "auto"` finds MariaDB from the data directory and uses `mariadb-backup` on MariaDB or `xtrabackup` on MySQL. Each backup records the tool that made it.
 - **MariaDB compression and encryption.** MariaDB backups use QuickLZ compression and are encrypted by xtrachain itself, since `mariadb-backup` has no AES option.
 - **MariaDB README steps**, including install of `mariadb-backup` and `qpress`, and MariaDB backup grants with `BINLOG MONITOR`.
+- **Hardening from code scans.** The command runner rejects unsafe executable names. Configured paths are cleaned and normalized. The UI login cache uses a keyed HMAC instead of a plain SHA-256 hash. Key and lock file close errors are handled, and UI port values above 65535 are rejected.
+- **GitHub security setup.** Dependabot alerts, security updates and version updates are enabled. Secret scanning and push protection are on. CodeQL code scanning and Code Quality run on the repository, and GitHub Actions tokens are read-only.
 
 ## 0.4.0 — 2026-12-16
 
