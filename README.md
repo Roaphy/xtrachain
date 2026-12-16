@@ -673,11 +673,6 @@ directory (`/usr/bin/xtrachain`, `/opt/xtrachain`,
 
 ---
 
-## Changelog
-
-[CHANGELOG.md](CHANGELOG.md) lists what changed in each release. The
-[releases page](https://github.com/Roaphy/xtrachain/releases) has the packages.
-
 ## Security
 
 How to report a problem privately is in [SECURITY.md](SECURITY.md).
