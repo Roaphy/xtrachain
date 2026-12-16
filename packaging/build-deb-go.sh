@@ -47,6 +47,7 @@ install -m 0640 xtrabackup.example.json \
 install -m 0440 packaging/debian/sudoers \
     "$stage/etc/sudoers.d/xtrachain"
 install -m 0644 README.md "$stage/usr/share/doc/$name/README.md"
+install -m 0644 CHANGELOG.md "$stage/usr/share/doc/$name/CHANGELOG.md"
 install -m 0644 LICENSE   "$stage/usr/share/doc/$name/copyright"
 
 # --------------------------------------------------------------- metadata ---

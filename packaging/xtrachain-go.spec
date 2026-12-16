@@ -134,6 +134,7 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %files
 %license LICENSE
 %doc README.md
+%doc CHANGELOG.md
 %doc xtrabackup.example.json
 %dir %attr(0750,xtrachain,xtrachain) %{_sysconfdir}/xtrachain
 %config(noreplace) %attr(0640,xtrachain,xtrachain) %{_sysconfdir}/xtrachain/xtrachain.json
