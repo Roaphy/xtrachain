@@ -598,3 +598,20 @@ func readJSON(t *testing.T, path string) map[string]any {
 	}
 	return data
 }
+
+func TestCleanPath(t *testing.T) {
+	cases := map[string]string{
+		"":              "",
+		"/var/backups/": "/var/backups",
+		"/var//backups": "/var/backups",
+		"a//b/":         "a/b",
+		".":             ".",
+		"../x":          "../x",
+		"/a/../b":       "/b",
+	}
+	for input, want := range cases {
+		if got := CleanPath(input); got != want {
+			t.Errorf("CleanPath(%q) = %q, want %q", input, got, want)
+		}
+	}
+}

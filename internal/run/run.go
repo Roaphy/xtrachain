@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"syscall"
 
@@ -38,6 +39,11 @@ func (r *Runner) out() io.Writer {
 }
 
 const safeChars = "_@%+=:,.\\/-"
+
+// commandNamePattern limits the executable path to plain path characters.
+// Arguments never pass through a shell, but the program name itself must not
+// be an arbitrary string.
+var commandNamePattern = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,.\\/-]+$`)
 
 // QuoteArg renders one argument the way a shell would need it, for the log.
 func QuoteArg(arg string) string {
@@ -142,6 +148,10 @@ func scan(pipe *os.File, keep func(string)) {
 // start launches the command with both streams on one pipe. The status is
 // non-zero only when the command could not be started at all.
 func (r *Runner) start(argv []string) (*os.File, *exec.Cmd, int) {
+	if len(argv) == 0 || !commandNamePattern.MatchString(argv[0]) {
+		r.Log.Errorf("refusing to run a command with an unsafe name: %q", argv[0])
+		return nil, nil, 255
+	}
 	read, write, err := os.Pipe()
 	if err != nil {
 		r.Log.Errorf("could not run %s: %v", argv[0], err)

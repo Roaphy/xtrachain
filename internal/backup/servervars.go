@@ -30,32 +30,37 @@ func (b *Backup) ServerVariables() (ServerVars, bool) {
 }
 
 func (b *Backup) queryServerVariables() (ServerVars, bool) {
-	client, err := exec.LookPath("mysql")
-	if err != nil {
-		client, err = exec.LookPath("mariadb")
-	}
-	if err != nil {
-		return ServerVars{}, false
+	client := "mysql"
+	if _, err := exec.LookPath("mysql"); err != nil {
+		if _, err := exec.LookPath("mariadb"); err != nil {
+			return ServerVars{}, false
+		}
+		client = "mariadb"
 	}
 
 	cfg := b.Config
 	b.ApplyPasswordEnv()
 
 	// Build the connection by hand: b.Socket and b.Datadir read this answer.
-	argv := []string{client}
+	args := []string{}
 	if file := cfg.DefaultsFile(); file != "" && isFile(file) {
-		argv = append(argv, "--defaults-file="+file)
+		args = append(args, "--defaults-file="+file)
 	}
 	if socket := cfg.Socket(); socket != "" {
-		argv = append(argv, "--socket="+socket)
+		args = append(args, "--socket="+socket)
 	}
 	if user := cfg.User(); user != "" {
-		argv = append(argv, "--user="+user)
+		args = append(args, "--user="+user)
 	}
-	argv = append(argv, "--batch", "--skip-column-names", "-e",
+	args = append(args, "--batch", "--skip-column-names", "-e",
 		"SHOW VARIABLES WHERE Variable_name IN ('datadir', 'socket')")
 
-	cmd := exec.Command(argv[0], argv[1:]...)
+	var cmd *exec.Cmd
+	if client == "mariadb" {
+		cmd = exec.Command("mariadb", args...)
+	} else {
+		cmd = exec.Command("mysql", args...)
+	}
 	cmd.Env = os.Environ()
 	output, err := cmd.Output()
 	if err != nil {

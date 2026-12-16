@@ -1,6 +1,7 @@
 package run
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -130,4 +131,13 @@ func readString(t *testing.T, path string) string {
 		t.Fatalf("cannot read %s: %v", path, err)
 	}
 	return string(body)
+}
+
+func TestRunRejectsUnsafeCommandName(t *testing.T) {
+	logger := log.New("", false)
+	logger.SetOutput(io.Discard, io.Discard)
+	runner := &Runner{Log: logger}
+	if rc := runner.Run("bad name;touch /tmp/xtrachain-should-not-exist"); rc != 255 {
+		t.Fatalf("unsafe command name exited %d, want 255", rc)
+	}
 }

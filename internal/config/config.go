@@ -531,7 +531,7 @@ func (c *Config) UI() UISettings {
 	if bind, ok := block["bind"].(string); ok && bind != "" {
 		settings.Bind = bind
 	}
-	if port, ok := wholeNumber(block["port"]); ok && port > 0 {
+	if port, ok := wholeNumber(block["port"]); ok && port > 0 && port <= 65535 {
 		settings.Port = int(port)
 	}
 	// On by default: the UI can restore over a live datadir, so it is not a

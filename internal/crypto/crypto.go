@@ -77,11 +77,18 @@ func EnsureKey(file string) error {
 	if err != nil {
 		return fmt.Errorf("cannot write %s: %w", file, err)
 	}
-	defer fh.Close()
 	if _, err := fh.WriteString(base64.StdEncoding.EncodeToString(buf) + "\n"); err != nil {
+		_ = fh.Close()
 		return err
 	}
-	return fh.Chmod(0o600)
+	if err := fh.Chmod(0o600); err != nil {
+		_ = fh.Close()
+		return err
+	}
+	if err := fh.Close(); err != nil {
+		return fmt.Errorf("cannot close %s: %w", file, err)
+	}
+	return nil
 }
 
 func Encrypt(plain, keyfile string) (string, error) { return crypt(nil, plain, keyfile) }

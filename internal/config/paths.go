@@ -44,7 +44,7 @@ func (c *Config) SocketSet() bool { return c.str("socket") != "" }
 // so a my.cnf with socket=/data/mysql/mysql.sock is honoured without repeating
 // it. [mysqld] wins over [client], matching how the server reads the file.
 func (c *Config) socketFromDefaults() string {
-	file := c.DefaultsFile()
+	file := CleanPath(c.DefaultsFile())
 	if file == "" || !isFile(file) {
 		return ""
 	}
@@ -117,9 +117,23 @@ func CleanPath(path string) string {
 	if path == "" {
 		return path
 	}
-	clean := filepath.Clean(path)
-	if len(clean) > 1 && strings.HasSuffix(clean, string(filepath.Separator)) {
-		clean = strings.TrimRight(clean, string(filepath.Separator))
+	// Keep a leading ".." for relative paths: filepath.Clean would remove it
+	// when the path is rooted. Normal configured paths are absolute.
+	if path == ".." || strings.HasPrefix(path, "../") || strings.HasPrefix(path, `..\`) {
+		return filepath.Clean(path)
+	}
+	// Rooting the path before Clean makes the result safe against traversal
+	// and normalizes doubled separators and trailing slashes in one step.
+	clean := filepath.Clean("/" + path)
+	if filepath.IsAbs(path) {
+		if filepath.VolumeName(path) != "" {
+			return filepath.Clean(path)
+		}
+		return clean
+	}
+	clean = strings.TrimLeft(clean, `/\`)
+	if clean == "" {
+		return "."
 	}
 	return clean
 }
@@ -129,6 +143,7 @@ func CleanPath(path string) string {
 // empty directory and a default admin/admin login. The copy leaves the old
 // directory in place, so a config that then fails to save can be put back.
 func CopyState(from, to string) error {
+	from, to = CleanPath(from), CleanPath(to)
 	if from == "" || to == "" {
 		return errors.New("both state directories are required")
 	}
@@ -159,6 +174,7 @@ func CopyState(from, to string) error {
 
 // RemoveState deletes a state directory and everything in it.
 func RemoveState(dir string) error {
+	dir = CleanPath(dir)
 	if dir == "" || !exists(dir) {
 		return nil
 	}

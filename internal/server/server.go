@@ -5,6 +5,8 @@ package server
 
 import (
 	"context"
+	"crypto/hmac"
+	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -217,6 +219,7 @@ func (s *Server) ResolvedSocket() string {
 // restore ownership field.
 func datadirOwner(dir string) string {
 	fallback := "mysql:mysql"
+	dir = config.CleanPath(dir)
 	if dir == "" {
 		return fallback
 	}
@@ -447,11 +450,24 @@ func safeEqual(a, b string) bool {
 	return diff == 0
 }
 
-// authCacheKey is what the login cache is keyed by: a hash, so the cache never
-// keeps the typed password in memory.
+// authCacheSecret is a per-process random key for the login cache. A keyed MAC
+// keeps the typed password out of memory without using a bare fast hash on it.
+var authCacheSecret = func() []byte {
+	key := make([]byte, 32)
+	if _, err := cryptorand.Read(key); err != nil {
+		panic("cannot create the login cache key: " + err.Error())
+	}
+	return key
+}()
+
+// authCacheKey is what the login cache is keyed by: a keyed digest, so the
+// cache never keeps the typed password in memory.
 func authCacheKey(user, password string) string {
-	sum := sha256.Sum256([]byte(user + "\x00" + password))
-	return string(sum[:])
+	mac := hmac.New(sha256.New, authCacheSecret)
+	mac.Write([]byte(user))
+	mac.Write([]byte{0})
+	mac.Write([]byte(password))
+	return string(mac.Sum(nil))
 }
 
 // clientIP is the network address a sign-in came from. X-Forwarded-For is not

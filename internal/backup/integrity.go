@@ -228,13 +228,17 @@ func (b *Backup) WithLock(what string, fn func() (int, error)) (int, error) {
 	if err != nil {
 		return 1, fmt.Errorf("cannot open the lock file %s: %v", path, err)
 	}
-	defer fh.Close()
 	if err := syscall.Flock(int(fh.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = fh.Close()
 		return 1, errors.New("another backup or restore is already running; wait for it to finish")
 	}
-	defer func() { _ = syscall.Flock(int(fh.Fd()), syscall.LOCK_UN) }()
 	_, _ = fh.WriteString(fmt.Sprintf("%d\n", os.Getpid()))
-	return fn()
+	rc, runErr := fn()
+	_ = syscall.Flock(int(fh.Fd()), syscall.LOCK_UN)
+	if closeErr := fh.Close(); runErr == nil && closeErr != nil {
+		runErr = fmt.Errorf("cannot close the lock file %s: %v", path, closeErr)
+	}
+	return rc, runErr
 }
 
 // CheckFreeSpace refuses to start a backup when the target filesystem has less
