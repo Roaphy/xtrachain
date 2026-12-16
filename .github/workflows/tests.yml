@@ -1,5 +1,8 @@
 name: tests
 
+permissions:
+  contents: read
+
 # Runs on every commit pushed to any branch, and on every pull request, so a
 # change to the backup or restore path cannot land untested.
 on:

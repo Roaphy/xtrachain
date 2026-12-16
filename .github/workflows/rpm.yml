@@ -1,5 +1,8 @@
 name: rpm
 
+permissions:
+  contents: read
+
 # Builds the noarch RPM on every commit, so a release is one download away and
 # a broken spec or missing file cannot land unnoticed. The package is pure
 # perl, so the same spec builds for EL8 and EL9; each release is built inside
