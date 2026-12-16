@@ -208,10 +208,8 @@ install -d -o xtrachain -g mysql -m 0750 /data/backups/mysql
 
 **Datadir permissions**
 
-No change is needed on a normal host. The package creates the `xtrachain`
-account, adds it to the `mysql` group, and creates `/var/backups/mysql` and
-`/var/log/xtrachain`. It does not touch your datadir. A datadir that is `750`
-and owned by `mysql:mysql` is readable as it is.
+No change is needed on a normal host. The package does not touch your datadir.
+A datadir that is `750` and owned by `mysql:mysql` is readable as it is.
 
 Run this only if the datadir is `700`, owned by someone else, or a backup
 failed with a datadir error:
@@ -573,8 +571,7 @@ sudo XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 | `/etc/xtrachain/xtrachain-backup.key` | `xtrachain:xtrachain` | `600` |
 | restored datadir | `mysql:mysql` | `750` |
 
-The staging copy needs room for one full chain. On SELinux hosts, label the
-backup root:
+On SELinux hosts, label the backup root:
 
 ```bash
 sudo semanage fcontext -a -t mysqld_db_t "/var/backups/mysql(/.*)?"
@@ -649,8 +646,8 @@ MFA, central logging, key management and patching stay with the operator.
 ### Reporting a security issue
 
 Do not open a public issue. Report the problem privately through GitHub, as
-described in [SECURITY.md](SECURITY.md). [SECURITY.md](SECURITY.md) also has
-the full list of controls and the deployment checklist.
+[SECURITY.md](SECURITY.md) describes. That file also lists all controls and the
+deployment checklist.
 
 ---
 
