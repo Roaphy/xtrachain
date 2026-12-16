@@ -6,9 +6,7 @@ that GitHub release, with the packages attached there. Older releases are on the
 
 ## 0.4.0 — 2026-12-16
 
-The first official release of the single static binary. It replaces the Perl
-program with the same commands, web UI and config file, and ships as an x86_64
-RPM for RHEL 8 and 9 and an amd64 `.deb` for Debian and Ubuntu.
+The first official release of the single static binary replaces the Perl program with the same commands, web UI and config file, and ships as an x86_64 RPM for RHEL 8 and 9 and an amd64 `.deb` for Debian and Ubuntu.
 
 ### Security
 
