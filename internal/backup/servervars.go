@@ -3,6 +3,7 @@ package backup
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/Roaphy/xtrachain/internal/config"
@@ -76,6 +77,9 @@ func (b *Backup) queryServerVariables() (ServerVars, bool) {
 		switch strings.ToLower(fields[0]) {
 		case "datadir":
 			vars.Datadir = config.CleanPath(fields[1])
+			if len(vars.Datadir) > 0 && vars.Datadir[0] == '/' {
+				vars.Datadir = filepath.Clean("/" + vars.Datadir)
+			}
 		case "socket":
 			vars.Socket = fields[1]
 		}

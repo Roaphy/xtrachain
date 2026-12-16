@@ -115,13 +115,21 @@ func New(data map[string]any, path string) (*Config, error) {
 	for _, key := range []string{"backup_root", "datadir", "defaults_file", "log_file",
 		"socket", "encrypt_key_file", "password_key_file", "stage_root", "state_dir"} {
 		if value, ok := data[key].(string); ok && value != "" {
-			data[key] = CleanPath(value)
+			if strings.HasPrefix(value, "/") {
+				data[key] = filepath.Clean("/" + value)
+			} else {
+				data[key] = CleanPath(value)
+			}
 		}
 	}
 	if roots, ok := data["restore_roots"].([]any); ok {
 		for i, value := range roots {
 			if root, ok := value.(string); ok && root != "" {
-				roots[i] = CleanPath(root)
+				if strings.HasPrefix(root, "/") {
+					roots[i] = filepath.Clean("/" + root)
+				} else {
+					roots[i] = CleanPath(root)
+				}
 			}
 		}
 	}

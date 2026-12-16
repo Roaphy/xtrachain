@@ -143,7 +143,16 @@ func CleanPath(path string) string {
 // empty directory and a default admin/admin login. The copy leaves the old
 // directory in place, so a config that then fails to save can be put back.
 func CopyState(from, to string) error {
-	from, to = CleanPath(from), CleanPath(to)
+	if strings.HasPrefix(from, "/") {
+		from = filepath.Clean("/" + from)
+	} else {
+		from = CleanPath(from)
+	}
+	if strings.HasPrefix(to, "/") {
+		to = filepath.Clean("/" + to)
+	} else {
+		to = CleanPath(to)
+	}
 	if from == "" || to == "" {
 		return errors.New("both state directories are required")
 	}
@@ -174,7 +183,11 @@ func CopyState(from, to string) error {
 
 // RemoveState deletes a state directory and everything in it.
 func RemoveState(dir string) error {
-	dir = CleanPath(dir)
+	if strings.HasPrefix(dir, "/") {
+		dir = filepath.Clean("/" + dir)
+	} else {
+		dir = CleanPath(dir)
+	}
 	if dir == "" || !exists(dir) {
 		return nil
 	}

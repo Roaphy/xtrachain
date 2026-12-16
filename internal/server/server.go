@@ -219,7 +219,11 @@ func (s *Server) ResolvedSocket() string {
 // restore ownership field.
 func datadirOwner(dir string) string {
 	fallback := "mysql:mysql"
-	dir = config.CleanPath(dir)
+	if len(dir) > 0 && dir[0] == '/' {
+		dir = filepath.Clean("/" + dir)
+	} else {
+		dir = config.CleanPath(dir)
+	}
 	if dir == "" {
 		return fallback
 	}
