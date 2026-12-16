@@ -6,40 +6,56 @@ that GitHub release, with the packages attached there. Older releases are on the
 
 ## 0.4.0 — 2026-12-16
 
-The first official release of the single static binary replaces the Perl program with the same commands, web UI and config file, and ships as an x86_64 RPM for RHEL 8 and 9 and an amd64 `.deb` for Debian and Ubuntu.
+The same xtrachain as 0.3.2, shipped as one static binary in place of the Perl program.
+
+- **One static binary for x86_64 Linux** in place of the Perl program.
+- **The same commands, web UI and config file** as 0.3.2.
+- **The same package name**, so an upgrade keeps the config, keys, UI password and backups.
+- **x86_64 RPMs for RHEL 8 and 9, and an amd64 `.deb`** for Debian and Ubuntu.
+
+## 0.3.2 — 2026-12-13
 
 ### Security
 
-- **Signing out is a POST.** `GET /logout` answers `405`.
-- **The panel page and its script need a session.** Only the sign-in files stay public.
-- **A lockout answer no longer counts down in public.** It gives the wait in a `Retry-After` header.
-- **The session cookie gets `Secure` behind a TLS proxy on this host**, and every answer carries `Permissions-Policy`.
-- **The validate API checks the backup name** with the same rule as delete.
+- **Signing out is a POST.** A link or an image on another page can no longer end the session.
+- **The panel page and its script need a session.** The panel files answer `401` without one; only the sign-in files stay public.
+- **A lockout answer no longer counts down in public.** It says "try again later" and gives the wait in a `Retry-After` header.
+- **The session cookie gets `Secure` behind a TLS proxy on this host**, and every answer carries `Permissions-Policy`. HSTS follows HTTPS.
+- **The backup-name check uses the same rule as delete**, so a path never reaches a job.
 - **The state answer no longer gives the config path**, and the password key file is a name, not a path.
+- **The web pages no longer carry inline CSS or JavaScript.** They load separate files, and the CSP allows no inline code.
+- **The password rule is stricter, and a session now ends after 30 idle minutes.** A new password needs 12 characters, upper and lower case, a digit and a symbol, no three equal characters, no run like `abc` or `123`, no user name and no common word. A password change ends the other sessions, the auth cache keeps only a hash, and the server refuses a no-auth UI on a public bind.
+- **A stored auth token is kept as a SHA-256 hash.** A plaintext token in an old config is hashed and removed on load.
+- **Login lockouts survive a restart and resist many addresses.** Failures are saved in a file in the state directory: five from one address lock it for an hour, and thirty from any addresses in ten minutes lock every address for a minute.
+- **Backup keys can be rotated without breaking old backups.** Each backup records a key id, and `xtrachain rotate-key` keeps the old key in a folder next to the key file before it writes a new one.
+
+### Reliability
+
+- **A backup is ready only when its files are hashed and checked.** Each backup records a SHA-256 hash of its data, and verify, validate and restore compare it with the files on disk and refuse a backup that changed or lost a file.
+- **A backup that ends without checkpoints is marked failed.** A run that exits cleanly but leaves no end position, or a full backup without its system tablespace, is no longer shown as `ok`.
+- **A restore is checked after the copy.** Every data file of the prepared backup must be in the data directory with the same hash; a short or broken copy fails the restore.
+- **A failed restore puts the old data directory back.** If the copy fails or does not match, the data directory kept before the restore is moved back in place.
+- **Only one backup or restore runs at a time.** A second one is refused with a clear message, so two jobs cannot work on the same chain.
+- **A backup checks for free space before it starts.** It refuses to run when the target has less room than the data directory needs.
+- **An incremental backup that does not continue its chain is marked failed.** Before, it only logged a warning and stayed `ok`.
+- **Job and schedule state is written safely.** State files go to a temporary file and are renamed, so a crash cannot leave half a file, and a job record left by a dead process no longer blocks new jobs.
 
 ### Added
 
-- **The official build is one static binary for x86_64 Linux**, with the same commands, web UI and config file.
-- **`validate` on the command line**, with the stage, prepare and prove steps.
-- **Replica backups** get `--slave-info --safe-slave-backup`, with `replica` set to `auto`, `on` or `off`.
-- **A Duration column on every backup row**: the exact time a finished backup took, or the time so far for one being written.
+- **The Activity page, `validate` on the command line, the replica setting and the chain rules are in this release.**
+- **A Duration column on every backup row**: the exact time a finished backup took, the time so far for one still being written, and `—` for a backup from before timings were recorded.
 - **A CHANGELOG**, this file, and a `SECURITY.md`.
 
 ### Changed
 
-- **The README shows the web UI** and says what the tool is for and what it is not.
-- **The header pill says `local only`** and the beta notice is gone.
+- **The README shows the web UI** and says what the tool is for and what it is not: a status line, why the chain bookkeeping is worth automating, who should not use it, and how much space the staging folder needs.
+- **The MariaDB grant block is gone.** Percona XtraBackup 8.0 refuses a MariaDB server, so the README promised something the binary cannot do.
 
 ### Fixed
 
-- **A backup checks the datadir before it starts** and names the unreadable path.
-- **A failed or cancelled full backup no longer stops the chain.**
-- **The chain and prune follow `basedir`**, not the order of backup names.
-- **Delete follows the chain, not the name order.**
-- **`verify` accepts a prepared chain**, and `validate` proves the prepared copy ends at the newest backup.
-- **Changing the UI password needs the current password.**
-- **The MariaDB grant block is gone** from the README, because XtraBackup 8.0 refuses a MariaDB server.
-- **The suite no longer needs a writable `/var/log`.**
+- **An upgrade stops the old service before its files are replaced**, so the new process can bind the port instead of failing with "address already in use".
+- **A backup now checks the datadir before it starts.** If the account that runs xtrabackup cannot read or search a path, the backup stops at once and names the path. A restore with a bad ACL no longer leaves a partial backup and an InnoDB error that does not name the cause.
+- **The suite no longer needs a writable log folder**, which made one test fail on a non-root CI runner and turned the tests workflow red.
 
 ## 0.3.1 — 2026-12-07
 
