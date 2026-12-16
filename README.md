@@ -6,13 +6,14 @@
 [![latest release](https://img.shields.io/github/v/release/Roaphy/xtrachain)](https://github.com/Roaphy/xtrachain/releases/latest)
 [![licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
-Backup chain manager for Percona XtraBackup and MariaDB Backup on RHEL 8/9,
-Debian and Ubuntu. One full backup plus any number of incrementals, a scheduler,
-a local web UI and a CLI. One static binary for x86_64 Linux: no runtime, no
-extra packages, no Node and no build step at run time.
+xtrachain is a backup chain manager for Percona XtraBackup and MariaDB Backup
+on RHEL 8/9, Debian 12+ and Ubuntu 22.04+. It manages one full backup plus any
+number of incremental backups, with a scheduler, a local web UI and a CLI. It
+is one static Go binary for x86_64 Linux, with no language runtime, no Node.js
+and no build step at run time.
 
 XtraBackup takes good backups, but it leaves the bookkeeping to you: which
-increments belong to which full, when the log must be applied, and whether the
+increments belong to which full backup, when to apply the log, and whether the
 result can be restored. xtrachain keeps that chain, validates it on a copy so
 live backups are never touched, and restores by backup name or by point in
 time. It runs on the database host and writes backups to a local filesystem or
@@ -26,6 +27,21 @@ xtrachain full                             # full backup
 xtrachain restore --at '2026-12-04 20:30' -d /var/lib/mysql-restore
 ```
 
+## Contents
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [Install](#install)
+- [Service account and sudo](#service-account-and-sudo)
+- [Using the UI](#using-the-ui)
+- [Compression and encryption](#compression-and-encryption)
+- [CLI](#cli)
+- [Configuration reference](#configuration-reference)
+- [Files and permissions](#files-and-permissions)
+- [Upgrade](#upgrade)
+- [Security and reliability](#security-and-reliability)
+- [Licence](#licence)
+
 ## Features
 
 - **Full and incremental backups** on MySQL and MariaDB. xtrachain checks the
@@ -38,27 +54,25 @@ xtrachain restore --at '2026-12-04 20:30' -d /var/lib/mysql-restore
 - **Delete** one backup from its row, only when no later backup builds on it.
 - **Retention** by count and by age.
 - Optional compression (`zstd`, `lz4`) and AES encryption (`AES128`, `AES192`,
-  `AES256`) for a whole chain.
-- The MySQL password encrypted in the config, never in clear text.
+  `AES256`) for a whole chain. MariaDB backups use QuickLZ compression and are
+  encrypted by xtrachain itself.
+- The MySQL password is encrypted in the config, never stored in clear text.
 - Web UI with its own login, and the same actions on the CLI.
-
----
 
 ## Requirements
 
-- Linux x86_64: RHEL, Rocky Linux, AlmaLinux or Oracle Linux 8/9; Debian 12+ or Ubuntu 22.04+.
+- Linux x86_64: RHEL, Rocky Linux, AlmaLinux or Oracle Linux 8/9; Debian 12+ or
+  Ubuntu 22.04+.
 - MySQL or Percona Server 8.0/8.4, or MariaDB 10.x/11.x.
 - Percona XtraBackup 8.0/8.4, or `mariadb-backup` for MariaDB.
 - Disk for the backup root, plus free space in `stage_root` (default
   `backup_root/.stage`) for the largest chain.
 
----
-
 ## Install
 
 Run these steps as root on the database host.
 
-### 1. Backup tool
+### 1. Install the backup tool
 
 **MySQL or Percona Server**
 
@@ -80,7 +94,7 @@ mariadb-backup --version
 dnf install -y qpress          # only needed to unpack compressed backups
 ```
 
-### 2. xtrachain
+### 2. Install xtrachain
 
 Get the package for your release from the
 [releases page](https://github.com/Roaphy/xtrachain/releases/latest).
@@ -99,7 +113,10 @@ apt install ./xtrachain_0.4.1-1_amd64.deb
 
 Both RPMs are for x86_64 and include the binary and the web UI files in
 `/opt/xtrachain/assets`. The `.deb` depends on `openssl`, `sudo`, `adduser`,
-`zstd` and `lz4`, and keeps your config on upgrade.
+`zstd` and `lz4`, and keeps your config on upgrade. The RPM also requires
+`openssl`, `sudo`, `shadow-utils`, `zstd` and `lz4`. The `.deb` is built from
+the source tree with `packaging/build-deb-go.sh` when a release does not
+attach one.
 
 `dnf install ./file.rpm` and `dnf upgrade ./file.rpm` resolve dependencies.
 `rpm -ivh` installs the files but not what they need. Use `install` the first
@@ -113,8 +130,8 @@ time and `upgrade` after that.
 | `/opt/xtrachain/assets` | the web UI files |
 | `/usr/bin/xtrachain` | the command (a link) |
 | `/etc/xtrachain/xtrachain.json` | the config (`%config(noreplace)`, a conffile in the `.deb`) |
-| `/etc/sudoers.d/xtrachain` | the restart and the datadir helper, nothing else |
-| `/usr/libexec/xtrachain-datadir` | moves the datadir aside, sets its owner |
+| `/etc/sudoers.d/xtrachain` | the restart and datadir helper rules, nothing else |
+| `/usr/libexec/xtrachain-datadir` | moves the datadir aside and sets its owner |
 | `/usr/lib/systemd/system/xtrachain.service` | the service (`/lib/systemd/system` in the `.deb`) |
 | `/var/backups/mysql`, `/var/log/xtrachain` | backups and log, owned by `xtrachain` |
 
@@ -126,7 +143,7 @@ xtrachain --version        # xtrachain 0.4.1
 xtrachain --help
 ```
 
-### 3. Backup user
+### 3. Create the backup user
 
 The backup tool connects as this user. It locks tables, reads every schema,
 reads and writes the binary log, and a restore replays what it staged. Replace
@@ -234,9 +251,10 @@ Nothing is written in clear text. Set the password in the UI after signing in
 the key in `xtrachain.key` beside the config (mode `0600`). You can also set
 `MYSQL_PWD` in the service environment.
 
-The password is required before the first job. Without it, the job buttons stay
-disabled, the API answers `409` naming the setting, and the scheduler waits
-instead of failing a connection. Once it is saved, everything opens again.
+The password is required before the first job. Without it, the job buttons
+stay disabled, the API answers `409` naming the setting, and the scheduler
+waits instead of failing a connection. Once it is saved, everything opens
+again.
 
 ### 5. Start the service
 
@@ -250,7 +268,7 @@ journalctl -u xtrachain -n 20 --no-pager
 The service runs as `xtrachain` with
 `XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json`.
 
-### 6. Sign in
+### 6. Sign in and secure the UI
 
 Open `http://127.0.0.1:8765` on the server, or from your workstation through a
 tunnel:
@@ -321,12 +339,11 @@ random salt and a PBKDF2-SHA256 hash, and an upgrade never resets it.
 digest of the password (`printf %s "$PASSWORD" | sha256sum`); it is the password
 with `ui.user`. The secret is never stored in clear text. Both the change form
 and `xtrachain passwd` refuse to touch it. `"ui": { "auth": false }` removes
-the login entirely. Anyone who can reach the port can then restore over your data,
-so use that only on a loopback bind or a firewalled port.
+the login entirely; the server refuses a no-auth UI on a public bind. Anyone
+who can reach the port can then restore over your data, so use no-auth only on
+a loopback bind or a firewalled port.
 
----
-
-## The service account and sudo
+## Service account and sudo
 
 The service runs as `xtrachain`, not `root` and not `mysql`. It is in the
 `mysql` group, so it can read a datadir that is `750` and owned by
@@ -338,13 +355,14 @@ steps:
 
 ```bash
 cat /etc/sudoers.d/xtrachain
-# xtrachain ALL=(root) NOPASSWD: /usr/bin/systemctl restart mysqld, …
+# xtrachain ALL=(root) NOPASSWD: /usr/bin/systemctl restart mysqld, /usr/bin/systemctl restart mysqld.service, /usr/bin/systemctl start mysqld, /usr/bin/systemctl start mysqld.service
 # xtrachain ALL=(root) NOPASSWD: /usr/libexec/xtrachain-datadir *
 visudo -cf /etc/sudoers.d/xtrachain     # syntax check
 ```
 
-The helper takes the path and the owner from the config. No datadir is written
-in the sudoers file.
+On Debian and Ubuntu, the same sudoers file also allows `restart` and `start`
+of `mysql` and `mysql.service`. The helper takes the path and the owner from
+the config. No datadir is written in the sudoers file.
 
 - `xtrachain-datadir move-aside <datadir>` renames the datadir to
   `<datadir>.pre-restore-<stamp>` and makes an empty directory in its place.
@@ -373,12 +391,11 @@ If the service account already owns the datadir, remove `datadir_owner` from the
 config. Without the restart rule, a restore still finishes. The job log says
 MySQL was not restarted and shows the command to run.
 
-To use another account, set `User=` in
-`/usr/lib/systemd/system/xtrachain.service`, give it the same sudoers line, and
-give it ownership of `/var/backups/mysql`, `/var/log/xtrachain` and
-`/etc/xtrachain`.
-
----
+To use another account, set `User=` in the systemd unit
+(`/usr/lib/systemd/system/xtrachain.service` on RPM, or
+`/lib/systemd/system/xtrachain.service` on Debian and Ubuntu), give it the same
+sudoers line, and give it ownership of `/var/backups/mysql`,
+`/var/log/xtrachain` and `/etc/xtrachain`.
 
 ## Using the UI
 
@@ -388,30 +405,46 @@ give it ownership of `/var/backups/mysql`, `/var/log/xtrachain` and
 4. Press **Validate** on a row to prove that the chain is restorable.
 5. Press **Restore** on a row. Pick the target datadir. Press **Restore**.
 
-### The backups table
+### The backups table and job log
 
 - The table lists ten backups per page, newest first.
-- **Log**: the download icon saves that backup's log as `<backup-name>.log`. A dash means no log was kept.
-- **Stored**: how the backup was written: `plain`, or its compressor and cipher (`zstd`, `lz4`, `AES128`, `AES192`, `AES256`). This comes from the backup's own metadata.
-- **Duration**: how long the backup took. A running backup counts up the time so far. An older backup with no timing shows `—`.
+- **Log**: the download icon saves that backup's log as `<backup-name>.log`. A
+  dash means no log was kept.
+- **Stored**: how the backup was written: `plain`, or its compressor and cipher
+  (`zstd`, `lz4`, `AES128`, `AES192`, `AES256`). This comes from the backup's
+  own metadata.
+- **Duration**: how long the backup took. A running backup counts up the time
+  so far. An older backup with no timing shows `—`.
 
-**Job log** shows the last job you started: full, incremental, validate or restore. A new job replaces the panel. **Download log** saves the log on screen. Duplicate `Done: Copying` lines from xtrabackup are removed.
+**Job log** shows the last job you started: full, incremental, validate or
+restore. A new job replaces the panel. **Download log** saves the log on screen.
+Duplicate `Done: Copying` lines from xtrabackup are removed.
 
 ### Validate
 
-**Validate** on a row checks that backup and its chain. **Validate newest**, next to **Save configuration**, checks the newest backup. Both run as a job.
+**Validate** on a row checks that backup and its chain. **Validate newest**,
+next to **Save configuration**, checks the newest backup. Both run as a job.
 
-- Checks the chain files and that the LSNs line up from the full backup to the last increment, before copying.
-- Copies the chain to `stage_root/<name>-<stamp>/` and runs `--prepare` on the copy. The live backups and datadir are not touched.
-- On success, logs `validation PASSED: … this chain is restorable` and deletes the copy.
+- Checks the chain files and that the LSNs line up from the full backup to the
+  last increment, before copying.
+- Copies the chain to `stage_root/<name>-<stamp>/` and runs `--prepare` on the
+  copy. The live backups and datadir are not touched.
+- On success, logs `validation PASSED: … this chain is restorable` and deletes
+  the copy.
 - On failure, logs the reason and keeps the copy at the path it prints.
-- Warns, without failing, if a restore could later fail to move the datadir aside or set `datadir_owner` (usually a missing sudoers rule).
+- Warns, without failing, if a restore could later fail to move the datadir
+  aside or set `datadir_owner` (usually a missing sudoers rule).
 
-Validate never writes to the datadir and never restarts MySQL. It needs free space in `stage_root` equal to the chain size. It is disabled until a MySQL password is stored.
+Validate never writes to the datadir and never restarts MySQL. It needs free
+space in `stage_root` equal to the chain size. It is disabled until a MySQL
+password is stored.
 
 ### Restore point in time
 
-Enter a date and time under **Restore point in time** and press **Search**. It shows the backup a restore would use, how far away it is, and its LSN. Press **Restore this…** to open the restore form for that backup. A tie picks the earlier backup. The same from the CLI:
+Enter a date and time under **Restore point in time** and press **Search**. It
+shows the backup a restore would use, how far away it is, and its LSN. Press
+**Restore this…** to open the restore form for that backup. A tie picks the
+earlier backup. The same from the CLI:
 
 ```bash
 xtrachain restore --at '2026-12-04 20:30' -d /var/lib/mysql-restore
@@ -422,12 +455,11 @@ xtrachain restore --at '2026-12-04 20:30' -d /var/lib/mysql-restore
 ### What a restore does
 
 - Copies the chain to staging and prepares it. The live chain is not changed.
-- Checks that the prepared data ends at the LSN of the backup you chose. It stops before writing if not.
+- Checks that the prepared data ends at the LSN of the backup you chose. It
+  stops before writing if not.
 - Moves the current datadir to `<datadir>.pre-restore-YYYYmmdd-HHMMSS`.
 - Copies the prepared data back, sets `datadir_owner`, and restarts MySQL.
 - Marks the chain as reset, so the next backup is a full backup.
-
----
 
 ## Compression and encryption
 
@@ -485,8 +517,6 @@ sudo cp -a /etc/xtrachain/xtrachain-backup.key.d /your/safe/place/
 
 The package requires `zstd` and `lz4` so a restore can always unpack a chain.
 
----
-
 ## CLI
 
 ```
@@ -500,6 +530,7 @@ xtrachain restore --at '2026-12-04 20:30' -d PATH   nearest backup to that time
 xtrachain list | xtrachain status
 xtrachain prune -k 3 --yes                          retention
 xtrachain passwd [--user NAME]                      set the web UI password
+xtrachain rotate-key                                keep old keys, write a new backup key
 xtrachain gui                                       web UI + scheduler
 ```
 
@@ -515,8 +546,6 @@ owner:
 sudo -u xtrachain xtrachain -c /etc/xtrachain/xtrachain.json list
 sudo XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 ```
-
----
 
 ## Configuration reference
 
@@ -553,8 +582,6 @@ sudo XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 | `ui.user` | `admin` | login name |
 | `ui.auth_token_hash` | — | fixed login password as a SHA-256 hex digest; overrides the stored record |
 
----
-
 ## Files and permissions
 
 | Path | Owner | Mode |
@@ -570,14 +597,14 @@ sudo XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 | `/etc/xtrachain/xtrachain-backup.key` | `xtrachain:xtrachain` | `600` |
 | restored datadir | `mysql:mysql` | `750` |
 
+### SELinux
+
 On SELinux hosts, label the backup root:
 
 ```bash
 sudo semanage fcontext -a -t mysqld_db_t "/var/backups/mysql(/.*)?"
 sudo restorecon -Rv /var/backups/mysql
 ```
-
----
 
 ## Upgrade
 
@@ -606,9 +633,7 @@ One name, `xtrachain`: the command, the binary, the UI files and the state
 directory (`/usr/bin/xtrachain`, `/opt/xtrachain`,
 `<backup_root>/.xtrachain`).
 
----
-
-## Security & Reliability
+## Security and reliability
 
 xtrachain is designed with secure coding and reliability practices aligned with
 OWASP ASVS, the NCA Secure Coding guidelines and ISO/IEC 25010 principles. This
@@ -642,51 +667,60 @@ is a design alignment, not a certification, formal audit or compliance claim.
   `go test -fuzz=FuzzCleanPath -fuzztime=30s ./internal/config`. Run the tests
   with `go test ./...`. `go vet ./...` and `go build ./...` are also available.
 
-### Automated checks and repository security
+### Automated checks and supply chain
 
 GitHub runs these checks on the repository:
 
 - **Tests** run formatting checks, `go vet ./...`, `go test ./...` and
-  `go build ./...` on pushes and pull requests.
-- **CodeQL code scanning** runs in `.github/workflows/codeql.yml` on pushes,
-  pull requests and a weekly schedule for Actions, Go and
-  JavaScript/TypeScript. **CodeQL Code Quality** uses default setup for Go and
-  JavaScript/TypeScript.
-- **OSV-Scanner** scans `go.mod` (and `go.sum` when present) on push to `main`,
-  pull requests and a weekly schedule. It uploads SARIF results to Code
-  Scanning, and the pull-request check fails if it finds a new vulnerability.
-- **OSSF Scorecard** runs on push to `main`, a weekly schedule and branch
+  `go build ./...` on pushes, pull requests and manual runs.
+- **CodeQL code scanning** runs in the pinned advanced workflow
+  `.github/workflows/codeql.yml` on pushes and pull requests to `main`, a weekly
+  schedule and manual runs. It scans Actions, Go and JavaScript/TypeScript.
+  **CodeQL Code Quality** uses default setup for Go and JavaScript/TypeScript.
+- **OSV-Scanner** scans Go module dependencies in `go.mod` (and `go.sum` when
+  present) on push to `main`, pull requests and a weekly schedule. It uploads
+  SARIF results to Code Scanning, and the pull-request check fails if it finds
+  a new vulnerability.
+- **OpenSSF Scorecard** runs on push to `main`, a weekly schedule and branch
   protection changes. It publishes its results and uploads SARIF to Code
   Scanning.
 - **Dependabot** has alerts, security updates and weekly version updates for Go
   modules and GitHub Actions enabled. The dependency graph is enabled.
 - **Secret scanning** with push protection and **private vulnerability
   reporting** are enabled.
+- **Branch ruleset:** `main` is protected by a repository ruleset. It blocks
+  deletion and force pushes, requires linear history, and requires the `go
+  test`, CodeQL and OSV pull-request checks with the branch up to date. No actor
+  has bypass access. Review is not yet required by the ruleset.
 - All workflow actions are pinned to full commit SHAs with version comments.
   Workflows use read-only default permissions, and write permissions apply only
   to the job that needs them.
-- On a `v*` tag, `.github/workflows/release.yml` builds the Linux amd64 CLI
-  binary, a `.tar.gz` archive with the web assets and SHA-256 checksums, and
-  EL8/EL9 x86_64 RPMs. It attaches SLSA build provenance attestations to the CLI
-  binary, archive and RPMs with `actions/attest`. To verify a downloaded file:
 
-  ```bash
-  gh attestation verify xtrachain-0.4.1-1.el9.x86_64.rpm --repo Roaphy/xtrachain
-  gh attestation verify xtrachain_0.4.1_linux_amd64.tar.gz --repo Roaphy/xtrachain
-  ```
+### Release build provenance
 
-  Use the file names for the release you downloaded. The release checksums
-  file covers the CLI binary and archive.
+On a `v*` tag, `.github/workflows/release.yml` builds the Linux amd64 CLI
+binary, a `.tar.gz` archive with the web assets and SHA-256 checksums, and
+EL8/EL9 x86_64 RPMs. It attaches SLSA build provenance attestations to the CLI
+binary, archive and RPMs with `actions/attest`, then uploads the files to the
+GitHub Release. To verify a downloaded file:
 
-Current scan results are in the repository's **Security** tab. The full policy
-and deployment checklist are in [SECURITY.md](SECURITY.md).
+```bash
+gh attestation verify xtrachain-0.4.1-1.el9.x86_64.rpm --repo Roaphy/xtrachain
+gh attestation verify xtrachain_0.4.1_linux_amd64.tar.gz --repo Roaphy/xtrachain
+```
+
+Use the file names for the release you downloaded. The release checksums file
+covers the CLI binary and archive. Attestations are available for files
+produced by the tag release workflow on future tags.
+
+Current scan results are in the repository's **Security** tab. The full policy,
+application controls and deployment checklist are in
+[SECURITY.md](SECURITY.md).
 
 ### Reporting a security issue
 
 Do not open a public issue. Report the problem privately through GitHub, as
 [SECURITY.md](SECURITY.md) describes.
-
----
 
 ## Licence
 
