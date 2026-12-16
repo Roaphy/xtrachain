@@ -673,35 +673,6 @@ directory (`/usr/bin/xtrachain`, `/opt/xtrachain`,
 
 ---
 
-## Install without the package
-
-Only for a host without rpm, dnf or apt. Keep the binary and `assets/` together:
-
-```bash
-git clone https://github.com/Roaphy/xtrachain.git
-cd xtrachain
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o xtrachain ./cmd/xtrachain
-sudo install -d /opt/xtrachain/bin
-sudo install -m 0755 xtrachain /opt/xtrachain/bin/xtrachain
-sudo cp -r assets /opt/xtrachain/assets
-sudo ln -s /opt/xtrachain/bin/xtrachain /usr/local/bin/xtrachain
-```
-
-The package also creates the service account and its directories, so without it
-do that once yourself:
-
-```bash
-sudo groupadd --system xtrachain
-sudo useradd --system --gid xtrachain --groups mysql --shell /sbin/nologin xtrachain
-sudo install -d -o xtrachain -g mysql -m 0750 /var/backups/mysql
-sudo install -d -o xtrachain -g mysql -m 0755 /var/log/xtrachain
-```
-
-Then follow steps 3 to 7, using `/etc/xtrachain/xtrachain.json` and
-`/usr/local/bin/xtrachain` in the unit file.
-
----
-
 ## Changelog
 
 [CHANGELOG.md](CHANGELOG.md) lists what changed in each release. The
