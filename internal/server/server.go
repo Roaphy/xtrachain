@@ -1643,6 +1643,8 @@ func (s *Server) XtrabackupVersion() string {
 	version := ""
 	if match := regexp.MustCompile(`(xtrabackup version \S+(?: based on MySQL server \S+)?)`).FindStringSubmatch(text); match != nil {
 		version = match[1]
+	} else if match := regexp.MustCompile(`(mariadb-backup(?: version)?\s+based on MariaDB server \S+(?: Linux \([^)]+\))?)`).FindStringSubmatch(text); match != nil {
+		version = match[1]
 	} else if rc == 0 && text != "" {
 		version = text
 		if len(version) > 120 {
@@ -1823,6 +1825,7 @@ func (s *Server) state() map[string]any {
 		"password_key_file":    keyName,
 		"password_source":      passwordSource,
 		"xtrabackup":           s.XtrabackupVersion(),
+		"xtrabackup_name":      filepath.Base(backup.ResolveBin(cfg)),
 		"config":               configBlock,
 		"backups":              backups,
 		"job":                  running,

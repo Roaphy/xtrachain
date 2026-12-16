@@ -106,8 +106,12 @@ function setStatus(text, cls) {
 }
 
 function render() {
+  const tool = state.xtrabackup_name || 'xtrabackup';
+  const maria = /maria/i.test(tool);
+  const manager = maria ? 'MariaDB Backup manager' : 'Percona XtraBackup manager';
   document.querySelector('.brand .sub').textContent =
-    'Percona XtraBackup manager · xtrabackup: ' + (state.xtrabackup || '?');
+    manager + ' · ' + tool + ': ' + (state.xtrabackup || '?');
+  document.title = 'xtrachain — ' + (maria ? 'MariaDB Backup manager' : 'XtraBackup manager');
 
   // the running build, so a server running old code is obvious at a glance
   $('app-version').textContent = 'xtrachain ' + (state.version || '?');
