@@ -6,16 +6,16 @@
 [![licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
 Backup chain manager for Percona XtraBackup and MariaDB Backup on RHEL 8/9,
-Debian and Ubuntu.
-One full backup plus any number of incrementals, a scheduler, a local web UI
-and a CLI. One static binary for x86_64 Linux: no runtime, no CPAN, no Node,
-no build step at run time.
+Debian and Ubuntu. One full backup plus any number of incrementals, a scheduler,
+a local web UI and a CLI. One static binary for x86_64 Linux: no runtime, no
+CPAN, no Node and no build step at run time.
 
-XtraBackup takes good backups but leaves the bookkeeping to you: which
-increments belong to which full, when the log has to be applied, and whether
-the result can be restored. xtrachain keeps that chain, validates it on a copy
-so live backups are never touched, and restores by backup name or by point in
-time.
+XtraBackup takes good backups, but it leaves the bookkeeping to you: which
+increments belong to which full, when the log must be applied, and whether the
+result can be restored. xtrachain keeps that chain, validates it on a copy so
+live backups are never touched, and restores by backup name or by point in
+time. It runs on the database host and writes backups to a local filesystem or
+a mounted NFS share.
 
 ![xtrachain web UI](docs/xtrachain-ui.png)
 
@@ -27,21 +27,19 @@ xtrachain restore --at '2026-12-04 20:30' -d /var/lib/mysql-restore
 
 ## Features
 
-- Full and incremental backups, with the chain checked by LSN before use.
-- **Validate**: prepares a copy of a chain and proves it is restorable.
-- **Restore** by backup name or by time (the nearest backup wins).
-- Optional compression and AES encryption (`AES128`, `AES192`, `AES256`) for a
-  whole chain.
-- Retention by count and by age.
-- **Delete** one backup from its row, once nothing later builds on it.
-- Scheduler: an incremental every 15 minutes, a full every 7 days.
+- **Full and incremental backups** on MySQL and MariaDB. xtrachain checks the
+  chain by LSN before use and picks `xtrabackup` or `mariadb-backup` for the
+  host.
+- **Validate**: prepares a copy of a chain and proves it is restorable, without
+  touching the live backups or the datadir.
+- **Restore** by backup name or by time. The nearest backup wins.
+- **Scheduler**: an incremental every 15 minutes and a full every 7 days.
+- **Delete** one backup from its row, only when no later backup builds on it.
+- **Retention** by count and by age.
+- Optional compression (`zstd`, `lz4`) and AES encryption (`AES128`, `AES192`,
+  `AES256`) for a whole chain.
 - The MySQL password encrypted in the config, never in clear text.
-- Web UI with its own login on loopback, and the same actions on the CLI.
-
-**Not for you if:** your database is managed and has no filesystem to read
-(RDS, Aurora, Cloud SQL); you need backups copied off the host to S3, GCS or
-NFS, or restored onto another server; or you need to replay the binary log
-past the last backup, since a restore picks a backup, not an LSN inside one.
+- Web UI with its own login, and the same actions on the CLI.
 
 ---
 
