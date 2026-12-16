@@ -327,28 +327,6 @@ the secret is never stored in clear text. Both the change form and
 login entirely. Anyone who can reach the port can then restore over your data,
 so use that only on a loopback bind or a firewalled port.
 
-### 7. First backup
-
-In the UI, press **Full backup**. Or:
-
-```bash
-sudo -u xtrachain xtrachain -c /etc/xtrachain/xtrachain.json full
-```
-
-A stored MySQL password unlocks these buttons on a fresh install (see step 4).
-
-Every job shows a notice at the top right: green **finished** or red **failed**,
-gone in a few seconds, with the job log one click away. Then **Validate** the
-row: it stages and prepares the chain and reports that it is restorable.
-**Delete** removes that one backup, with the same notice and job log. A full
-backup that later increments were taken from is refused until those increments
-are deleted first, because the chain would have no base left.
-
-The status column shows what a backup is: **running** (amber) while its job
-writes it, **ok** once it recorded itself, **failed** when the job exited
-non-zero, and **incomplete** for a directory a job left half-written, which
-cannot be restored.
-
 ---
 
 ## The service account and sudo
