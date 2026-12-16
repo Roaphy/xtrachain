@@ -13,10 +13,10 @@ that GitHub release, with the packages attached there. Older releases are on the
 
 ## 0.4.0 — 2026-12-16
 
-0.4.0 is the Go build. It replaces the Perl program as the official release and keeps the same features as 0.3.2.
+0.4.0 is a complete rewrite of xtrachain from Perl to Go.
 
+- **All existing features from 0.3.2 are kept**: the same commands, web UI and config file.
 - **Written in Go, shipped as one static binary for x86_64 Linux** in place of the Perl program.
-- **The same commands, web UI and config file** as the Perl 0.3.2 release.
 - **The same package name**, so an upgrade keeps the config, keys, UI password and backups.
 - **x86_64 RPMs for RHEL 8 and 9, and an amd64 `.deb`** for Debian and Ubuntu.
 
