@@ -9,7 +9,7 @@
 <body>
 <header>
   <div class="brand">xtrachain <span class="sub">Percona XtraBackup manager</span></div>
-  <div class="pill beta" title="Beta build: manages only the machine it runs on">beta · local only</div>
+  <div class="pill beta" title="Manages only the machine it runs on">local only</div>
   <div class="pill" id="replica-pill" hidden
        title="This server copies from another one, so backups get --slave-info">replica · --slave-info</div>
   <div class="pill" id="status">connecting…</div>
@@ -22,21 +22,6 @@
 </header>
 
 <main>
-  <section class="notice">
-    <span class="pill beta">beta</span>
-    <div>
-      <strong>One machine only, for now.</strong>
-      This build manages the server it runs on: the config, the schedule, the backups and every
-      restore target are paths on this host. Restores work between datadirs here — not onto another server yet.
-      <ul>
-        <li><b>Coming:</b> a central controller that manages many servers from one place.</li>
-        <li><b>Coming:</b> restore a validated backup onto a <i>different</i> server, with the
-            integrity check on the source required before anything is shipped.</li>
-      </ul>
-      Until then keep the UI on localhost or behind an SSH tunnel, and watch it rather than leave it unattended.
-    </div>
-  </section>
-
   <nav class="tabs" role="tablist" aria-label="Sections">
     <button class="tab on" id="tab-backups" role="tab" aria-selected="true"
             aria-controls="panel-backups" data-tab="backups">Backups</button>
