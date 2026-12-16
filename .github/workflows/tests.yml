@@ -10,32 +10,37 @@ on:
   workflow_dispatch:
 
 jobs:
-  perl:
-    name: perl ${{ matrix.perl }}
+  test:
+    name: go test
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        perl: ['5.36', '5.38', 'latest']
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install the requested perl
-        uses: shogo82148/actions-setup-perl@5ea674d4659deeadfc66a192e90a239404c012f2 # v1.44.6
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          perl-version: ${{ matrix.perl }}
+          go-version-file: go.mod
+          cache: false
 
-      - name: Compile every module and the CLI
+      - name: Check formatting
         run: |
-          set -e
-          for file in bin/xtrachain lib/Xtrachain/*.pm; do
-            perl -Ilib -c "$file"
-          done
+          set -euo pipefail
+          out="$(gofmt -l cmd internal)"
+          if [ -n "$out" ]; then
+            echo "gofmt needed:"
+            echo "$out"
+            exit 1
+          fi
 
-      - name: Run the test suite
-        run: prove -Ilib -It/lib -r t
+      - name: Vet
+        run: go vet ./...
 
-      - name: Show the tool's version
-        run: perl bin/xtrachain --version
+      - name: Test
+        run: go test ./...
+
+      - name: Build
+        run: go build ./...

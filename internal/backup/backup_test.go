@@ -810,6 +810,7 @@ func TestKeyRotationKeepsOldBackupsReadable(t *testing.T) {
 		t.Error("the old backup should come back in clear")
 	}
 
+	testutil.Tick()
 	if rc, err := worker.TakeFull(); err != nil || rc != 0 {
 		t.Fatalf("a new full backup = %d, %v", rc, err)
 	}
