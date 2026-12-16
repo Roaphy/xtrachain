@@ -88,18 +88,20 @@ xtrabackup --version
 
 ### 2. The xtrachain package
 
-Download the RPM for your release from the
-[latest release](https://github.com/Roaphy/xtrachain/releases/latest), one file
-per build, and install it:
+Build the RPM on the database host, then install it. The build needs Go and
+`rpm-build`:
 
 ```bash
-cd /tmp
-curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.4.0-1.el9.x86_64.rpm
-dnf -y install ./xtrachain-0.4.0-1.el9.x86_64.rpm
+sudo dnf install -y rpm-build git tar gzip golang
+git clone https://github.com/Roaphy/xtrachain.git
+cd xtrachain
+packaging/build-rpm-go.sh
+sudo dnf -y install ./rpmbuild/RPMS/x86_64/xtrachain-0.4.0-1.el9.x86_64.rpm
 ```
 
-`xtrachain-0.4.0-1.el8.x86_64.rpm` is the same package built for RHEL 8; take
-that file on an EL8 host. Both RPMs are for x86_64.
+The RPM holds the binary and the web UI files in `/opt/xtrachain/assets`, so it
+installs on its own. For RHEL 8, `RPMBUILD_DIST=.el8 packaging/build-rpm-go.sh`
+builds `xtrachain-0.4.0-1.el8.x86_64.rpm`. Both RPMs are for x86_64.
 
 Offline, with the RPM already copied to the host:
 
@@ -111,13 +113,14 @@ dnf -y install ./xtrachain-0.4.0-1.el9.x86_64.rpm     # or: dnf -y upgrade ./…
 `rpm -ivh` installs the files but not what they need. Use `install` the first
 time and `upgrade` after that.
 
-On Debian or Ubuntu the same program ships as `xtrachain_0.4.0-1_amd64.deb`;
-`apt` resolves the dependencies (`openssl`, `sudo`, `adduser`, `zstd`, `lz4`)
-and keeps your config on upgrade:
+On Debian or Ubuntu, build the `.deb` in the checkout and install it. `apt`
+resolves the dependencies (`openssl`, `sudo`, `adduser`, `zstd`, `lz4`) and
+keeps your config on upgrade:
 
 ```bash
-apt install ./xtrachain_0.4.0-1_amd64.deb
-# without apt: dpkg -i ./xtrachain_0.4.0-1_amd64.deb, then apt -f install
+packaging/build-deb-go.sh
+sudo apt install ./debbuild-go/xtrachain_0.4.0-1_amd64.deb
+# without apt: dpkg -i ./debbuild-go/xtrachain_0.4.0-1_amd64.deb, then apt -f install
 ```
 
 The package installs:
@@ -620,18 +623,16 @@ sudo restorecon -Rv /var/backups/mysql
 ## Update
 
 ```bash
-cd /tmp
-curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.4.0-1.el9.x86_64.rpm   # the el8 file on EL8
-sudo dnf -y upgrade ./xtrachain-0.4.0-1.el9.x86_64.rpm
+packaging/build-rpm-go.sh
+sudo dnf -y upgrade ./rpmbuild/RPMS/x86_64/xtrachain-0.4.0-1.el9.x86_64.rpm   # use the .el8 file on EL8
 sudo systemctl restart xtrachain
 ```
 
 The same on Debian or Ubuntu:
 
 ```bash
-cd /tmp
-curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain_0.4.0-1_amd64.deb
-sudo apt install ./xtrachain_0.4.0-1_amd64.deb
+packaging/build-deb-go.sh
+sudo apt install ./debbuild-go/xtrachain_0.4.0-1_amd64.deb
 sudo systemctl restart xtrachain
 ```
 
