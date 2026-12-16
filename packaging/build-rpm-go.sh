@@ -32,7 +32,7 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 else
     tar czf "$top/SOURCES/$name-$version.tar.gz" \
         --transform "s,^\.,$name-$version," \
-        ./cmd ./internal ./assets ./packaging ./go.mod ./README.md ./LICENSE ./xtrabackup.example.json
+        ./cmd ./internal ./assets ./packaging ./go.mod ./README.md ./CHANGELOG.md ./LICENSE ./xtrabackup.example.json
 fi
 
 cp packaging/xtrachain-go.spec "$top/SPECS/$name.spec"
