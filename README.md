@@ -732,7 +732,10 @@ application-level controls above. TLS, network controls, MFA for remote access,
 central log retention, key management, patching and change management remain
 with the operator.
 
-How to report a problem privately is in [SECURITY.md](SECURITY.md).
+### Reporting a security issue
+
+Do not open a public issue. Report the problem privately through GitHub, as
+described in [SECURITY.md](SECURITY.md).
 
 ---
 

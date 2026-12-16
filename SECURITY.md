@@ -1,90 +1,142 @@
 # Security policy
 
 xtrachain runs as a service account that can read a database datadir and, on a
-restore, move it aside through a small root helper. It also keeps a MySQL
-password encrypted at rest and a web UI login. A report about any of that is
-welcome.
+restore, move it aside through a small root helper. It keeps a MySQL password
+encrypted at rest and protects the web UI with its own login. A report about any
+of that is welcome.
 
 ## Supported versions
 
 | Version | Supported |
 | --- | --- |
-| 0.3.x | yes, until the next minor release |
-| 0.2.x and older | no |
+| 0.4.x | yes |
+| 0.3.x and older | no |
 
-Fixes go into the newest release; there are no backports to older tags.
+Fixes go into the newest release. There are no backports to older tags.
 
 ## Reporting a vulnerability
 
 **Do not open a public issue.** Use GitHub's private reporting: the repository's
-**Security** tab → **Report a vulnerability**, which opens a private advisory
-only the maintainer can see. That keeps the details out of the issue tracker
-until there is a fix and a release.
+**Security** tab → **Report a vulnerability**. That opens a private advisory only
+the maintainer can see. It keeps the details out of the issue tracker until
+there is a fix and a release.
 
 Please include:
 
 - the version (`xtrachain --version`), the distribution, and whether the UI was
   reachable from another machine at the time;
-- what an attacker gains — read the datadir, run a restore, read the stored
+- what an attacker gains: read the datadir, run a restore, read the stored
   MySQL password, log in without the password, and so on;
-- the smallest reproduction you have: the request, the config keys involved, or
-  the command.
+- the smallest reproduction you have: the request, the config keys involved, the
+  command, or the log line.
 
 You can expect an acknowledgement within a few days, an assessment of whether it
 is in scope, and a release note that credits you unless you ask otherwise.
 
-## Out of scope
+## Scope
 
-- Anything that needs root or the `xtrachain` service account already, since
-  both can read the backups and the config directly.
-- A UI deliberately bound to `0.0.0.0` or exposed to the internet without a VPN
-  or an SSH tunnel; the README says to keep it on loopback or behind one, and the
-  service logs a warning when it is not.
-- The default `admin`/`admin` login before it has been changed: the UI refuses
+In scope:
+
+- the xtrachain binary, web UI, CLI, packaging files and helper scripts in this
+  repository;
+- authentication, sessions, password storage and login limits;
+- access checks on backups, restores, config, logs and state files;
+- backup and restore integrity checks and rollback;
+- the `xtrachain-datadir` root helper and the sudoers rules shipped with it.
+
+Out of scope:
+
+- anything that needs root or the `xtrachain` service account already, since
+  both can read the backups and the config directly;
+- a UI deliberately bound to `0.0.0.0` or exposed to the internet without a VPN,
+  TLS proxy or SSH tunnel; the README explains the intended setup, and the
+  service logs a warning when it is not on loopback;
+- the default `admin`/`admin` login before it has been changed: the UI refuses
   everything but the change form until it is.
 
-## NCA ECC-2:2024 and the NCA Secure Coding Standard
+## Security and reliability mechanisms
 
-The code follows the application-level controls of the NCA Secure Coding
-Standard (Table A) and the web application controls of ECC-2:2024. The code does
-not make a deployment compliant on its own.
+xtrachain is designed with secure coding and reliability practices aligned with
+OWASP ASVS, the NCA Secure Coding guidelines and ISO/IEC 25010 principles. This
+is a design alignment, not a certification, formal audit or compliance claim.
 
 What the code does:
 
-- authentication on every page and API route, one server-side session, an idle
-  timeout, a password change that ends other sessions, and a per-address lockout
-  (A1, A7, ECC 2-2-3-1, 2-2-3-3);
-- a password policy with four character kinds, no repeats, no sequences, no user
-  name and no common password (A7-28, A7-29);
-- PBKDF2-SHA256 hashes, a random salt per record, `0600` records, sealed backups
-  and key files, and random tokens from the OS (A2, ECC 2-8);
-- server-side validation and no shell, so backup and restore commands are
-  argument lists, and paths stay inside the configured roots (A3, A6-17,
-  A6-19);
-- JSON only, `textContent` in the UI, CSP, `nosniff` and frame denial (A3-4,
-  A5-11, A5-13);
-- one log for security events, with the user, source address, result and time
-  (A9-6, A9-7).
+- **Backup integrity:** every finished backup stores a SHA-256 manifest of its
+  data files. Verify, validate and restore refuse a changed or missing file.
+  Chains are checked by LSN from the full backup to the last increment. A backup
+  with no end checkpoint, a full backup with no system tablespace, or an
+  increment that breaks the chain is marked failed.
+- **Safe restore:** validate prepares a copy in `stage_root` and proves the
+  chain restores without touching the datadir, live backups or MySQL. Restore
+  checks that the prepared copy ends at the requested backup before it writes,
+  refuses a non-empty datadir without `--force`, and writes only to the datadir
+  or a path in `restore_roots`.
+- **Copy check and rollback:** after a restore, every copied data file is
+  compared with the prepared backup by SHA-256 and size. On a failed copy or a
+  mismatch, the preserved datadir is put back. Before a backup or staged copy
+  starts, xtrachain checks for free space and datadir read access.
+- **Encryption keys:** the backup encryption key is copied per backup into a
+  `0700`/`0600` key store. Key rotation keeps old chains readable, and a wrong
+  key fails validation before a restore writes anything.
+- **Jobs and state:** one job runs at a time, and a job record left by a dead
+  process does not block new jobs. A file lock on the backup root stops two
+  processes from running a backup or restore together. Config, job, schedule,
+  activity and login-limit state files are written to a temporary file and
+  renamed. A `backup_root` change moves the state folder copy-first, saves, and
+  only then removes the old copy.
+- **Names and paths:** backup names must match the fixed
+  `YYYYmmdd-HHMMSS-(full|inc)` pattern. Job log paths reject traversal, and
+  delete and prune follow the chain so a base backup is never removed while
+  increments depend on it.
+- **Secrets:** the MySQL password is stored encrypted in the config
+  (AES-256-CBC, PBKDF2, key file mode `0600`), never in clear text. A plain
+  `ui.auth_token` from an old config is hashed with SHA-256 and removed on load.
+- **UI login:** the login record is a salted PBKDF2-HMAC-SHA256 hash (120,000
+  iterations) in a `0600` file. The password rule needs 12+ characters with four
+  character kinds and rejects repeats, sequences, the user name and common
+  words. The default `admin`/`admin` login must be changed first.
+- **Sessions and limits:** every UI page and API route needs a login except the
+  sign-in files. The session cookie is `HttpOnly` and `SameSite=Lax`, and gets
+  `Secure` behind a local TLS proxy. A session ends after 30 idle minutes.
+  Sign-out is a POST. A password change ends other sessions. Failed logins are
+  limited per address (5 failures lock it for an hour) and across all addresses
+  (30 failures in 10 minutes lock everyone for a minute). The counts survive a
+  restart.
+- **Web and command safety:** requests pass Host and Origin checks. The UI sends
+  a Content-Security-Policy, `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Permissions-Policy` and, behind a TLS proxy, HSTS.
+  It has no inline CSS or JavaScript. Commands run as argument lists, not
+  through a shell. The `xtrachain-datadir` helper accepts only a plain directory
+  with a sensible parent and a plain `user:group` owner. The sudoers file allows
+  only the datadir helper and the database restart command. Security events are
+  logged with the user, source address, result and time.
 
 What the deployment must add:
 
-- TLS in front of the UI (ECC 2-15-3-3, A7-4, A7-39). The app speaks HTTP and
-  trusts no forwarding header. Keep it on loopback, a VPN or an SSH tunnel until
-  a proxy terminates TLS.
-- A web application firewall (ECC 2-15-3-1) and a network segment for the UI.
-- Multi-factor authentication for remote and privileged access (ECC 2-2-3-2).
-  The app has one password factor; put it behind an MFA-capable VPN or SSO
-  proxy, or add TOTP before exposing it.
-- A SIEM with at least 12 months of log retention (ECC 2-12). The app writes one
-  log file; ship it off the host.
-- A dedicated service account, not root (ECC 2-2-3-3). The UI needs the datadir
-  and the root helper, not a root shell.
-- Key management: generation, backup, rotation and revocation (A2-6, A2-9).
-  Changing the backup key makes older backups unreadable, so keep the old key
-  while it is still needed for restores.
-- Vulnerability management, patching, SAST/DAST and a penetration test (ECC
-  2-10, 2-11, A6).
-- Password expiry and history (A7-13, A7-20). The app has neither; an operator
-  can change the password at any time.
-- A secure development life cycle, code review and secret scanning (ECC
-  1-6-3-1, A6).
+- TLS in front of the UI. The app speaks HTTP and trusts no forwarding header
+  except `X-Forwarded-Proto` from a proxy on the same host. Keep the UI on
+  loopback, a VPN or an SSH tunnel until a TLS proxy is in front.
+- Network controls such as a firewall or a web application firewall, and a
+  network segment for the UI.
+- Multi-factor authentication for remote and privileged access. The app has one
+  password factor; put it behind an MFA VPN or SSO proxy, or add TOTP before
+  exposing it.
+- Central log collection and retention. The app writes one log file; ship it off
+  the host.
+- A dedicated service account, not root. The package creates `xtrachain` for
+  this.
+- Key management: generation, backup, rotation and revocation. Keep the backup
+  key and its `.d` directory safe; without them encrypted backups cannot be read.
+- Patching, vulnerability management, SAST/DAST and a penetration test.
+- Password expiry and history. The app has neither; an operator can change the
+  password at any time.
+- A secure development life cycle, code review and secret scanning.
+
+## Compliance note
+
+Organizational compliance, such as with NCA ECC-2:2024, depends on your own
+infrastructure, deployment configuration and governance. xtrachain supplies the
+application-level controls above, not a certified or audited product. TLS,
+network controls, MFA, log retention, key management, patching and change
+management remain with the operator.
