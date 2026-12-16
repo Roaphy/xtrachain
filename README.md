@@ -697,41 +697,13 @@ The last command must show user `xtrachain` and
 
 ---
 
-## Build and test
-
-On an EL9 host with Go and `rpm-build`:
-
-```bash
-sudo dnf install -y rpm-build git tar gzip golang
-git clone https://github.com/Roaphy/xtrachain.git
-cd xtrachain
-git checkout go-port
-packaging/build-rpm-go.sh
-sudo dnf -y install ./rpmbuild/RPMS/x86_64/xtrachain-0.4.0-1.*.rpm
-```
-
-On an EL9 host, `RPMBUILD_DIST=.el8 packaging/build-rpm-go.sh` tags a build for
-RHEL 8. The spec is the source of truth for the version.
-
-The Debian package builds without dpkg: `packaging/build-deb-go.sh` writes
-`debbuild-go/xtrachain_0.4.0-1_amd64.deb` with `ar` and `tar` when `dpkg-deb`
-is not installed, and with `dpkg-deb` when it is. Install it with
-`sudo apt install ./debbuild-go/xtrachain_0.4.0-1_amd64.deb`.
-
-The suite is Go tests; a mock xtrabackup stands in for the real binary:
-
-```bash
-go test -count=1 ./...
-```
-
-### Install without the package
+## Install without the package
 
 Only for a host without rpm, dnf or apt. Keep the binary and `assets/` together:
 
 ```bash
 git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
-git checkout go-port
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o xtrachain ./cmd/xtrachain
 sudo install -d /opt/xtrachain/bin
 sudo install -m 0755 xtrachain /opt/xtrachain/bin/xtrachain
