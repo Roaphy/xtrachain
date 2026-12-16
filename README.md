@@ -8,7 +8,7 @@
 Backup chain manager for Percona XtraBackup and MariaDB Backup on RHEL 8/9,
 Debian and Ubuntu. One full backup plus any number of incrementals, a scheduler,
 a local web UI and a CLI. One static binary for x86_64 Linux: no runtime, no
-CPAN, no Node and no build step at run time.
+no extra packages, no Node and no build step at run time.
 
 XtraBackup takes good backups, but it leaves the bookkeeping to you: which
 increments belong to which full, when the log must be applied, and whether the
@@ -316,13 +316,11 @@ neither the config nor clear text anywhere.
 `/var/backups/mysql/.xtrachain/ui-passwd.json` (mode `0600`) holds the user, a
 random salt and a PBKDF2-SHA256 hash, and an upgrade never resets it.
 
-`ui.auth_token_hash` is the older shared-secret login and still works. Set it
-to the SHA-256 hex digest of the password
-(`printf %s "$PASSWORD" | sha256sum`); it is the password with `ui.user`. An old
-plain `ui.auth_token` is hashed and removed the first time the config loads, so
-the secret is never stored in clear text. Both the change form and
-`xtrachain passwd` refuse to touch it. `"ui": { "auth": false }` removes the
-login entirely. Anyone who can reach the port can then restore over your data,
+`ui.auth_token_hash` is the shared-secret login. Set it to the SHA-256 hex
+digest of the password (`printf %s "$PASSWORD" | sha256sum`); it is the password
+with `ui.user`. The secret is never stored in clear text. Both the change form
+and `xtrachain passwd` refuse to touch it. `"ui": { "auth": false }` removes
+the login entirely. Anyone who can reach the port can then restore over your data,
 so use that only on a loopback bind or a firewalled port.
 
 ---
@@ -602,15 +600,6 @@ package, so they survive the upgrade. `dnf` keeps
 `/etc/xtrachain/xtrachain.json` and writes a `.rpmnew` beside it only if the
 shipped default changed. Restart between jobs, not during one: a restart stops
 the running job.
-
-Upgrading from the Perl package (0.3.x) uses the same package name, so `dnf
-upgrade` or `apt install` replaces it and keeps the config, keys, UI password,
-schedule and backups. The old Perl modules under `/opt/xtrachain/lib` are no
-longer used:
-
-```bash
-sudo rm -rf /opt/xtrachain/lib
-```
 
 One name, `xtrachain`: the command, the binary, the UI files and the state
 directory (`/usr/bin/xtrachain`, `/opt/xtrachain`,
