@@ -7,11 +7,18 @@
 
 Backup chain manager for Percona XtraBackup on RHEL 8/9, Debian and Ubuntu:
 one full backup plus any number of incrementals, a scheduler, a local web UI
-and a CLI. Core Perl only — no CPAN, no Node, no build step.
+and a CLI. One static binary for x86_64 Linux — no runtime, no CPAN, no Node,
+no build step.
 
-> **Status: beta, one host.** It manages the machine it runs on: there is no
+> **0.4.0 is the official build.** It replaces the Perl program with a single
+> static binary, with the same commands, web UI and config file. The package
+> name is still `xtrachain`, so an upgrade keeps the config, keys, UI password
+> and backups.
+
+> **Status: one host.** It manages the machine it runs on: there is no
 > central controller, no copy of a backup on another machine, and a restore
-> writes to a datadir on this host only.
+> writes to a datadir on this host only. Keep the UI on localhost or behind an
+> SSH tunnel.
 
 **Why:** XtraBackup takes good backups but leaves the bookkeeping to you — which
 increments belong to which full, when the log has to be applied, and whether the
@@ -54,12 +61,12 @@ the last backup — a restore picks a backup, not an LSN inside one.
 
 ## Requirements
 
+- x86_64 Linux
 - RHEL, Rocky Linux, AlmaLinux or Oracle Linux 8 or 9
-- Debian 12 or newer, or Ubuntu 22.04 or newer (`architecture: all`)
+- Debian 12 or newer, or Ubuntu 22.04 or newer (amd64 package)
 - Percona XtraBackup 8.0 or 8.4
 - MySQL or Percona Server 8.0/8.4 on the same host (not MariaDB: XtraBackup 8.0
   refuses a MariaDB server)
-- Perl 5.26 or newer (`dnf install -y perl`)
 - disk for the backup root, plus free space in `stage_root` (default
   `backup_root/.stage`) at least the size of the largest chain: validate and
   restore copy a chain there before preparing it
@@ -70,18 +77,14 @@ the last backup — a restore picks a backup, not an LSN inside one.
 
 Run these as root on the database host.
 
-### 1. Perl and Percona XtraBackup
+### 1. Percona XtraBackup
 
 ```bash
-dnf install -y perl
 dnf install -y https://repo.percona.com/yum/percona-release-latest.noarch.rpm
 percona-release enable-only tools release
 dnf install -y percona-xtrabackup-84
 xtrabackup --version
 ```
-
-The RPM requires `perl`, so `dnf` pulls it in, but a minimal image often needs
-it named here to be sure.
 
 ### 2. The xtrachain package
 
@@ -91,39 +94,39 @@ per build, and install it:
 
 ```bash
 cd /tmp
-curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.4.0-1.el9.noarch.rpm
-dnf -y install ./xtrachain-0.4.0-1.el9.noarch.rpm
+curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.4.0-3.el9.x86_64.rpm
+dnf -y install ./xtrachain-0.4.0-3.el9.x86_64.rpm
 ```
 
-`xtrachain-0.4.0-1.el8.noarch.rpm` is the same package built on RHEL 8; take
-that file on an EL8 host. The payload is noarch perl, so the files inside are
-the same.
+`xtrachain-0.4.0-3.el8.x86_64.rpm` is the same package built for RHEL 8; take
+that file on an EL8 host. Both RPMs are for x86_64.
 
 Offline, with the RPM already copied to the host:
 
 ```bash
-dnf -y install ./xtrachain-0.4.0-1.el9.noarch.rpm     # or: dnf -y upgrade ./…
+dnf -y install ./xtrachain-0.4.0-3.el9.x86_64.rpm     # or: dnf -y upgrade ./…
 ```
 
 `dnf install ./file.rpm` and `dnf upgrade ./file.rpm` resolve the dependencies;
 `rpm -ivh` installs the files but not what they need. Use `install` the first
 time and `upgrade` after that.
 
-On Debian or Ubuntu the same program ships as `xtrachain_0.4.0-1_all.deb`
-(`architecture: all`); `apt` resolves the dependencies (`perl`, `openssl`,
-`sudo`, `adduser`, `zstd`, `lz4`) and keeps your config on upgrade:
+On Debian or Ubuntu the same program ships as `xtrachain_0.4.0-3_amd64.deb`;
+`apt` resolves the dependencies (`openssl`, `sudo`, `adduser`, `zstd`, `lz4`)
+and keeps your config on upgrade:
 
 ```bash
-apt install ./xtrachain_0.4.0-1_all.deb
-# without apt: dpkg -i ./xtrachain_0.4.0-1_all.deb, then apt -f install
+apt install ./xtrachain_0.4.0-3_amd64.deb
+# without apt: dpkg -i ./xtrachain_0.4.0-3_amd64.deb, then apt -f install
 ```
 
 The package installs:
 
 | Path | What |
 | --- | --- |
-| `/opt/xtrachain` | the program, its modules and the UI |
-| `/usr/bin/xtrachain` | the command |
+| `/opt/xtrachain/bin/xtrachain` | the binary |
+| `/opt/xtrachain/assets` | the web UI files |
+| `/usr/bin/xtrachain` | the command (a link) |
 | `/etc/xtrachain/xtrachain.json` | the config (`%config(noreplace)`, a conffile in the `.deb`) |
 | `/etc/sudoers.d/xtrachain` | the restart and the datadir helper, nothing else |
 | `/usr/libexec/xtrachain-datadir` | moves the datadir aside, sets its owner |
@@ -618,8 +621,8 @@ sudo restorecon -Rv /var/backups/mysql
 
 ```bash
 cd /tmp
-curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.4.0-1.el9.noarch.rpm   # the el8 file on EL8
-sudo dnf -y upgrade ./xtrachain-0.4.0-1.el9.noarch.rpm
+curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.4.0-3.el9.x86_64.rpm   # the el8 file on EL8
+sudo dnf -y upgrade ./xtrachain-0.4.0-3.el9.x86_64.rpm
 sudo systemctl restart xtrachain
 ```
 
@@ -627,8 +630,8 @@ The same on Debian or Ubuntu:
 
 ```bash
 cd /tmp
-curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain_0.4.0-1_all.deb
-sudo apt install ./xtrachain_0.4.0-1_all.deb
+curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain_0.4.0-3_amd64.deb
+sudo apt install ./xtrachain_0.4.0-3_amd64.deb
 sudo systemctl restart xtrachain
 ```
 
@@ -638,15 +641,19 @@ package, so they survive the upgrade. `dnf` keeps your
 shipped default changed. Restart between jobs, not during one: a restart stops
 the running job.
 
-Upgrading from 0.2.0 moves the service account from `mysql` to `xtrachain`, and
-the package fixes the ownership of `/var/backups/mysql`, `/var/log/xtrachain` and
-`/etc/xtrachain` for you. 0.2.1 replaces the old generated token with a stored
-password: the first sign-in is **admin / admin** and must be changed right there,
-or set first with `sudo xtrachain passwd`.
+Upgrading from the Perl package (0.3.x) uses the same package name, so `dnf
+upgrade` or `apt install` replaces it and keeps the config, keys, UI password,
+schedule and backups. The old Perl modules under `/opt/xtrachain/lib` are no
+longer used; remove them after the upgrade if you like:
 
-One name, `xtrachain`. The command, the modules and the state directory all
-carry it — `/usr/bin/xtrachain`, `lib/Xtrachain`, `<backup_root>/.xtrachain` —
-and an upgrade keeps the config, the stored UI password and the backups.
+```bash
+sudo rm -rf /opt/xtrachain/lib
+```
+
+One name, `xtrachain`. The command, the binary, the UI files and the state
+directory all carry it — `/usr/bin/xtrachain`, `/opt/xtrachain`,
+`<backup_root>/.xtrachain` — and an upgrade keeps the config, the stored UI
+password and the backups.
 
 ---
 
@@ -686,50 +693,50 @@ sudo systemctl start xtrachain
 ```
 
 The last command must show user `xtrachain` and
-`/usr/bin/perl -I/opt/xtrachain/lib /opt/xtrachain/bin/xtrachain gui`.
+`/opt/xtrachain/bin/xtrachain gui`.
 
 ---
 
 ## Build and test
 
+On an EL9 host with Go and `rpm-build`:
+
 ```bash
-sudo dnf install -y rpm-build git tar gzip
+sudo dnf install -y rpm-build git tar gzip golang
 git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
-packaging/build-rpm.sh
-sudo dnf -y install ./rpmbuild/RPMS/noarch/xtrachain-0.4.0-1.*.rpm
+git checkout go-port
+packaging/build-rpm-go.sh
+sudo dnf -y install ./rpmbuild/RPMS/x86_64/xtrachain-0.4.0-3.*.rpm
 ```
 
-The Debian package builds without dpkg: `packaging/build-deb.sh` writes
-`debbuild/xtrachain_0.4.0-1_all.deb` with `ar` and `tar` when `dpkg-deb` is not
-installed, and with `dpkg-deb` when it is. Install it with
-`sudo apt install ./debbuild/xtrachain_0.4.0-1_all.deb`.
+On an EL9 host, `RPMBUILD_DIST=.el8 packaging/build-rpm-go.sh` tags a build for
+RHEL 8. The spec is the source of truth for the version.
 
-On an EL9 host, `RPMBUILD_DIST=.el8 packaging/build-rpm.sh` tags a build for
-RHEL 8. The spec is the source of truth for the version, and CI builds the same
-package on every push inside an EL8 and an EL9 container.
+The Debian package builds without dpkg: `packaging/build-deb-go.sh` writes
+`debbuild-go/xtrachain_0.4.0-3_amd64.deb` with `ar` and `tar` when `dpkg-deb`
+is not installed, and with `dpkg-deb` when it is. Install it with
+`sudo apt install ./debbuild-go/xtrachain_0.4.0-3_amd64.deb`.
 
-The suite needs only perl — `t/mock/xtrabackup` stands in for the real binary:
+The suite is Go tests; a mock xtrabackup stands in for the real binary:
 
 ```bash
-prove -Ilib -It/lib t
-for f in t/*.t; do perl -Ilib -It/lib "$f" || break; done   # same, one file at a time
+go test -count=1 ./...
 ```
 
 ### Install without the package
 
-Only for a host without rpm or dnf. Keep `bin/`, `lib/` and `assets/` together
-and start the program through a wrapper — a copy of `bin/xtrachain` in
-`/usr/local/bin` does not work, because it looks for the library next to itself:
+Only for a host without rpm, dnf or apt. Keep the binary and `assets/` together:
 
 ```bash
 git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
-sudo install -d /opt/xtrachain
-sudo cp -r bin lib assets /opt/xtrachain/
-printf '#!/bin/sh\nexec /usr/bin/perl -I/opt/xtrachain/lib /opt/xtrachain/bin/xtrachain "$@"\n' \
-  | sudo tee /usr/local/bin/xtrachain >/dev/null
-sudo chmod 755 /usr/local/bin/xtrachain
+git checkout go-port
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o xtrachain ./cmd/xtrachain
+sudo install -d /opt/xtrachain/bin
+sudo install -m 0755 xtrachain /opt/xtrachain/bin/xtrachain
+sudo cp -r assets /opt/xtrachain/assets
+sudo ln -s /opt/xtrachain/bin/xtrachain /usr/local/bin/xtrachain
 ```
 
 The package also creates the service account and its directories, so without it
@@ -742,7 +749,7 @@ sudo install -d -o xtrachain -g mysql -m 0750 /var/backups/mysql
 sudo install -d -o xtrachain -g mysql -m 0755 /var/log/xtrachain
 ```
 
-Then follow steps 3 to 7, using `/etc/xtrachain.json` and
+Then follow steps 3 to 7, using `/etc/xtrachain/xtrachain.json` and
 `/usr/local/bin/xtrachain` in the unit file.
 
 ---

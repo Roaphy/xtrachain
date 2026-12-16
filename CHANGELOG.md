@@ -4,100 +4,44 @@ What changed in each release, newest first. Every section is also the text of
 that GitHub release, with the packages attached there. Older releases are on the
 [releases page](https://github.com/Roaphy/xtrachain/releases).
 
-## Unreleased
+## 0.4.0 — 2026-12-16
+
+The first official release of the single static binary. It replaces the Perl
+program with the same commands, web UI and config file, and ships as an x86_64
+RPM for RHEL 8 and 9 and an amd64 `.deb` for Debian and Ubuntu.
 
 ### Security
 
-- **Signing out is a POST.** A link or an image on another page can no longer
-  end the session. `GET /logout` answers `405`.
-- **The panel page and its script need a session.** `/assets/index.js` and the
-  other panel files answer `401` without one; only the sign-in files stay public.
-- **A lockout answer no longer counts down in public.** It says "try again
-  later" and gives the wait in a `Retry-After` header.
-- **The session cookie gets `Secure` behind a TLS proxy on this host**, and
-  every answer carries `Permissions-Policy`. HSTS follows HTTPS.
-- **`/api/validate` checks the backup name** with the same rule as
-  `/api/delete`, so a path never reaches a job.
-- **`/api/state` no longer gives the config path**, and the password key file
-  is a name, not a path.
+- **Signing out is a POST.** `GET /logout` answers `405`.
+- **The panel page and its script need a session.** Only the sign-in files stay public.
+- **A lockout answer no longer counts down in public.** It gives the wait in a `Retry-After` header.
+- **The session cookie gets `Secure` behind a TLS proxy on this host**, and every answer carries `Permissions-Policy`.
+- **The validate API checks the backup name** with the same rule as delete.
+- **The state answer no longer gives the config path**, and the password key file is a name, not a path.
 
 ### Added
 
-- **Replica backups.** On a host that copies from another MySQL server the
-  backup now gets `--slave-info --safe-slave-backup`, so it records the source
-  position and can follow a new primary after a restore. XtraBackup 8.0 asks
-  for the safe flag whenever GTID is off and the SQL thread has workers; it
-  stops that thread for the copy, and replication catches up afterwards.
-  `replica` is `auto` by default: the manager asks `SHOW REPLICA STATUS`,
-  falls back to `SHOW SLAVE STATUS`, then looks for a relay log in the
-  datadir. Set it to `on` or `off` to decide for the host yourself. The header
-  of the UI marks a replica, and the configuration form shows what the check
-  found.
-- **The same replica setting in the Perl program.** `replica` is read the same
-  way there, so the old build and the Go build share one config file while
-  both are on the machine, and `t/92-replica.t` covers it.
-
-### Fixed
-
-- **A backup checks the datadir before it starts.** If the account running
-  xtrabackup cannot read or search a path, the backup stops at once and names
-  the path, instead of leaving a partial backup and an InnoDB error.
-- **A failed or cancelled full backup no longer stops the chain.** The failed
-  run is never a base and not part of the chain, so the next increment goes on
-  from the last backup that finished. Before it starts, the increment checks
-  the chain (checkpoints, LSN continuity, status, `ibdata1`) and refuses only
-  when that check finds a problem. A restore still asks for a full, because
-  the datadir itself changed then.
-- **The chain follows `basedir`, not the order of the names.** Two backups can
-  share a second, and a new full then sorts in front of an increment that
-  belongs to the older chain. The chain, verify, prepare and delete now follow
-  the base each backup recorded.
-- **Prune groups the chains by `basedir` too.** Retention counts a chain by
-  the base each backup recorded, so an increment that shares a second with a
-  newer full is deleted with its own chain, not left under the newer one.
-- **The same rules in the Perl program**, with `t/93-chain.t` to cover them.
-- **`validate` on the Perl command line**, so both programs offer the same
-  commands. `t/70-cli.t` runs it.
-- **Delete follows the chain, not the name order.** A backup is refused only
-  when another backup really starts at it (`basedir`), and a failed full, which
-  no chain uses, can be deleted even when later backups sit in the list.
-
-## 0.4.0 — 2026-12-09
-
-### Added
-
-- **The Go program.** The manager is a single static binary now, with the
-  same commands, the same web UI and the same config file as the Perl
-  version. Restore and validate still never prepare the live chain.
-- **`xtrachain validate` is back on the command line**, with the stage,
-  prepare and prove steps the package and the API already had.
-- **A Duration column on every backup row**: the exact time a finished backup
-  took, the time so far for one still being written, and `—` for a backup from
-  before timings were recorded.
+- **The official build is one static binary for x86_64 Linux**, with the same commands, web UI and config file.
+- **`validate` on the command line**, with the stage, prepare and prove steps.
+- **Replica backups** get `--slave-info --safe-slave-backup`, with `replica` set to `auto`, `on` or `off`.
+- **A Duration column on every backup row**: the exact time a finished backup took, or the time so far for one being written.
 - **A CHANGELOG**, this file, and a `SECURITY.md`.
 
 ### Changed
 
-- **The README says what the tool is for and what it is not**: a status line,
-  why the chain bookkeeping is worth automating, who should not use it, and how
-  much space `stage_root` needs.
-- **The MariaDB grant block is gone.** Percona XtraBackup 8.0 refuses a MariaDB
-  server, so the README promised something the binary cannot do.
+- **The README shows the web UI** and says what the tool is for and what it is not.
+- **The header pill says `local only`** and the beta notice is gone.
 
 ### Fixed
 
-- **`verify` accepts a prepared chain.** prepare moves the base to_lsn past
-  the from_lsn the increments recorded, so the old check called a chain
-  that restores fine broken. A prepared base is checked against the
-  newest increment, and an increment that was not applied is still found.
-- **`validate` proves the prepared copy ends at the newest backup**, the
-  check the restore makes before it touches the live datadir.
-- **`validate` works on a chain prepared in place**, which xtrabackup
-  refuses to prepare a second time.
-- **Changing the UI password needs the current password**, so a signed-in
-  tab or a stolen session can no longer lock the real admin out.
-- **The suite no longer needs a writable `/var/log`**, which made `t/82` fail on
-  a non-root CI runner and turned the tests workflow red.
+- **A backup checks the datadir before it starts** and names the unreadable path.
+- **A failed or cancelled full backup no longer stops the chain.**
+- **The chain and prune follow `basedir`**, not the order of backup names.
+- **Delete follows the chain, not the name order.**
+- **`verify` accepts a prepared chain**, and `validate` proves the prepared copy ends at the newest backup.
+- **Changing the UI password needs the current password.**
+- **The MariaDB grant block is gone** from the README, because XtraBackup 8.0 refuses a MariaDB server.
+- **The suite no longer needs a writable `/var/log`.**
 
 ## 0.3.1 — 2026-12-07
 
