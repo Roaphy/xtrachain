@@ -15,7 +15,10 @@ import (
 // then prints is that the file is missing.
 func (c *Config) Socket() string {
 	if socket := c.str("socket"); socket != "" {
-		return socket
+		if strings.HasPrefix(socket, "/") {
+			return filepath.Clean("/" + socket)
+		}
+		return CleanPath(socket)
 	}
 	if configured := c.socketFromDefaults(); configured != "" {
 		return configured

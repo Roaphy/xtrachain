@@ -151,7 +151,8 @@ func (r *Runner) start(argv []string) (*os.File, *exec.Cmd, int) {
 		r.Log.Errorf("refusing to run an empty command")
 		return nil, nil, 255
 	}
-	if safe, err := regexp.MatchString(commandNameRE, argv[0]); err != nil || !safe {
+	matched, _ := regexp.MatchString(commandNameRE, argv[0])
+	if !matched {
 		r.Log.Errorf("refusing to run a command with an unsafe name: %q", argv[0])
 		return nil, nil, 255
 	}

@@ -406,13 +406,42 @@ func (c *Config) Raw() map[string]any { return c.data }
 
 func (c *Config) Path() string          { return c.path }
 func (c *Config) XtrabackupBin() string { return c.str("xtrabackup_bin") }
-func (c *Config) BackupRoot() string    { return c.str("backup_root") }
-func (c *Config) Datadir() string       { return c.str("datadir") }
-func (c *Config) DefaultsFile() string  { return c.str("defaults_file") }
-func (c *Config) User() string          { return c.str("user") }
-func (c *Config) LogFile() string       { return c.str("log_file") }
-func (c *Config) Compress() string      { return c.str("compress") }
-func (c *Config) Encrypt() string       { return c.str("encrypt") }
+
+func (c *Config) BackupRoot() string {
+	value := c.str("backup_root")
+	if strings.HasPrefix(value, "/") {
+		return filepath.Clean("/" + value)
+	}
+	return CleanPath(value)
+}
+
+func (c *Config) Datadir() string {
+	value := c.str("datadir")
+	if strings.HasPrefix(value, "/") {
+		return filepath.Clean("/" + value)
+	}
+	return CleanPath(value)
+}
+
+func (c *Config) DefaultsFile() string {
+	value := c.str("defaults_file")
+	if strings.HasPrefix(value, "/") {
+		return filepath.Clean("/" + value)
+	}
+	return CleanPath(value)
+}
+
+func (c *Config) User() string { return c.str("user") }
+
+func (c *Config) LogFile() string {
+	value := c.str("log_file")
+	if strings.HasPrefix(value, "/") {
+		return filepath.Clean("/" + value)
+	}
+	return CleanPath(value)
+}
+func (c *Config) Compress() string { return c.str("compress") }
+func (c *Config) Encrypt() string  { return c.str("encrypt") }
 
 // DatadirOwner is the ownership handed to the restored datadir, e.g.
 // "mysql:mysql".
@@ -465,7 +494,11 @@ func (c *Config) RestoreRoots() []string {
 		out := make([]string, 0, len(roots))
 		for _, item := range roots {
 			if text, ok := item.(string); ok {
-				out = append(out, text)
+				if strings.HasPrefix(text, "/") {
+					out = append(out, filepath.Clean("/"+text))
+				} else {
+					out = append(out, CleanPath(text))
+				}
 			}
 		}
 		return out
@@ -573,7 +606,10 @@ func (c *Config) UI() UISettings {
 
 func (c *Config) StageRoot() string {
 	if root := c.str("stage_root"); root != "" {
-		return root
+		if strings.HasPrefix(root, "/") {
+			return filepath.Clean("/" + root)
+		}
+		return CleanPath(root)
 	}
 	return filepath.Join(c.BackupRoot(), ".stage")
 }
@@ -584,7 +620,10 @@ func (c *Config) StageRootSet() bool { return c.str("stage_root") != "" }
 
 func (c *Config) StateDir() string {
 	if dir := c.str("state_dir"); dir != "" {
-		return dir
+		if strings.HasPrefix(dir, "/") {
+			return filepath.Clean("/" + dir)
+		}
+		return CleanPath(dir)
 	}
 	return filepath.Join(c.BackupRoot(), ".xtrachain")
 }
@@ -593,7 +632,10 @@ func (c *Config) StateDir() string {
 // default. A full backup and every increment of it are read with this one file.
 func (c *Config) EncryptKeyFile() string {
 	if file := c.str("encrypt_key_file"); file != "" {
-		return file
+		if strings.HasPrefix(file, "/") {
+			return filepath.Clean("/" + file)
+		}
+		return CleanPath(file)
 	}
 	return filepath.Join(filepath.Dir(c.path), "xtrachain-backup.key")
 }
@@ -800,7 +842,10 @@ func (c *Config) RotateEncryptKey() (string, string, error) {
 
 func (c *Config) PasswordKeyFile() string {
 	if file := c.str("password_key_file"); file != "" {
-		return file
+		if strings.HasPrefix(file, "/") {
+			return filepath.Clean("/" + file)
+		}
+		return CleanPath(file)
 	}
 	return filepath.Join(filepath.Dir(c.path), "xtrachain.key")
 }
