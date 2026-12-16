@@ -1,7 +1,6 @@
 # xtrachain
 
 [![tests](https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml/badge.svg)](https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml)
-[![rpm](https://github.com/Roaphy/xtrachain/actions/workflows/rpm.yml/badge.svg)](https://github.com/Roaphy/xtrachain/actions/workflows/rpm.yml)
 [![OSV-Scanner](https://github.com/Roaphy/xtrachain/actions/workflows/osv-scanner.yml/badge.svg)](https://github.com/Roaphy/xtrachain/actions/workflows/osv-scanner.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Roaphy/xtrachain/badge)](https://scorecard.dev/viewer/?uri=github.com/Roaphy/xtrachain)
 [![latest release](https://img.shields.io/github/v/release/Roaphy/xtrachain)](https://github.com/Roaphy/xtrachain/releases/latest)
@@ -647,6 +646,8 @@ is a design alignment, not a certification, formal audit or compliance claim.
 
 GitHub runs these checks on the repository:
 
+- **Tests** run formatting checks, `go vet ./...`, `go test ./...` and
+  `go build ./...` on pushes and pull requests.
 - **CodeQL code scanning** runs in `.github/workflows/codeql.yml` on pushes,
   pull requests and a weekly schedule for Actions, Go, JavaScript/TypeScript and
   Python. **CodeQL Code Quality** uses default setup for Go,

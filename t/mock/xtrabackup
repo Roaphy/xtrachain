@@ -2,7 +2,7 @@
 #
 # Mock xtrabackup for the test suite.
 #
-# It implements exactly the invocations Xtrachain::Backup makes, and nothing else, so
+# It implements exactly the invocations the backup code makes, and nothing else, so
 # the backup/restore logic can be tested end to end on a machine with no MySQL
 # and no Percona packages. What it imitates on purpose:
 #

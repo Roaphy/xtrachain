@@ -119,6 +119,7 @@ GitHub runs these automated checks on the repository:
 
 | Control | What it does | When it runs |
 | --- | --- | --- |
+| Tests | Runs formatting checks, go vet, go test and go build | Push and pull request |
 | CodeQL code scanning | Runs the pinned advanced workflow in `.github/workflows/codeql.yml`, finds code security issues and uploads SARIF to Code Scanning | Push, pull request and weekly schedule |
 | CodeQL Code Quality | Finds maintainability and quality issues | Push, pull request and weekly schedule |
 | OSV-Scanner | Scans Go module dependencies, uploads SARIF to Code Scanning, and fails a pull request that adds a new vulnerability | Push to `main`, pull requests and weekly schedule |
