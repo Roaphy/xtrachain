@@ -4,6 +4,13 @@ What changed in each release, newest first. Every section is also the text of
 that GitHub release, with the packages attached there. Older releases are on the
 [releases page](https://github.com/Roaphy/xtrachain/releases).
 
+## 0.4.1 — 2026-12-16
+
+- **MariaDB support.** xtrachain reads `mariadb_backup_checkpoints`, accepts the `full-backuped` backup type, and prepares, validates and restores MariaDB chains with `mariadb-backup`.
+- **Automatic tool detection.** The new default `xtrabackup_bin: "auto"` finds MariaDB from the data directory and uses `mariadb-backup` on MariaDB or `xtrabackup` on MySQL. Each backup records the tool that made it.
+- **MariaDB compression and encryption.** MariaDB backups use QuickLZ compression and are encrypted by xtrachain itself, since `mariadb-backup` has no AES option.
+- **MariaDB README steps**, including install of `mariadb-backup` and `qpress`, and MariaDB backup grants with `BINLOG MONITOR`.
+
 ## 0.4.0 — 2026-12-16
 
 0.4.0 is the Go build. It replaces the Perl program as the official release and keeps the same features as 0.3.2.

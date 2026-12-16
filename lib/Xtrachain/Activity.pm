@@ -11,7 +11,7 @@ use File::Path ();
 use File::Spec ();
 use JSON::PP ();
 
-our $VERSION = '0.4.0';
+our $VERSION = '0.4.1';
 
 # How many entries are kept; the oldest fall off the front.
 our $KEEP = 500;

@@ -20,7 +20,7 @@ import (
 )
 
 // Version is the release this binary was built from.
-const Version = "0.4.0"
+const Version = "0.4.1"
 
 // Prog is the one command the package installs.
 const Prog = "xtrachain"

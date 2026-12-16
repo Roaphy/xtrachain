@@ -11,7 +11,7 @@ One full backup plus any number of incrementals, a scheduler, a local web UI
 and a CLI. One static binary for x86_64 Linux: no runtime, no CPAN, no Node,
 no build step at run time.
 
-> **0.4.0 is the official build.** It replaces the Perl program with a single
+> **0.4.1 is the official build.** It replaces the Perl program with a single
 > static binary, with the same commands, web UI and config file. The package
 > name is still `xtrachain`, so an upgrade keeps the config, keys, UI password
 > and backups.
@@ -96,13 +96,13 @@ Get the package for your release from the
 **RHEL, Rocky, AlmaLinux, Oracle Linux**
 
 ```bash
-dnf -y install ./xtrachain-0.4.0-1.el9.x86_64.rpm     # the .el8 file on EL8
+dnf -y install ./xtrachain-0.4.1-1.el9.x86_64.rpm     # the .el8 file on EL8
 ```
 
 **Debian, Ubuntu**
 
 ```bash
-apt install ./xtrachain_0.4.0-1_amd64.deb
+apt install ./xtrachain_0.4.1-1_amd64.deb
 ```
 
 Both RPMs are for x86_64 and include the binary and the web UI files in
@@ -130,7 +130,7 @@ The package creates the system account `xtrachain` (member of the `mysql`
 group). It does not start the service.
 
 ```bash
-xtrachain --version        # xtrachain 0.4.0
+xtrachain --version        # xtrachain 0.4.1
 xtrachain --help
 ```
 
@@ -637,14 +637,14 @@ Get the package for the new version from the
 [releases page](https://github.com/Roaphy/xtrachain/releases/latest), then:
 
 ```bash
-sudo dnf -y upgrade ./xtrachain-0.4.0-1.el9.x86_64.rpm   # the .el8 file on EL8
+sudo dnf -y upgrade ./xtrachain-0.4.1-1.el9.x86_64.rpm   # the .el8 file on EL8
 sudo systemctl restart xtrachain
 ```
 
 On Debian or Ubuntu:
 
 ```bash
-sudo apt install ./xtrachain_0.4.0-1_amd64.deb
+sudo apt install ./xtrachain_0.4.1-1_amd64.deb
 sudo systemctl restart xtrachain
 ```
 

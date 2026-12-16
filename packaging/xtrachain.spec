@@ -1,5 +1,5 @@
 Name:           xtrachain
-Version:        0.4.0
+Version:        0.4.1
 Release:        1%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI
 
