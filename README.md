@@ -362,14 +362,13 @@ cannot be restored.
 
 ## The service account and sudo
 
-The service runs as `xtrachain`, not `root` and not `mysql`. Membership in the
-`mysql` group is enough to read a datadir that is `750` and owned by
+The service runs as `xtrachain`, not `root` and not `mysql`. It is in the
+`mysql` group, so it can read a datadir that is `750` and owned by
 `mysql:mysql`.
 
-A restore replaces the datadir under a running server, so two steps need root:
-moving the old datadir aside (its parent belongs to root) and giving the
-restored files back to their owner. Both go through one helper that takes the
-path and the owner from the config, so no datadir is written into sudoers:
+A restore needs root for two steps: move the old datadir aside, and give the
+restored files back to their owner. The package adds two sudo rules for these
+steps:
 
 ```bash
 cat /etc/sudoers.d/xtrachain
@@ -378,16 +377,22 @@ cat /etc/sudoers.d/xtrachain
 visudo -cf /etc/sudoers.d/xtrachain     # syntax check
 ```
 
-`xtrachain-datadir move-aside <datadir>` renames the datadir to
-`<datadir>.pre-restore-<stamp>` and puts an empty directory back, which is what
-`--copy-back` needs. `xtrachain-datadir chown <datadir> <owner>` hands the
-restored files to `datadir_owner`. The helper refuses anything that is not a
-plain directory with a sensible parent and a plain `user:group`, so changing
-`datadir` or `datadir_owner` never needs a sudoers edit. **Validate** checks
-both steps, so a chain that validates can be restored.
+The helper takes the path and the owner from the config. No datadir is written
+in the sudoers file.
 
-If the database service is not called `mysqld`, change the name in both places:
-`mysql_restart_command` in the config and the `systemctl` line in the sudoers
+- `xtrachain-datadir move-aside <datadir>` renames the datadir to
+  `<datadir>.pre-restore-<stamp>` and makes an empty directory in its place.
+  `--copy-back` needs this.
+- `xtrachain-datadir chown <datadir> <owner>` gives the restored files to
+  `datadir_owner`.
+
+The helper refuses a path that is not a plain directory, a bad parent, or an
+owner that is not `user:group`. If you change `datadir` or `datadir_owner`, you
+do not need to edit the sudoers file. **Validate** checks both steps, so a chain
+that validates can be restored.
+
+If your database service is not `mysqld`, change the name in two places:
+`mysql_restart_command` in the config, and the `systemctl` rule in the sudoers
 file. For a service called `mysql`:
 
 ```json
@@ -398,14 +403,14 @@ file. For a service called `mysql`:
 xtrachain ALL=(root) NOPASSWD: /usr/bin/systemctl restart mysql, /usr/bin/systemctl start mysql
 ```
 
-Remove `datadir_owner` from the config to skip the ownership change when the
-service account already owns the datadir. Without the restart rule a restore
-still completes; the job log says MySQL was not restarted and prints the
-command to run.
+If the service account already owns the datadir, remove `datadir_owner` from the
+config. Without the restart rule, a restore still finishes. The job log says
+MySQL was not restarted and shows the command to run.
 
 To use another account, set `User=` in
-`/usr/lib/systemd/system/xtrachain.service`, give it the same sudoers line and
-ownership of `/var/backups/mysql`, `/var/log/xtrachain` and `/etc/xtrachain`.
+`/usr/lib/systemd/system/xtrachain.service`, give it the same sudoers line, and
+give it ownership of `/var/backups/mysql`, `/var/log/xtrachain` and
+`/etc/xtrachain`.
 
 ---
 
