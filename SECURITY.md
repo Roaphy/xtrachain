@@ -16,8 +16,9 @@ Fixes go into the newest release. There are no backports to older tags.
 
 ## Reporting a vulnerability
 
-**Do not open a public issue.** Use GitHub's private reporting: the repository's
-**Security** tab → **Report a vulnerability**. That opens a private advisory only
+**Do not open a public issue.** Use GitHub's private reporting at
+<https://github.com/Roaphy/xtrachain/security/advisories/new> (the repository's
+**Security** tab → **Report a vulnerability**). That opens a private advisory only
 the maintainer can see. It keeps the details out of the issue tracker until
 there is a fix and a release.
 
