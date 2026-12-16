@@ -638,16 +638,19 @@ is a design alignment, not a certification, formal audit or compliance claim.
   result and time.
 - **Tests:** the Go test suite covers failure cases such as tamper detection,
   rollback, locks, low disk space, broken chains, path traversal, login limits
-  and password policy. Run it with `go test ./...`. `go vet ./...` and
-  `go build ./...` are also available.
+  and password policy. Native Go fuzz tests in `internal/config` check path
+  cleaning; run a fuzz session with
+  `go test -fuzz=FuzzCleanPath -fuzztime=30s ./internal/config`. Run the tests
+  with `go test ./...`. `go vet ./...` and `go build ./...` are also available.
 
 ### Automated checks and repository security
 
 GitHub runs these checks on the repository:
 
-- **CodeQL code scanning** and **CodeQL Code Quality** use default setup on
-  pushes, pull requests and a weekly schedule for Go, JavaScript/TypeScript and
-  Python.
+- **CodeQL code scanning** runs in `.github/workflows/codeql.yml` on pushes,
+  pull requests and a weekly schedule for Actions, Go, JavaScript/TypeScript and
+  Python. **CodeQL Code Quality** uses default setup for Go,
+  JavaScript/TypeScript and Python.
 - **OSV-Scanner** scans `go.mod` (and `go.sum` when present) on push to `main`,
   pull requests and a weekly schedule. It uploads SARIF results to Code
   Scanning, and the pull-request check fails if it finds a new vulnerability.
