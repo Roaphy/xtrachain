@@ -55,7 +55,7 @@ Out of scope:
 - the default `admin`/`admin` login before it has been changed: the UI refuses
   everything but the change form until it is.
 
-## Security and reliability mechanisms
+## Application security and reliability
 
 xtrachain is designed with secure coding and reliability practices aligned with
 OWASP ASVS, the NCA Secure Coding guidelines and ISO/IEC 25010 principles. This
@@ -113,7 +113,49 @@ What the code does:
   only the datadir helper and the database restart command. Security events are
   logged with the user, source address, result and time.
 
-What the deployment must add:
+## Repository security and supply-chain controls
+
+GitHub runs these automated checks on the repository:
+
+| Control | What it does | When it runs |
+| --- | --- | --- |
+| CodeQL code scanning | Finds code security issues and uploads SARIF to Code Scanning | Push, pull request and weekly schedule |
+| CodeQL Code Quality | Finds maintainability and quality issues | Push, pull request and weekly schedule |
+| OSV-Scanner | Scans Go module dependencies, uploads SARIF to Code Scanning, and fails a pull request that adds a new vulnerability | Push to `main`, pull requests and weekly schedule |
+| OSSF Scorecard | Checks repository security practices, publishes results and uploads SARIF | Push to `main`, weekly schedule and branch protection changes |
+| Dependabot | Raises alerts and opens security updates and weekly version updates for Go modules and GitHub Actions | Continuous alerts; weekly update checks |
+| Secret scanning | Finds committed secrets and blocks pushes with known secret patterns | Push and repository history |
+
+Repository settings also enable the dependency graph, Dependabot alerts and
+security updates, private vulnerability reporting, and secret scanning push
+protection. Non-provider secret patterns and validity checks need GitHub Secret
+Protection on an organization-owned repository, so they stay disabled here.
+
+All workflow actions are pinned to full commit SHAs with version comments.
+Workflows use read-only default permissions, and write permissions apply only
+to the job that needs them.
+
+### Release build provenance
+
+On a `v*` tag, `.github/workflows/release.yml` builds the Linux amd64 CLI
+binary, a `.tar.gz` archive with the web assets and SHA-256 checksums, and EL8
+and EL9 x86_64 RPM packages. It uses `actions/attest` to create SLSA build
+provenance attestations for the CLI binary, archive and RPM packages, then
+uploads them to the GitHub Release. Because the repository is public, GitHub
+Artifact Attestations works without GitHub Enterprise Cloud.
+
+Verify a release file after download:
+
+```bash
+gh attestation verify xtrachain_<version>_linux_amd64.tar.gz --repo Roaphy/xtrachain
+gh attestation verify xtrachain-<version>-1.el9.x86_64.rpm --repo Roaphy/xtrachain
+```
+
+Use the actual version and the `.el8` RPM name where it applies. Attestations
+are available for files produced by the tag release workflow. The release
+checksums file covers the CLI binary and archive.
+
+## What the deployment must add
 
 - TLS in front of the UI. The app speaks HTTP and trusts no forwarding header
   except `X-Forwarded-Proto` from a proxy on the same host. Keep the UI on
@@ -129,10 +171,15 @@ What the deployment must add:
   this.
 - Key management: generation, backup, rotation and revocation. Keep the backup
   key and its `.d` directory safe; without them encrypted backups cannot be read.
-- Patching, vulnerability management, SAST/DAST and a penetration test.
+- Patching, vulnerability management, dynamic application security testing
+  (DAST) and periodic penetration testing of the deployed service. The
+  repository has CodeQL, OSV-Scanner and secret scanning, but those checks do
+  not test your running deployment or your host.
 - Password expiry and history. The app has neither; an operator can change the
   password at any time.
-- A secure development life cycle, code review and secret scanning.
+- Code review, branch protection and change management for your deployment
+  process. Enable branch protection on `main` to require review and passing
+  checks.
 
 ## Compliance note
 

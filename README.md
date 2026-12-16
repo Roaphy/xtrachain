@@ -2,13 +2,15 @@
 
 [![tests](https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml/badge.svg)](https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml)
 [![rpm](https://github.com/Roaphy/xtrachain/actions/workflows/rpm.yml/badge.svg)](https://github.com/Roaphy/xtrachain/actions/workflows/rpm.yml)
+[![OSV-Scanner](https://github.com/Roaphy/xtrachain/actions/workflows/osv-scanner.yml/badge.svg)](https://github.com/Roaphy/xtrachain/actions/workflows/osv-scanner.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Roaphy/xtrachain/badge)](https://scorecard.dev/viewer/?uri=github.com/Roaphy/xtrachain)
 [![latest release](https://img.shields.io/github/v/release/Roaphy/xtrachain)](https://github.com/Roaphy/xtrachain/releases/latest)
 [![licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
 Backup chain manager for Percona XtraBackup and MariaDB Backup on RHEL 8/9,
 Debian and Ubuntu. One full backup plus any number of incrementals, a scheduler,
 a local web UI and a CLI. One static binary for x86_64 Linux: no runtime, no
-no extra packages, no Node and no build step at run time.
+extra packages, no Node and no build step at run time.
 
 XtraBackup takes good backups, but it leaves the bookkeeping to you: which
 increments belong to which full, when the log must be applied, and whether the
@@ -613,30 +615,72 @@ xtrachain is designed with secure coding and reliability practices aligned with
 OWASP ASVS, the NCA Secure Coding guidelines and ISO/IEC 25010 principles. This
 is a design alignment, not a certification, formal audit or compliance claim.
 
-- **Backup and restore checks:** SHA-256 manifests, LSN chain checks, staged
-  Validate, restore pre-checks, a post-copy hash check and datadir rollback on
-  failure, free-space checks, and a per-backup encryption key store.
-- **Jobs and state:** one job at a time, a backup-root file lock, atomic
-  temp-and-rename writes for config and state, a safe state move on `backup_root`
-  change, and fixed backup name checks.
-- **Secrets and access:** MySQL password encrypted at rest, a salted
-  PBKDF2-SHA256 UI password record with a strong password rule, session timeout
-  and login rate limits, Host/Origin checks and browser security headers.
-- **Safe commands:** no shell. Commands use argument lists. The root helper and
-  the sudoers rules allow only the datadir swap and the database restart.
-- **Tests:** the Go suite covers failure cases (tamper, rollback, locks, low
-  disk space, broken chains, path traversal, login limits, password policy), and
-  GitHub Actions runs it on each push.
+### Application controls
 
-Organizational compliance, such as with NCA ECC-2:2024, depends on your own
-infrastructure, deployment configuration and governance. TLS, network controls,
-MFA, central logging, key management and patching stay with the operator.
+- **Backup and restore integrity:** every backup has a SHA-256 manifest. LSN
+  chain checks, staged Validate and a pre-write LSN check prove the chosen chain
+  can be restored. Validate and restore check free space and datadir read
+  access. Restore verifies every copied file by SHA-256 and size, and puts the
+  old datadir back if a copy fails.
+- **Jobs and state:** one job runs at a time. A file lock on the backup root
+  stops two processes from changing backups together. Config, job, schedule,
+  activity and login-limit files use temporary-file writes and rename. A
+  `backup_root` change moves state safely. Backup names follow a fixed pattern
+  and path traversal is rejected.
+- **Secrets and access:** the MySQL password is encrypted at rest. The UI
+  password is a salted PBKDF2-SHA256 record with a strong password rule. UI
+  sessions expire after 30 idle minutes. Login limits, Host and Origin checks
+  and browser security headers protect the web UI. A per-backup encryption key
+  store keeps old chains readable after key rotation.
+- **Safe commands:** xtrachain does not use a shell. Commands use argument
+  lists. The root helper and sudoers rules allow only the datadir swap and the
+  database restart. Security events are logged with user, source address,
+  result and time.
+- **Tests:** the Go test suite covers failure cases such as tamper detection,
+  rollback, locks, low disk space, broken chains, path traversal, login limits
+  and password policy. Run it with `go test ./...`. `go vet ./...` and
+  `go build ./...` are also available.
+
+### Automated checks and repository security
+
+GitHub runs these checks on the repository:
+
+- **CodeQL code scanning** and **CodeQL Code Quality** use default setup on
+  pushes, pull requests and a weekly schedule for Go, JavaScript/TypeScript and
+  Python.
+- **OSV-Scanner** scans `go.mod` (and `go.sum` when present) on push to `main`,
+  pull requests and a weekly schedule. It uploads SARIF results to Code
+  Scanning, and the pull-request check fails if it finds a new vulnerability.
+- **OSSF Scorecard** runs on push to `main`, a weekly schedule and branch
+  protection changes. It publishes its results and uploads SARIF to Code
+  Scanning.
+- **Dependabot** has alerts, security updates and weekly version updates for Go
+  modules and GitHub Actions enabled. The dependency graph is enabled.
+- **Secret scanning** with push protection and **private vulnerability
+  reporting** are enabled.
+- All workflow actions are pinned to full commit SHAs with version comments.
+  Workflows use read-only default permissions, and write permissions apply only
+  to the job that needs them.
+- On a `v*` tag, `.github/workflows/release.yml` builds the Linux amd64 CLI
+  binary, a `.tar.gz` archive with the web assets and SHA-256 checksums, and
+  EL8/EL9 x86_64 RPMs. It attaches SLSA build provenance attestations to the CLI
+  binary, archive and RPMs with `actions/attest`. To verify a downloaded file:
+
+  ```bash
+  gh attestation verify xtrachain-0.4.1-1.el9.x86_64.rpm --repo Roaphy/xtrachain
+  gh attestation verify xtrachain_0.4.1_linux_amd64.tar.gz --repo Roaphy/xtrachain
+  ```
+
+  Use the file names for the release you downloaded. The release checksums
+  file covers the CLI binary and archive.
+
+Current scan results are in the repository's **Security** tab. The full policy
+and deployment checklist are in [SECURITY.md](SECURITY.md).
 
 ### Reporting a security issue
 
 Do not open a public issue. Report the problem privately through GitHub, as
-[SECURITY.md](SECURITY.md) describes. That file also lists all controls and the
-deployment checklist.
+[SECURITY.md](SECURITY.md) describes.
 
 ---
 
