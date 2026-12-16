@@ -158,18 +158,20 @@ to the job that needs them.
 ### Release build provenance
 
 On a `v*` tag, `.github/workflows/release.yml` builds the Linux amd64 CLI
-binary, a `.tar.gz` archive with the web assets and SHA-256 checksums, and EL8
-and EL9 x86_64 RPM packages. It uses `actions/attest` to create SLSA build
-provenance attestations for the CLI binary, archive and RPM packages, then
-uploads them to the GitHub Release. Because the repository is public, GitHub
-Artifact Attestations works without GitHub Enterprise Cloud. The Debian package
-is built with `packaging/build-deb-go.sh` when needed.
+binary, a `.tar.gz` archive with the web assets and SHA-256 checksums, EL8 and
+EL9 x86_64 RPM packages and the amd64 Debian package. It uses `actions/attest`
+to create SLSA build provenance attestations for the CLI binary, archive, RPM
+packages and Debian package, then uploads them to the GitHub Release. Because
+the repository is public, GitHub Artifact Attestations works without GitHub
+Enterprise Cloud. The Debian package is built in the workflow with
+`packaging/build-deb-go.sh`.
 
 Verify a release file after download:
 
 ```bash
 gh attestation verify xtrachain_<version>_linux_amd64.tar.gz --repo Roaphy/xtrachain
 gh attestation verify xtrachain-<version>-1.el9.x86_64.rpm --repo Roaphy/xtrachain
+gh attestation verify xtrachain_<version>-1_amd64.deb --repo Roaphy/xtrachain
 ```
 
 Use the actual version and the `.el8` RPM name where it applies. Attestations
