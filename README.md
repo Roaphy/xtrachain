@@ -673,46 +673,6 @@ directory (`/usr/bin/xtrachain`, `/opt/xtrachain`,
 
 ---
 
-## Troubleshooting
-
-**Forgotten UI password.** Run `sudo xtrachain passwd` to set a new one for the
-record on this host. The next request uses it; no restart is needed.
-
-**Restore refused.** `target outside restore_roots`: add that directory to
-`restore_roots`. `datadir is not empty`: pass `--force` or pick an empty
-directory.
-
-**Backups fail with access denied.** The backup user is missing a grant from
-step 3; `SHOW GRANTS FOR 'bck_user'@'localhost'` shows what it has. A password
-also has to be set in **Config** or in `MYSQL_PWD`. If the log still says
-`(using password: NO)`, the stored password cannot be decrypted because its key
-is unreadable by the service account:
-
-```bash
-sudo chown xtrachain:mysql /etc/xtrachain.key
-sudo chmod 0600 /etc/xtrachain.key
-sudo systemctl restart xtrachain
-```
-
-**`cannot write log file /var/log/xtrachain/xtrachain.log: Permission denied`.**
-The service runs an old copy of the program, usually installed by hand in
-`/usr/local/bin` before the package. Its jobs run as `mysql` and cannot write
-the log the package gives to `xtrachain`:
-
-```bash
-ps -o user,args -p "$(systemctl show -p MainPID --value xtrachain)"
-sudo systemctl stop xtrachain
-sudo mv /usr/local/bin/xtrachain /root/xtrachain.stale 2>/dev/null
-sudo rm -rf /usr/local/lib/Xtrachain   # modules from a hand install
-sudo chown -R xtrachain:mysql /var/backups/mysql /var/log/xtrachain
-sudo systemctl start xtrachain
-```
-
-The first command must show user `xtrachain` and
-`/opt/xtrachain/bin/xtrachain gui`.
-
----
-
 ## Install without the package
 
 Only for a host without rpm, dnf or apt. Keep the binary and `assets/` together:
