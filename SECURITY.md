@@ -5,6 +5,16 @@ restore, move it aside through a small root helper. It keeps a MySQL password
 encrypted at rest and protects the web UI with its own login. A report about any
 of that is welcome.
 
+## Contents
+
+- [Supported versions](#supported-versions)
+- [Reporting a vulnerability](#reporting-a-vulnerability)
+- [Scope](#scope)
+- [Application security and reliability](#application-security-and-reliability)
+- [Repository security and supply chain](#repository-security-and-supply-chain)
+- [Deployment requirements](#deployment-requirements)
+- [Compliance note](#compliance-note)
+
 ## Supported versions
 
 | Version | Supported |
@@ -18,8 +28,8 @@ Fixes go into the newest release. There are no backports to older tags.
 
 **Do not open a public issue.** Use GitHub's private reporting at
 <https://github.com/Roaphy/xtrachain/security/advisories/new> (the repository's
-**Security** tab → **Report a vulnerability**). That opens a private advisory only
-the maintainer can see. It keeps the details out of the issue tracker until
+**Security** tab → **Report a vulnerability**). That opens a private advisory
+only the maintainer can see. It keeps the details out of the issue tracker until
 there is a fix and a release.
 
 Please include:
@@ -110,22 +120,27 @@ What the code does:
   It has no inline CSS or JavaScript. Commands run as argument lists, not
   through a shell. The `xtrachain-datadir` helper accepts only a plain directory
   with a sensible parent and a plain `user:group` owner. The sudoers file allows
-  only the datadir helper and the database restart command. Security events are
-  logged with the user, source address, result and time.
+  only the datadir helper and the database restart/start command. Security
+  events are logged with the user, source address, result and time.
 
-## Repository security and supply-chain controls
+## Repository security and supply chain
 
 GitHub runs these automated checks on the repository:
 
 | Control | What it does | When it runs |
 | --- | --- | --- |
-| Tests | Runs formatting checks, go vet, go test and go build | Push and pull request |
-| CodeQL code scanning | Runs the pinned advanced workflow in `.github/workflows/codeql.yml`, finds code security issues and uploads SARIF to Code Scanning | Push, pull request and weekly schedule |
-| CodeQL Code Quality | Finds maintainability and quality issues | Push, pull request and weekly schedule |
-| OSV-Scanner | Scans Go module dependencies, uploads SARIF to Code Scanning, and fails a pull request that adds a new vulnerability | Push to `main`, pull requests and weekly schedule |
-| OSSF Scorecard | Checks repository security practices, publishes results and uploads SARIF | Push to `main`, weekly schedule and branch protection changes |
+| Branch ruleset | Stops deletion and force pushes on `main`, requires linear history, and requires the Go tests, CodeQL checks and OSV pull-request check with the branch up to date | Always on `main` |
+| Tests | Runs formatting checks, `go vet`, `go test` and `go build` | Every push, pull request and manual run |
+| CodeQL code scanning | Runs the pinned advanced workflow in `.github/workflows/codeql.yml` for Actions, Go and JavaScript/TypeScript, finds code security issues and uploads SARIF to Code Scanning | Push and pull request to `main`, weekly schedule and manual run |
+| CodeQL Code Quality | Uses default setup for Go and JavaScript/TypeScript to find maintainability and quality issues | Push, pull request and weekly schedule |
+| OSV-Scanner | Scans Go module dependencies in `go.mod` (and `go.sum` when present), uploads SARIF to Code Scanning, and fails a pull request that adds a new vulnerability | Push to `main`, pull requests and weekly schedule |
+| OpenSSF Scorecard | Checks repository security practices, publishes results and uploads SARIF to Code Scanning | Push to `main`, weekly schedule and branch protection changes |
 | Dependabot | Raises alerts and opens security updates and weekly version updates for Go modules and GitHub Actions | Continuous alerts; weekly update checks |
 | Secret scanning | Finds committed secrets and blocks pushes with known secret patterns | Push and repository history |
+
+The `main` ruleset has no bypass actors. It does not yet require a pull request
+review; add a `pull_request` rule with required reviewers and a CODEOWNERS file
+when a second maintainer is available.
 
 Repository settings also enable the dependency graph, Dependabot alerts and
 security updates, private vulnerability reporting, and secret scanning push
@@ -147,7 +162,8 @@ binary, a `.tar.gz` archive with the web assets and SHA-256 checksums, and EL8
 and EL9 x86_64 RPM packages. It uses `actions/attest` to create SLSA build
 provenance attestations for the CLI binary, archive and RPM packages, then
 uploads them to the GitHub Release. Because the repository is public, GitHub
-Artifact Attestations works without GitHub Enterprise Cloud.
+Artifact Attestations works without GitHub Enterprise Cloud. The Debian package
+is built with `packaging/build-deb-go.sh` when needed.
 
 Verify a release file after download:
 
@@ -160,7 +176,7 @@ Use the actual version and the `.el8` RPM name where it applies. Attestations
 are available for files produced by the tag release workflow. The release
 checksums file covers the CLI binary and archive.
 
-## What the deployment must add
+## Deployment requirements
 
 - TLS in front of the UI. The app speaks HTTP and trusts no forwarding header
   except `X-Forwarded-Proto` from a proxy on the same host. Keep the UI on
@@ -182,9 +198,11 @@ checksums file covers the CLI binary and archive.
   not test your running deployment or your host.
 - Password expiry and history. The app has neither; an operator can change the
   password at any time.
-- Code review, branch protection and change management for your deployment
-  process. Enable branch protection on `main` to require review and passing
-  checks.
+- Code review and change management for your deployment process. The repository
+  ruleset already blocks direct changes that fail the required checks, enforces
+  linear history and requires the branch to be up to date. Add required
+  reviewers and CODEOWNERS to enforce review on `main`, and review changes in
+  your deployment process.
 
 ## Compliance note
 
