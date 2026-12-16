@@ -98,7 +98,7 @@ jobs:
           msg=$(perl -pe 's/%/%25/g; s/\r//g; s/\n/%0A/g' "$RUNNER_TEMP/why.txt")
           echo "::error title=xtrachain rpm failure::$msg"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: xtrachain-rpm-el${{ matrix.el }}
           path: rpmbuild/RPMS/noarch/xtrachain-*.rpm
