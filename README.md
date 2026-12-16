@@ -11,7 +11,7 @@ One full backup plus any number of incrementals, a scheduler, a local web UI
 and a CLI. One static binary for x86_64 Linux: no runtime, no CPAN, no Node,
 no build step at run time.
 
-> **0.4.1 is the official build.** It replaces the Perl program with a single
+> **0.4.x is the official build.** It replaces the Perl program with a single
 > static binary, with the same commands, web UI and config file. The package
 > name is still `xtrachain`, so an upgrade keeps the config, keys, UI password
 > and backups.
@@ -159,7 +159,11 @@ MariaDB name for `REPLICATION CLIENT`.
 
 ```sql
 CREATE USER 'bck_user'@'localhost' IDENTIFIED BY 'CHANGE_ME_strong_password';
-GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, RELOAD, PROCESS, REFERENCES, INDEX, ALTER, SHOW DATABASES, LOCK TABLES, EXECUTE, BINLOG MONITOR, SHOW VIEW, EVENT, TRIGGER ON *.* TO 'bck_user'@'localhost';
+REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'bck_user'@'localhost';
+GRANT SELECT, RELOAD, LOCK TABLES, SHOW DATABASES, REPLICATION CLIENT, PROCESS, SHOW VIEW, TRIGGER, EVENT, EXECUTE ON *.* TO 'bck_user'@'localhost';
+GRANT INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER, REFERENCES ON *.* TO 'bck_user'@'localhost';
+GRANT SUPER ON *.* TO 'bck_user'@'localhost';
+GRANT ALL PRIVILEGES ON *.* TO 'bck_user'@'localhost';
 FLUSH PRIVILEGES;
 ```
 
