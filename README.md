@@ -81,38 +81,24 @@ xtrabackup --version
 
 ### 2. xtrachain
 
+Get the package for your release from the
+[releases page](https://github.com/Roaphy/xtrachain/releases/latest).
+
 **RHEL, Rocky, AlmaLinux, Oracle Linux**
 
 ```bash
-dnf install -y rpm-build git tar gzip golang
-git clone https://github.com/Roaphy/xtrachain.git
-cd xtrachain
-packaging/build-rpm-go.sh
-dnf -y install ./rpmbuild/RPMS/x86_64/xtrachain-0.4.0-1.el9.x86_64.rpm
+dnf -y install ./xtrachain-0.4.0-1.el9.x86_64.rpm     # the .el8 file on EL8
 ```
-
-On EL8, build with `RPMBUILD_DIST=.el8 packaging/build-rpm-go.sh` and install
-`xtrachain-0.4.0-1.el8.x86_64.rpm`. Both RPMs are for x86_64 and include the
-binary and the web UI files in `/opt/xtrachain/assets`.
 
 **Debian, Ubuntu**
 
 ```bash
-apt install -y golang-go git tar gzip
-git clone https://github.com/Roaphy/xtrachain.git
-cd xtrachain
-packaging/build-deb-go.sh
-apt install ./debbuild-go/xtrachain_0.4.0-1_amd64.deb
+apt install ./xtrachain_0.4.0-1_amd64.deb
 ```
 
-The `.deb` depends on `openssl`, `sudo`, `adduser`, `zstd` and `lz4`, and keeps
-your config on upgrade.
-
-To install a package copied to the host without rebuilding it:
-
-```bash
-dnf -y install ./xtrachain-0.4.0-1.el9.x86_64.rpm      # or: dnf -y upgrade ./…
-```
+Both RPMs are for x86_64 and include the binary and the web UI files in
+`/opt/xtrachain/assets`. The `.deb` depends on `openssl`, `sudo`, `adduser`,
+`zstd` and `lz4`, and keeps your config on upgrade.
 
 `dnf install ./file.rpm` and `dnf upgrade ./file.rpm` resolve dependencies.
 `rpm -ivh` installs the files but not what they need. Use `install` the first
@@ -613,19 +599,18 @@ sudo restorecon -Rv /var/backups/mysql
 
 ## Upgrade
 
-From the source checkout, rebuild and install:
+Get the package for the new version from the
+[releases page](https://github.com/Roaphy/xtrachain/releases/latest), then:
 
 ```bash
-packaging/build-rpm-go.sh
-sudo dnf -y upgrade ./rpmbuild/RPMS/x86_64/xtrachain-0.4.0-1.el9.x86_64.rpm   # the .el8 file on EL8
+sudo dnf -y upgrade ./xtrachain-0.4.0-1.el9.x86_64.rpm   # the .el8 file on EL8
 sudo systemctl restart xtrachain
 ```
 
 On Debian or Ubuntu:
 
 ```bash
-packaging/build-deb-go.sh
-sudo apt install ./debbuild-go/xtrachain_0.4.0-1_amd64.deb
+sudo apt install ./xtrachain_0.4.0-1_amd64.deb
 sudo systemctl restart xtrachain
 ```
 
