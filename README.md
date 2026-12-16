@@ -648,94 +648,30 @@ xtrachain is designed with secure coding and reliability practices aligned with
 OWASP ASVS, the NCA Secure Coding guidelines and ISO/IEC 25010 principles. This
 is a design alignment, not a certification, formal audit or compliance claim.
 
-### Backup and restore integrity
-
-- Every finished backup stores a SHA-256 manifest of its data files. Verify,
-  validate and restore refuse a backup with a changed or missing file.
-- Chains are checked by LSN from the full backup to the last increment. A
-  backup with no end checkpoint, a full backup with no system tablespace, or an
-  increment that does not continue its chain is marked failed, not `ok`.
-- **Validate** copies the chain to `stage_root`, runs `--prepare` on the copy and
-  proves the prepared copy ends at the requested backup. It never writes to the
-  datadir and never restarts MySQL.
-- A restore prepares a copy, checks that it ends at the requested backup, and
-  stops before writing if the check fails. It refuses a non-empty datadir unless
-  `--force` is given, and only writes to the datadir or a path in `restore_roots`.
-- After the copy-back, every restored data file is compared with the prepared
-  backup by SHA-256 and size. On a failed copy or a mismatch, the old datadir is
-  put back in place.
-- Before a backup or a staged copy starts, xtrachain checks that the target has
-  enough free space. A backup also checks that it can read the datadir.
-- Full and incremental encryption keys are kept per backup in a `0700`/`0600`
-  key store, so key rotation keeps old chains readable. A wrong key fails
-  validation before a restore writes anything.
-
-### Jobs, state and recovery
-
-- Only one job runs at a time. A second job is refused with a clear message, and
-  a job record left by a dead process no longer blocks new jobs.
-- A file lock on the backup root stops two processes from running a backup or
-  restore at the same time.
-- Job state, schedule state and login-limit state are written to a temporary
-  file and renamed, so a crash cannot leave half a file. The config is saved the
-  same way with mode `0600`.
-- Changing `backup_root` moves the state folder as a unit: copy first, save, then
-  remove the old copy. A failed save removes the new copy and keeps the old one.
-- Backup names must match the fixed `YYYYmmdd-HHMMSS-(full|inc)` pattern. Job log
-  paths reject traversal, and deleting or pruning follows the chain so a base
-  backup is never removed while increments depend on it.
-
-### Secrets, access and input checks
-
-- The MySQL password is stored encrypted in the config (AES-256-CBC, PBKDF2 key
-  derivation, key file mode `0600`), never in clear text. A plain
-  `ui.auth_token` from an old config is hashed with SHA-256 and removed on load.
-- The web UI login is stored as a salted PBKDF2-HMAC-SHA256 hash (120,000
-  iterations) in a `0600` file. The password rule needs 12+ characters with four
-  character kinds, and rejects repeats, sequences, the user name and common
-  words. The default `admin`/`admin` login must be changed before the UI does
-  anything else.
-- Every UI page and API route needs a login except the sign-in files. The
-  session cookie is `HttpOnly` and `SameSite=Lax`, and gets `Secure` behind a
-  local TLS proxy. A session ends after 30 idle minutes. Sign-out is a POST. A
-  password change ends other sessions.
-- Failed logins are rate limited per address (5 failures lock that address for
-  an hour) and across all addresses (30 failures in 10 minutes lock everyone for
-  a minute). The counts survive a restart.
-- Requests pass a Host header check and an Origin check on state changes. The UI
-  sends a Content-Security-Policy, `X-Content-Type-Options: nosniff`,
-  `X-Frame-Options: DENY`, `Permissions-Policy` and, behind a TLS proxy, HSTS.
-  The UI has no inline CSS or JavaScript.
-- Commands run as argument lists, not through a shell. The small root helper
-  `xtrachain-datadir` accepts only a plain directory with a sensible parent and
-  a plain `user:group` owner. The sudoers file allows only the datadir helper
-  and the database restart command.
-- Security events and UI actions are logged with the user, source address,
-  result and time.
-
-### Testing
-
-- The Go test suite covers failure paths as well as happy paths: tampered and
-  missing backup files, failed copy-back rollback, partial restore copy, lock
-  contention, stale job records, low disk space, missing checkpoints, broken
-  chains, wrong encryption keys, path traversal, login limits, password policy,
-  Host/Origin checks and session handling.
-- GitHub Actions runs the test suite on each push. The RPM workflow also builds
-  the package, checks the installed service account and checks the sudoers file
-  with `visudo`.
-
-### Compliance note
+- **Backup and restore checks:** SHA-256 manifests, LSN chain checks, staged
+  Validate, restore pre-checks, a post-copy hash check and datadir rollback on
+  failure, free-space checks, and a per-backup encryption key store.
+- **Jobs and state:** one job at a time, a backup-root file lock, atomic
+  temp-and-rename writes for config and state, a safe state move on `backup_root`
+  change, and fixed backup name checks.
+- **Secrets and access:** MySQL password encrypted at rest, a salted
+  PBKDF2-SHA256 UI password record with a strong password rule, session timeout
+  and login rate limits, Host/Origin checks and browser security headers.
+- **Safe commands:** no shell. Commands use argument lists. The root helper and
+  the sudoers rules allow only the datadir swap and the database restart.
+- **Tests:** the Go suite covers failure cases (tamper, rollback, locks, low
+  disk space, broken chains, path traversal, login limits, password policy), and
+  GitHub Actions runs it on each push.
 
 Organizational compliance, such as with NCA ECC-2:2024, depends on your own
-infrastructure, deployment configuration and governance. xtrachain supplies the
-application-level controls above. TLS, network controls, MFA for remote access,
-central log retention, key management, patching and change management remain
-with the operator.
+infrastructure, deployment configuration and governance. TLS, network controls,
+MFA, central logging, key management and patching stay with the operator.
 
 ### Reporting a security issue
 
 Do not open a public issue. Report the problem privately through GitHub, as
-described in [SECURITY.md](SECURITY.md).
+described in [SECURITY.md](SECURITY.md). [SECURITY.md](SECURITY.md) also has
+the full list of controls and the deployment checklist.
 
 ---
 
