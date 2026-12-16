@@ -15,10 +15,6 @@ no build step at run time.
 > name is still `xtrachain`, so an upgrade keeps the config, keys, UI password
 > and backups.
 
-> **Scope: one host.** It manages the machine it runs on. There is no central
-> controller, no copy of a backup on another machine, and a restore writes to a
-> datadir on this host only. Keep the UI on localhost or behind an SSH tunnel.
-
 XtraBackup takes good backups but leaves the bookkeeping to you: which
 increments belong to which full, when the log has to be applied, and whether
 the result can be restored. xtrachain keeps that chain, validates it on a copy
