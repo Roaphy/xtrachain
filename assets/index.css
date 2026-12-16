@@ -27,7 +27,10 @@
   .notice .pill { flex: 0 0 auto; margin-top: 1px; }
   .notice ul { margin: 6px 0 0; padding-left: 18px; }
   .notice li { margin: 2px 0; }
-  .act { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  /* The action buttons always take their own line below the title and status,
+     even when the first line has room, so the header never reshuffles. */
+  .act { flex: 0 0 100%; margin-left: 0; display: flex; gap: 8px; flex-wrap: wrap;
+         align-items: center; justify-content: flex-end; }
   button { font: inherit; font-size: 14px; padding: 7px 14px; border-radius: 7px; cursor: pointer;
            background: #21262d; color: var(--text); border: 1px solid var(--line); }
   button:hover:not(:disabled) { border-color: #3d4a5c; }
