@@ -4,7 +4,7 @@
 #
 #   packaging/build-deb-go.sh           # -> ./debbuild/xtrachain_<version>-<rev>_amd64.deb
 #   DEB_OUT=/tmp/deb packaging/build-deb-go.sh
-#   DEB_REVISION=3 packaging/build-deb-go.sh
+#   DEB_REVISION=1 packaging/build-deb-go.sh
 #
 # Needs: go, tar, gzip, ar. dpkg-deb is optional: without it the same package
 # is written with ar and tar, so a RHEL/Rocky build host can produce it too.

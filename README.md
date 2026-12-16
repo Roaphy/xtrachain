@@ -94,30 +94,30 @@ per build, and install it:
 
 ```bash
 cd /tmp
-curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.4.0-3.el9.x86_64.rpm
-dnf -y install ./xtrachain-0.4.0-3.el9.x86_64.rpm
+curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.4.0-1.el9.x86_64.rpm
+dnf -y install ./xtrachain-0.4.0-1.el9.x86_64.rpm
 ```
 
-`xtrachain-0.4.0-3.el8.x86_64.rpm` is the same package built for RHEL 8; take
+`xtrachain-0.4.0-1.el8.x86_64.rpm` is the same package built for RHEL 8; take
 that file on an EL8 host. Both RPMs are for x86_64.
 
 Offline, with the RPM already copied to the host:
 
 ```bash
-dnf -y install ./xtrachain-0.4.0-3.el9.x86_64.rpm     # or: dnf -y upgrade ./…
+dnf -y install ./xtrachain-0.4.0-1.el9.x86_64.rpm     # or: dnf -y upgrade ./…
 ```
 
 `dnf install ./file.rpm` and `dnf upgrade ./file.rpm` resolve the dependencies;
 `rpm -ivh` installs the files but not what they need. Use `install` the first
 time and `upgrade` after that.
 
-On Debian or Ubuntu the same program ships as `xtrachain_0.4.0-3_amd64.deb`;
+On Debian or Ubuntu the same program ships as `xtrachain_0.4.0-1_amd64.deb`;
 `apt` resolves the dependencies (`openssl`, `sudo`, `adduser`, `zstd`, `lz4`)
 and keeps your config on upgrade:
 
 ```bash
-apt install ./xtrachain_0.4.0-3_amd64.deb
-# without apt: dpkg -i ./xtrachain_0.4.0-3_amd64.deb, then apt -f install
+apt install ./xtrachain_0.4.0-1_amd64.deb
+# without apt: dpkg -i ./xtrachain_0.4.0-1_amd64.deb, then apt -f install
 ```
 
 The package installs:
@@ -621,8 +621,8 @@ sudo restorecon -Rv /var/backups/mysql
 
 ```bash
 cd /tmp
-curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.4.0-3.el9.x86_64.rpm   # the el8 file on EL8
-sudo dnf -y upgrade ./xtrachain-0.4.0-3.el9.x86_64.rpm
+curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain-0.4.0-1.el9.x86_64.rpm   # the el8 file on EL8
+sudo dnf -y upgrade ./xtrachain-0.4.0-1.el9.x86_64.rpm
 sudo systemctl restart xtrachain
 ```
 
@@ -630,8 +630,8 @@ The same on Debian or Ubuntu:
 
 ```bash
 cd /tmp
-curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain_0.4.0-3_amd64.deb
-sudo apt install ./xtrachain_0.4.0-3_amd64.deb
+curl -fLO https://github.com/Roaphy/xtrachain/releases/latest/download/xtrachain_0.4.0-1_amd64.deb
+sudo apt install ./xtrachain_0.4.0-1_amd64.deb
 sudo systemctl restart xtrachain
 ```
 
@@ -707,16 +707,16 @@ git clone https://github.com/Roaphy/xtrachain.git
 cd xtrachain
 git checkout go-port
 packaging/build-rpm-go.sh
-sudo dnf -y install ./rpmbuild/RPMS/x86_64/xtrachain-0.4.0-3.*.rpm
+sudo dnf -y install ./rpmbuild/RPMS/x86_64/xtrachain-0.4.0-1.*.rpm
 ```
 
 On an EL9 host, `RPMBUILD_DIST=.el8 packaging/build-rpm-go.sh` tags a build for
 RHEL 8. The spec is the source of truth for the version.
 
 The Debian package builds without dpkg: `packaging/build-deb-go.sh` writes
-`debbuild-go/xtrachain_0.4.0-3_amd64.deb` with `ar` and `tar` when `dpkg-deb`
+`debbuild-go/xtrachain_0.4.0-1_amd64.deb` with `ar` and `tar` when `dpkg-deb`
 is not installed, and with `dpkg-deb` when it is. Install it with
-`sudo apt install ./debbuild-go/xtrachain_0.4.0-3_amd64.deb`.
+`sudo apt install ./debbuild-go/xtrachain_0.4.0-1_amd64.deb`.
 
 The suite is Go tests; a mock xtrabackup stands in for the real binary:
 

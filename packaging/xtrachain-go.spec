@@ -2,7 +2,7 @@
 
 Name:           xtrachain
 Version:        0.4.0
-Release:        3%{?dist}
+Release:        1%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI (Go build)
 
 License:        MIT
@@ -145,14 +145,7 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
-* Wed Dec 16 2026 Ahmed Habeeb <ahmed@localhost> - 0.4.0-3
+* Wed Dec 16 2026 Ahmed Habeeb <ahmed@localhost> - 0.4.0-1
 - First official release of the Go build: remove the beta label and beta
-  notice from the UI, and ship the 0.4.0 README, changelog and screenshot.
-
-* Tue Dec 15 2026 Ahmed Habeeb <ahmed@localhost> - 0.4.0-2
-- Ship the assets folder at /opt/xtrachain/assets: the Go binary reads its web
-  pages from disk, so without them the UI fails with "missing assets/login.html".
-
-* Tue Dec 15 2026 Ahmed Habeeb <ahmed@localhost> - 0.4.0-1
-- Go build of xtrachain as a static x86_64 binary, with the same install
-  layout, service unit, config path and helper scripts as the Perl package.
+  notice from the UI, ship the 0.4.0 README, changelog and screenshot, and
+  include the web assets at /opt/xtrachain/assets.
