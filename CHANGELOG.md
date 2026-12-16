@@ -39,7 +39,6 @@ that GitHub release, with the packages attached there. Older releases are on the
 
 ### Changed
 
-- **The web UI listens on port 8080 by default**, in place of 8765. A config that already sets the port keeps its own port.
 - **The README shows the web UI** and says what the tool is for and what it is not: a status line, why the chain bookkeeping is worth automating, who should not use it, and how much space the staging folder needs.
 - **The MariaDB grant block is gone.** Percona XtraBackup 8.0 refuses a MariaDB server, so the README promised something the binary cannot do.
 

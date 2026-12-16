@@ -372,7 +372,7 @@ sub ui {
     my $ui = $self->{ui} || {};
     return {
         bind => (defined $ui->{bind} && length $ui->{bind}) ? $ui->{bind} : '127.0.0.1',
-        port => ($ui->{port} ? $ui->{port} : 8080),
+        port => ($ui->{port} ? $ui->{port} : 8765),
         # On by default: the UI can restore over a live datadir, so it is not a
         # page that may be left open to whoever can reach the port.
         auth => (exists $ui->{auth} && !$ui->{auth}) ? 0 : 1,
