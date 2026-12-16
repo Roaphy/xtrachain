@@ -127,7 +127,7 @@ func New(data map[string]any, path string) (*Config, error) {
 	}
 
 	if cfg.str("xtrabackup_bin") == "" {
-		data["xtrabackup_bin"] = "xtrabackup"
+		data["xtrabackup_bin"] = "auto"
 	}
 	for _, key := range []string{"datadir", "defaults_file", "user", "log_file", "compress", "encrypt", "encrypt_key_file"} {
 		if value, ok := data[key]; !ok || value == nil {

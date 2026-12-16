@@ -161,11 +161,20 @@ func (b *Backup) WriteMeta(dir string, meta map[string]any) error {
 	return nil
 }
 
-// ReadCheckpoints parses xtrabackup_checkpoints.
+// ReadCheckpoints parses the checkpoint file a backup wrote. xtrabackup writes
+// xtrabackup_checkpoints; mariadb-backup writes mariadb_backup_checkpoints.
+// MariaDB also calls a full backup "full-backuped", which is stored as "full"
+// so the rest of the code sees one name.
 func (b *Backup) ReadCheckpoints(dir string) map[string]string {
 	checkpoints := map[string]string{}
-	file := filepath.Join(dir, "xtrabackup_checkpoints")
-	raw, err := os.ReadFile(file)
+	var raw []byte
+	var err error
+	for _, name := range []string{"xtrabackup_checkpoints", "mariadb_backup_checkpoints"} {
+		raw, err = os.ReadFile(filepath.Join(dir, name))
+		if err == nil {
+			break
+		}
+	}
 	if err != nil {
 		return checkpoints
 	}
@@ -174,6 +183,9 @@ func (b *Backup) ReadCheckpoints(dir string) map[string]string {
 		if ok {
 			checkpoints[key] = value
 		}
+	}
+	if checkpoints["backup_type"] == "full-backuped" {
+		checkpoints["backup_type"] = "full"
 	}
 	return checkpoints
 }
@@ -316,7 +328,7 @@ func (b *Backup) Usable(entry *Entry) bool {
 	if !b.Restorable(entry) {
 		return false
 	}
-	if strings.Contains(entry.Checkpoints["backup_type"], "prepared") {
+	if checkpointPrepared(entry.Checkpoints) {
 		return false
 	}
 	return true
@@ -467,14 +479,16 @@ func (b *Backup) takeFull() (int, error) {
 	b.Log.Infof("full backup %s -> %s", name, dir)
 	started := time.Now().Unix()
 
+	bin := b.ToolBin()
+	b.Log.Infof("using %s", bin)
 	defaults, err := b.DefaultsArgs()
 	if err != nil {
 		return 1, err
 	}
-	argv := append([]string{cfg.XtrabackupBin()}, defaults...)
+	argv := append([]string{bin}, defaults...)
 	argv = append(argv, "--backup", "--target-dir="+dir)
 	argv = append(argv, b.SlaveInfoArgs()...)
-	tuning, err := b.TuningArgs()
+	tuning, err := b.TuningArgs(bin)
 	if err != nil {
 		b.CleanupDefaults()
 		return 1, err
@@ -499,6 +513,15 @@ func (b *Backup) takeFull() (int, error) {
 		// finished, so increments can go on from there. TakeIncremental checks
 		// that chain before it starts.
 		b.Log.Warnf("%s failed and is skipped; the chain still ends at the last finished backup", name)
+		return 1, nil
+	}
+
+	if err := b.encryptForMariaDB(dir, bin); err != nil {
+		_ = b.WriteMeta(dir, map[string]any{
+			"name": name, "type": "full", "status": "failed", "reason": "encrypt-failed",
+			"started": stamp, "finished": time.Now().Format("20060102-150405"),
+		})
+		b.Log.Errorf("could not encrypt %s: %v", name, err)
 		return 1, nil
 	}
 
@@ -536,7 +559,7 @@ func (b *Backup) takeIncremental() (int, error) {
 	if tip == nil {
 		return 1, errors.New("no full backup found; run `xtrachain full` first")
 	}
-	if strings.Contains(tip.Checkpoints["backup_type"], "prepared") {
+	if checkpointPrepared(tip.Checkpoints) {
 		return 1, fmt.Errorf("%s is already prepared and cannot take more increments", tip.Name)
 	}
 	// The chain, not the list, decides: a failed full is skipped above, so an
@@ -567,14 +590,16 @@ func (b *Backup) takeIncremental() (int, error) {
 	b.Log.Infof("incremental backup %s based on %s", name, tip.Name)
 	started := time.Now().Unix()
 
+	bin := b.ToolBin()
+	b.Log.Infof("using %s", bin)
 	defaults, err := b.DefaultsArgs()
 	if err != nil {
 		return 1, err
 	}
-	argv := append([]string{cfg.XtrabackupBin()}, defaults...)
+	argv := append([]string{bin}, defaults...)
 	argv = append(argv, "--backup", "--target-dir="+dir, "--incremental-basedir="+tip.Dir)
 	argv = append(argv, b.SlaveInfoArgs()...)
-	tuning, err := b.TuningArgs()
+	tuning, err := b.TuningArgs(bin)
 	if err != nil {
 		b.CleanupDefaults()
 		return 1, err
@@ -615,6 +640,16 @@ func (b *Backup) takeIncremental() (int, error) {
 		return 1, nil
 	}
 
+	if err := b.encryptForMariaDB(dir, bin); err != nil {
+		_ = b.WriteMeta(dir, map[string]any{
+			"name": name, "type": "inc", "status": "failed", "reason": "encrypt-failed",
+			"basedir": tip.Name,
+			"started": stamp, "finished": time.Now().Format("20060102-150405"),
+		})
+		b.Log.Errorf("could not encrypt %s: %v", name, err)
+		return 1, nil
+	}
+
 	meta := b.Record(name, dir, "inc", started, tip.Name)
 	b.noteSlaveInfo(dir, meta)
 	if status, _ := metaString(meta, "status"); status != "ok" {
@@ -644,13 +679,14 @@ func (b *Backup) Record(name, dir, kind string, started int64, basedir string) m
 		"from_lsn":    optional(checkpoints, "from_lsn"),
 		"to_lsn":      optional(checkpoints, "to_lsn"),
 		"backup_type": optional(checkpoints, "backup_type"),
+		"bin":         b.ToolBin(),
 		"basedir":     nilIfEmpty(basedir),
 		"prepared":    false,
 		// What this backup was written with. A restore decrypts and unpacks it
 		// with these, not with whatever the config says by then: an operator may
 		// turn encryption or compression on or off between a full and its
 		// increments, and an old chain still has to open.
-		"compress": b.Config.Compress(),
+		"compress": storedCompress(b.Config, b.ToolBin()),
 		"encrypt":  b.Config.Encrypt(),
 	}
 	if b.Config.Encrypt() != "none" {
@@ -718,7 +754,8 @@ func (b *Backup) prepareDirs(base *Entry, chain []*Entry) (int, error) {
 		}
 	}
 
-	prepare, err := b.prepareArgs()
+	bin := b.ToolForEntry(base)
+	prepare, err := b.prepareArgsFor(bin)
 	if err != nil {
 		return 1, err
 	}
@@ -727,6 +764,24 @@ func (b *Backup) prepareDirs(base *Entry, chain []*Entry) (int, error) {
 		argv := append(append([]string{}, prepare...), "--target-dir="+base.Dir)
 		if rc := b.Run.Run(argv...); rc != 0 {
 			return 1, nil
+		}
+		return 0, nil
+	}
+
+	if isMariaDBBin(bin) {
+		// mariadb-backup has no --apply-log-only. It prepares the full copy,
+		// then each increment is applied to that prepared copy in chain order.
+		argv := append(append([]string{}, prepare...), "--target-dir="+base.Dir)
+		if rc := b.Run.Run(argv...); rc != 0 {
+			return 1, nil
+		}
+		for i := 1; i < len(chain); i++ {
+			entry := chain[i]
+			argv := append([]string{}, prepare...)
+			argv = append(argv, "--target-dir="+base.Dir, "--incremental-dir="+entry.Dir)
+			if rc := b.Run.Run(argv...); rc != 0 {
+				return 1, nil
+			}
 		}
 		return 0, nil
 	}
@@ -751,12 +806,12 @@ func (b *Backup) prepareDirs(base *Entry, chain []*Entry) (int, error) {
 	return 0, nil
 }
 
-func (b *Backup) prepareArgs() ([]string, error) {
+func (b *Backup) prepareArgsFor(bin string) ([]string, error) {
 	defaults, err := b.DefaultsArgs()
 	if err != nil {
 		return nil, err
 	}
-	argv := append([]string{b.Config.XtrabackupBin()}, defaults...)
+	argv := append([]string{bin}, defaults...)
 	argv = append(argv, "--prepare")
 	return argv, nil
 }
@@ -790,7 +845,7 @@ func (b *Backup) prepare(name string) (int, error) {
 	if base.Type != "full" {
 		return 1, fmt.Errorf("the chain for %s does not start with a full backup", name)
 	}
-	if strings.Contains(base.Checkpoints["backup_type"], "prepared") {
+	if checkpointPrepared(base.Checkpoints) {
 		return 1, fmt.Errorf("%s is already prepared", base.Name)
 	}
 
@@ -933,7 +988,7 @@ func isPrepared(entry *Entry) bool {
 	if value, ok := entry.Meta["prepared"].(bool); ok && value {
 		return true
 	}
-	return strings.Contains(entry.Checkpoints["backup_type"], "prepared")
+	return checkpointPrepared(entry.Checkpoints)
 }
 
 // ChainProblems is what stops the chain that ends at name from being trusted.
@@ -960,7 +1015,7 @@ func (b *Backup) ChainProblems(name string) ([]string, error) {
 	for _, item := range chain {
 		checkpoints := item.Checkpoints
 		if len(checkpoints) == 0 {
-			problems = append(problems, fmt.Sprintf("%s: xtrabackup_checkpoints is missing", item.Name))
+			problems = append(problems, fmt.Sprintf("%s: checkpoints are missing", item.Name))
 			continue
 		}
 		for _, key := range []string{"backup_type", "from_lsn", "to_lsn"} {
@@ -1396,7 +1451,7 @@ func (b *Backup) validate(name string) (int, error) {
 	// refuses it, and a chain that was prepared in place is exactly what the
 	// operator wants to check after a prepare or a restore. Its marker and LSN
 	// still prove the chain.
-	if strings.Contains(checkpoints["backup_type"], "prepared") {
+	if checkpointPrepared(checkpoints) {
 		b.Log.Infof("%s is already prepared; the staged copy needs no prepare", base.Name)
 	} else {
 		if rc, err := b.PrepareDirs(base, staged.Chain); err != nil || rc != 0 {
@@ -1407,7 +1462,7 @@ func (b *Backup) validate(name string) (int, error) {
 		checkpoints = b.ReadCheckpoints(base.Dir)
 	}
 
-	if !strings.Contains(checkpoints["backup_type"], "prepared") {
+	if !checkpointPrepared(checkpoints) {
 		b.Log.Error("validation FAILED: after prepare the base is not marked prepared")
 		b.Log.Errorf("staged copy kept for inspection: %s", staged.Root)
 		return 1, nil
@@ -1553,7 +1608,7 @@ func (b *Backup) restore(opts RestoreOptions) (int, error) {
 	}
 
 	checkpoints := b.ReadCheckpoints(base.Dir)
-	alreadyPrepared := strings.Contains(checkpoints["backup_type"], "prepared")
+	alreadyPrepared := checkpointPrepared(checkpoints)
 
 	var source string
 	var staged *Staged
@@ -1609,7 +1664,7 @@ func (b *Backup) restore(opts RestoreOptions) (int, error) {
 		}
 	}
 	rc := b.Run.Run(
-		b.Config.XtrabackupBin(),
+		b.ToolForEntry(base),
 		"--copy-back",
 		"--target-dir="+source,
 		"--datadir="+datadir,
@@ -2196,20 +2251,30 @@ func CheckDatadirRead(datadir, account string) error {
 }
 
 // TuningArgs are the compression and encryption flags for a backup run.
-func (b *Backup) TuningArgs() ([]string, error) {
+//
+// mariadb-backup only has the old QuickLZ compressor (--compress=quicklz, .qp
+// files, unpacked with qpress) and has no backup encryption options. So a
+// MariaDB backup maps zstd/lz4 to QuickLZ, and xtrachain encrypts the files
+// itself afterwards.
+func (b *Backup) TuningArgs(bin string) ([]string, error) {
 	cfg := b.Config
 	if err := CheckDatadirRead(cfg.Datadir(), accountName()); err != nil {
 		return nil, err
 	}
 	args := append([]string{}, cfg.ExtraArgs()...)
+	maria := isMariaDBBin(bin)
 
 	if parallel, ok := cfg.Parallel(); ok && parallel != 0 {
 		args = append(args, fmt.Sprintf("--parallel=%d", parallel))
 	}
 	if compress := cfg.Compress(); compress != "" && compress != "none" {
-		args = append(args, "--compress="+compress)
-		if parallel, ok := cfg.Parallel(); ok && parallel != 0 {
-			args = append(args, fmt.Sprintf("--compress-threads=%d", parallel))
+		if maria {
+			args = append(args, "--compress=quicklz")
+		} else {
+			args = append(args, "--compress="+compress)
+			if parallel, ok := cfg.Parallel(); ok && parallel != 0 {
+				args = append(args, fmt.Sprintf("--compress-threads=%d", parallel))
+			}
 		}
 	}
 	if cfg.Encrypt() != "none" {
@@ -2220,8 +2285,10 @@ func (b *Backup) TuningArgs() ([]string, error) {
 			return nil, err
 		}
 		b.encryptKeyID = id
-		args = append(args, "--encrypt="+cfg.Encrypt())
-		args = append(args, "--encrypt-key-file="+cfg.EncryptKeyFile())
+		if !maria {
+			args = append(args, "--encrypt="+cfg.Encrypt())
+			args = append(args, "--encrypt-key-file="+cfg.EncryptKeyFile())
+		}
 	}
 	return args, nil
 }
@@ -2273,11 +2340,18 @@ func (b *Backup) DecryptEntry(entry *Entry) (int, error) {
 	}
 
 	b.Log.Infof("decrypting %s (%s)", entry.Name, algorithm)
+	bin := b.ToolForEntry(entry)
+	if isMariaDBBin(bin) {
+		if err := decryptBackupFiles(entry.Dir, algorithm, keyFile); err != nil {
+			return 1, err
+		}
+		return 0, nil
+	}
 	defaults, err := b.DefaultsArgs()
 	if err != nil {
 		return 1, err
 	}
-	argv := append([]string{b.Config.XtrabackupBin()}, defaults...)
+	argv := append([]string{bin}, defaults...)
 	argv = append(argv,
 		"--decrypt="+algorithm,
 		"--encrypt-key-file="+keyFile,
@@ -2299,7 +2373,7 @@ func (b *Backup) DecompressEntry(entry *Entry) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	argv := append([]string{b.Config.XtrabackupBin()}, defaults...)
+	argv := append([]string{b.ToolForEntry(entry)}, defaults...)
 	argv = append(argv,
 		"--decompress", "--remove-original",
 		"--target-dir="+entry.Dir,

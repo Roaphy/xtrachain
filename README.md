@@ -5,7 +5,8 @@
 [![latest release](https://img.shields.io/github/v/release/Roaphy/xtrachain)](https://github.com/Roaphy/xtrachain/releases/latest)
 [![licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
-Backup chain manager for Percona XtraBackup on RHEL 8/9, Debian and Ubuntu.
+Backup chain manager for Percona XtraBackup and MariaDB Backup on RHEL 8/9,
+Debian and Ubuntu.
 One full backup plus any number of incrementals, a scheduler, a local web UI
 and a CLI. One static binary for x86_64 Linux: no runtime, no CPAN, no Node,
 no build step at run time.
@@ -34,8 +35,8 @@ xtrachain restore --at '2026-12-04 20:30' -d /var/lib/mysql-restore
 - Full and incremental backups, with the chain checked by LSN before use.
 - **Validate**: prepares a copy of a chain and proves it is restorable.
 - **Restore** by backup name or by time (the nearest backup wins).
-- Optional compression (`zstd`, `lz4`) and AES encryption (`AES128`, `AES192`,
-  `AES256`) for a whole chain.
+- Optional compression and AES encryption (`AES128`, `AES192`, `AES256`) for a
+  whole chain.
 - Retention by count and by age.
 - **Delete** one backup from its row, once nothing later builds on it.
 - Scheduler: an incremental every 15 minutes, a full every 7 days.
@@ -44,8 +45,7 @@ xtrachain restore --at '2026-12-04 20:30' -d /var/lib/mysql-restore
 
 **Not for you if:** your database is managed and has no filesystem to read
 (RDS, Aurora, Cloud SQL); you need backups copied off the host to S3, GCS or
-NFS, or restored onto another server; your server is MariaDB, which XtraBackup
-8.0 cannot back up (use `mariabackup`); or you need to replay the binary log
+NFS, or restored onto another server; or you need to replay the binary log
 past the last backup, since a restore picks a backup, not an LSN inside one.
 
 ---
@@ -55,8 +55,8 @@ past the last backup, since a restore picks a backup, not an LSN inside one.
 - x86_64 Linux
 - RHEL, Rocky Linux, AlmaLinux or Oracle Linux 8 or 9
 - Debian 12 or newer, or Ubuntu 22.04 or newer (amd64 package)
-- Percona XtraBackup 8.0 or 8.4
-- MySQL or Percona Server 8.0/8.4 on the same host (not MariaDB)
+- Percona XtraBackup 8.0 or 8.4 on MySQL, or `mariadb-backup` on MariaDB
+- MySQL or Percona Server 8.0/8.4, or MariaDB 10.x/11.x, on the same host
 - Disk for the backup root, plus free space in `stage_root` (default
   `backup_root/.stage`) at least the size of the largest chain
 
@@ -66,13 +66,26 @@ past the last backup, since a restore picks a backup, not an LSN inside one.
 
 Run these steps as root on the database host.
 
-### 1. Percona XtraBackup
+### 1. Backup tool
+
+**MySQL or Percona Server**
 
 ```bash
 dnf install -y https://repo.percona.com/yum/percona-release-latest.noarch.rpm
 percona-release enable-only tools release
 dnf install -y percona-xtrabackup-84
 xtrabackup --version
+```
+
+**MariaDB**
+
+`mariadb-backup` comes with MariaDB. Install it with the server package, or on
+its own:
+
+```bash
+dnf install -y mariadb-backup
+mariadb-backup --version
+dnf install -y qpress          # only needed to unpack compressed backups
 ```
 
 ### 2. xtrachain
@@ -121,11 +134,14 @@ xtrachain --version        # xtrachain 0.4.0
 xtrachain --help
 ```
 
-### 3. Backup user (MySQL 8.0 / 8.4)
+### 3. Backup user
 
-Xtrabackup connects as this user. It locks tables, reads every schema, reads
-and writes the binary log, and a restore replays what it staged. Replace the
-password below, then set the same user in the config as `"user": "bck_user"`.
+The backup tool connects as this user. It locks tables, reads every schema,
+reads and writes the binary log, and a restore replays what it staged. Replace
+the password below, then set the same user in the config as
+`"user": "bck_user"`.
+
+**MySQL 8.0 / 8.4**
 
 ```sql
 CREATE USER 'bck_user'@'localhost' IDENTIFIED BY 'CHANGE_ME_strong_password';
@@ -136,8 +152,16 @@ GRANT BACKUP_ADMIN, BINLOG_ADMIN, SYSTEM_VARIABLES_ADMIN ON *.* TO 'bck_user'@'l
 FLUSH PRIVILEGES;
 ```
 
-MariaDB is not supported. Percona XtraBackup 8.0 refuses a MariaDB server; a
-MariaDB host needs `mariabackup` and a different tool.
+**MariaDB 10.x / 11.x**
+
+MariaDB has no `BACKUP_ADMIN` or `BINLOG_ADMIN`. `BINLOG MONITOR` is the
+MariaDB name for `REPLICATION CLIENT`.
+
+```sql
+CREATE USER 'bck_user'@'localhost' IDENTIFIED BY 'CHANGE_ME_strong_password';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, RELOAD, PROCESS, REFERENCES, INDEX, ALTER, SHOW DATABASES, LOCK TABLES, EXECUTE, BINLOG MONITOR, SHOW VIEW, EVENT, TRIGGER ON *.* TO 'bck_user'@'localhost';
+FLUSH PRIVILEGES;
+```
 
 ### 4. Configure
 
@@ -145,7 +169,7 @@ Edit `/etc/xtrachain/xtrachain.json`:
 
 ```json
 {
-  "xtrabackup_bin": "xtrabackup",
+  "xtrabackup_bin": "auto",
   "backup_root": "/var/backups/mysql",
   "datadir": "/var/lib/mysql",
   "defaults_file": "/etc/mysql/my.cnf",
@@ -166,6 +190,12 @@ Edit `/etc/xtrachain/xtrachain.json`:
   "ui": { "bind": "127.0.0.1", "port": 8765 }
 }
 ```
+
+`"xtrabackup_bin": "auto"` picks the tool for this host: `mariadb-backup` when
+the datadir is MariaDB (it has `aria_log_control`), `xtrabackup` otherwise. Both
+`xtrabackup` and `mariadb-backup` in this field mean auto. A path to a binary
+is used as it is. Each backup records the binary it used, so a later prepare or
+restore uses the same tool.
 
 Set `datadir` and `defaults_file` to the values on this host. `restore_roots`
 lists the directories a restore may write to; when unset, it is the datadir's
@@ -452,8 +482,7 @@ xtrachain restore --at '2026-12-04 20:30' -d /var/lib/mysql-restore
 
 ## Compression and encryption
 
-Both use xtrabackup's own options and apply to the full backup and every
-increment:
+Both settings apply to the full backup and every increment:
 
 ```json
 "compress": "zstd",
@@ -465,6 +494,15 @@ increment:
 or `AES256`. Any other value stops the save instead of failing hours later
 during a backup. XtraBackup 8.0 removed `quicklz`, so a config that still says
 `quicklz` is read as `zstd` rather than refusing to start.
+
+On MySQL, xtrabackup handles both. On MariaDB, `mariadb-backup` only has the
+old QuickLZ compressor (`--compress=quicklz`): `zstd` and `lz4` are stored as
+QuickLZ (`.qp` files) there, and `qpress` must be installed to unpack them. The
+backup row shows `quicklz` for these backups. `mariadb-backup` has no backup
+encryption options, so xtrachain encrypts the MariaDB backup files itself with
+the key file (AES-CTR, HMAC-SHA256, same AES128/AES192/AES256 key lengths).
+Compression runs first, then encryption; a prepare or restore decrypts first,
+then decompresses.
 
 The key file is created on the first encrypted backup: exactly as many
 characters as the algorithm needs (`16`, `24` or `32`) and no trailing newline,
@@ -535,7 +573,7 @@ sudo XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `xtrabackup_bin` | `xtrabackup` | binary to run |
+| `xtrabackup_bin` | `auto` | backup binary; `auto` uses `mariadb-backup` on MariaDB and `xtrabackup` on MySQL |
 | `backup_root` | required | where chains are written |
 | `datadir` | — | the MySQL datadir |
 | `defaults_file` | — | `--defaults-file` for xtrabackup |

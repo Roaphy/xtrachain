@@ -1634,7 +1634,7 @@ func (s *Server) XtrabackupVersion() string {
 	}
 	s.mu.Unlock()
 
-	bin := s.Config.XtrabackupBin()
+	bin := backup.ResolveBin(s.Config)
 	lines, rc := run.New(s.Log, false).Capture(bin, "--version")
 
 	text := strings.Join(lines, " ")

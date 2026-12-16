@@ -1,5 +1,5 @@
 {
-  "xtrabackup_bin": "xtrabackup",
+  "xtrabackup_bin": "auto",
   "backup_root": "/var/backups/mysql",
   "datadir": "/var/lib/mysql",
   "defaults_file": "/etc/mysql/my.cnf",

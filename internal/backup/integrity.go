@@ -16,10 +16,12 @@ import (
 // Files that xtrabackup or this tool rewrites after the backup ends, so they
 // are left out of the SHA-256 manifest.
 var manifestSkip = map[string]bool{
-	"manager.json":          true,
-	"xtrabackup_checkpoints": true,
-	"xtrabackup_info":        true,
-	"xtrabackup_logfile":     true,
+	"manager.json":               true,
+	"xtrabackup_checkpoints":     true,
+	"mariadb_backup_checkpoints": true,
+	"xtrabackup_info":            true,
+	"mariadb_backup_info":        true,
+	"xtrabackup_logfile":         true,
 }
 
 func treeFiles(dir string, skip map[string]bool) []string {
@@ -96,7 +98,10 @@ func copySkip(rel string) bool {
 	case "manager.json", "backup-my.cnf":
 		return true
 	}
-	return strings.HasPrefix(rel, "xtrabackup_") || strings.HasSuffix(rel, ".index")
+	// mariadb-backup --copy-back leaves its checkpoints and info behind, as
+	// xtrabackup does with xtrabackup_checkpoints.
+	return strings.HasPrefix(rel, "xtrabackup_") || strings.HasPrefix(rel, "mariadb_backup_") ||
+		strings.HasSuffix(rel, ".index")
 }
 
 // FileHashes is the SHA-256 and size of every file a restore copies into the
