@@ -1,7 +1,6 @@
 name: tests
 
-permissions:
-  contents: read
+permissions: read-all
 
 # Runs on every commit pushed to any branch, and on every pull request, so a
 # change to the backup or restore path cannot land untested.
@@ -19,10 +18,12 @@ jobs:
       matrix:
         perl: ['5.36', '5.38', 'latest']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install the requested perl
-        uses: shogo82148/actions-setup-perl@v1
+        uses: shogo82148/actions-setup-perl@5ea674d4659deeadfc66a192e90a239404c012f2 # v1.44.6
         with:
           perl-version: ${{ matrix.perl }}
 

@@ -1,0 +1,124 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+# Keep the default token read-only. Write access is granted only to the
+# release job that creates attestations and uploads the release assets.
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build CLI and RPM
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build the CLI binary and archive
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^Version:[[:space:]]*//p' packaging/xtrachain-go.spec | head -n 1)"
+          test -n "$version"
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+            go build -trimpath -ldflags="-s -w" -o dist/xtrachain ./cmd/xtrachain
+          chmod 0755 dist/xtrachain
+          stage="$(mktemp -d)"
+          mkdir -p "${stage}/xtrachain-${version}/bin"
+          install -m 0755 dist/xtrachain "${stage}/xtrachain-${version}/bin/xtrachain"
+          cp -r assets "${stage}/xtrachain-${version}/assets"
+          cp README.md LICENSE xtrabackup.example.json "${stage}/xtrachain-${version}/"
+          tar -C "$stage" -czf "dist/xtrachain_${version}_linux_amd64.tar.gz" "xtrachain-${version}"
+          rm -rf "$stage"
+          (cd dist && sha256sum xtrachain "xtrachain_${version}_linux_amd64.tar.gz" \
+            > "xtrachain_${version}_checksums.txt")
+
+      - name: Build the RPM package
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
+          version="$(sed -n 's/^Version:[[:space:]]*//p' packaging/xtrachain-go.spec | head -n 1)"
+          test -n "$version"
+          for dist in .el8 .el9; do
+            top="$PWD/rpmbuild${dist}"
+            mkdir -p "$top/SOURCES" "$top/SPECS" "$top/BUILD" "$top/BUILDROOT" "$top/RPMS" "$top/SRPMS"
+            git archive --format=tgz --prefix="xtrachain-${version}/" \
+              -o "$top/SOURCES/xtrachain-${version}.tar.gz" HEAD
+            cp packaging/xtrachain-go.spec "$top/SPECS/xtrachain.spec"
+            # BuildRequires in the spec names RHEL package names; the Go toolchain
+            # and build tools are already installed on the runner.
+            rpmbuild -bb "$top/SPECS/xtrachain.spec" \
+              --define "_topdir $top" \
+              --define "_sourcedir $top/SOURCES" \
+              --define "dist $dist" \
+              --nodeps
+            find "$top/RPMS" -name 'xtrachain-*.rpm' -exec cp {} dist/ \;
+          done
+
+      - name: Upload build outputs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dist
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 5
+
+  release:
+    name: Attest and publish release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Download build outputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Attest the CLI binary and archive
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/xtrachain
+            dist/xtrachain_*.tar.gz
+
+      - name: Attest the RPM package
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: 'dist/xtrachain-*.rpm'
+
+      - name: Publish release assets
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --generate-notes
+          fi
+          gh release upload "$TAG" dist/* --clobber

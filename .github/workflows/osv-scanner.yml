@@ -1,0 +1,45 @@
+name: OSV-Scanner
+
+on:
+  push:
+    branches: ['main']
+  pull_request:
+    branches: ['main']
+  schedule:
+    - cron: '12 12 * * 1'
+
+# Declare default permissions as read only.
+permissions: read-all
+
+jobs:
+  scan-scheduled:
+    name: Scan go.mod and go.sum
+    if: github.event_name == 'push' || github.event_name == 'schedule'
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    # The reusable workflow scans the repository, uploads the SARIF results to
+    # GitHub Code Scanning, and fails the job if vulnerabilities are found.
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+    with:
+      scan-args: |-
+        --recursive
+        ./
+      fail-on-vuln: true
+
+  scan-pr:
+    name: Scan pull request for new vulnerabilities
+    if: github.event_name == 'pull_request'
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    # The reusable workflow compares the PR with the base branch, uploads the
+    # SARIF results to GitHub Code Scanning, and fails the job on new findings.
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+    with:
+      scan-args: |-
+        --recursive
+        ./
+      fail-on-vuln: true

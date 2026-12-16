@@ -1,7 +1,6 @@
 name: rpm
 
-permissions:
-  contents: read
+permissions: read-all
 
 # Builds the noarch RPM on every commit, so a release is one download away and
 # a broken spec or missing file cannot land unnoticed. The package is pure
@@ -31,7 +30,9 @@ jobs:
           perl -MFindBin -e 'print "FindBin ok\n"'
           rpm -q perl perl-interpreter perl-libs perl-JSON-PP perl-Digest-SHA perl-MIME-Base64
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Build the package
         run: |
@@ -101,7 +102,7 @@ jobs:
           msg=$(perl -pe 's/%/%25/g; s/\r//g; s/\n/%0A/g' "$RUNNER_TEMP/why.txt")
           echo "::error title=xtrachain rpm failure::$msg"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: xtrachain-rpm-el${{ matrix.el }}
           path: rpmbuild/RPMS/noarch/xtrachain-*.rpm
