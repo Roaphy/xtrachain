@@ -188,8 +188,8 @@ func TestBasics(t *testing.T) {
 	if got := cfg.UI().Bind; got != "127.0.0.1" {
 		t.Fatalf("ui bind = %q", got)
 	}
-	if got := cfg.Socket(); got != "" {
-		t.Fatalf("socket = %q, want empty", got)
+	if cfg.SocketSet() {
+		t.Fatal("the config should leave the socket on auto by default")
 	}
 	if !cfg.UI().Auth {
 		t.Fatal("the UI should ask for a login by default")

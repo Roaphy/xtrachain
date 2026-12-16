@@ -50,6 +50,8 @@ func TestReplicaAddsSlaveInfo(t *testing.T) {
 // datadir keeps it off.
 func TestReplicaAutoDetectsFromTheDatadir(t *testing.T) {
 	requireUnix(t)
+	// No MySQL client on PATH: the test must not reach a server on this host.
+	t.Setenv("PATH", t.TempDir())
 
 	dir := testutil.Workspace(t)
 	worker := newBackup(t, dir, nil, false, false)
