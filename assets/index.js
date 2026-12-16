@@ -521,9 +521,13 @@ function renderActivity() {
 function fillForm() {
   const c = state.config;
   $('c-backup_root').value = c.backup_root || '';
-  $('c-datadir').value = c.datadir || '';
+  // Like the socket: an empty field means "auto", so the placeholder shows the
+  // datadir and owner read from the running MySQL server.
+  $('c-datadir').value = c.datadir_set ? (c.datadir || '') : '';
+  $('c-datadir').placeholder = c.datadir || '/var/lib/mysql';
   $('c-mysql_restart_command').value = (c.mysql_restart_command || []).join(', ');
-  $('c-datadir_owner').value = c.datadir_owner || '';
+  $('c-datadir_owner').value = c.datadir_owner_set ? (c.datadir_owner || '') : '';
+  $('c-datadir_owner').placeholder = c.datadir_owner_resolved || 'mysql:mysql';
   // Like the socket: an empty field means "auto", so the placeholder shows the
   // tool the service resolves for this server without pinning it.
   $('c-xtrabackup_bin').value = c.xtrabackup_bin_set ? (c.xtrabackup_bin || '') : '';
@@ -533,7 +537,7 @@ function fillForm() {
   // placeholder shows the socket the service resolves without pinning it.
   $('c-socket').value = c.socket_set ? (c.socket || '') : '';
   $('c-socket').placeholder = c.socket
-    ? c.socket : 'auto: my.cnf, then <datadir>/mysql.sock';
+    ? c.socket : 'auto: SHOW VARIABLES socket, my.cnf, then <datadir>/mysql.sock';
   $('c-user').value = c.user || '';
   $('c-parallel').value = c.parallel || '';
   $('c-compress').value = c.compress || 'none';

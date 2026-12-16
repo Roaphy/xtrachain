@@ -197,12 +197,14 @@ the datadir is MariaDB (it has `aria_log_control`), `xtrabackup` otherwise. Both
 is used as it is. Each backup records the binary it used, so a later prepare or
 restore uses the same tool.
 
-Set `datadir` and `defaults_file` to the values on this host. `restore_roots`
-lists the directories a restore may write to; when unset, it is the datadir's
-parent. `["/var/lib"]` allows the datadir and any sibling of it.
+Leave `datadir` empty to use the datadir from the running server
+(`SHOW VARIABLES LIKE 'datadir'`); set `defaults_file` to the option file on
+this host when it has one. `restore_roots` lists the directories a restore may
+write to; when unset, it is the datadir's parent. `["/var/lib"]` allows the
+datadir and any sibling of it.
 
-Socket lookup order when `socket` is empty: the `socket` line in
-`defaults_file`, then `<datadir>/mysql.sock`, then
+Socket lookup order when `socket` is empty: `SHOW VARIABLES LIKE 'socket'`,
+then the `socket` line in `defaults_file`, then `<datadir>/mysql.sock`, then
 `/var/run/mysqld/mysqld.sock`. Find a different socket with:
 
 ```bash
@@ -575,10 +577,10 @@ sudo XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 | --- | --- | --- |
 | `xtrabackup_bin` | `auto` | backup binary; `auto` uses `mariadb-backup` on MariaDB and `xtrabackup` on MySQL |
 | `backup_root` | required | where chains are written |
-| `datadir` | — | the MySQL datadir |
+| `datadir` | from `SHOW VARIABLES` | the MySQL datadir; empty means auto |
 | `defaults_file` | — | `--defaults-file` for xtrabackup |
 | `user` | — | MySQL user for backups |
-| `socket` | `my.cnf`, else `<datadir>/mysql.sock` | MySQL socket |
+| `socket` | `SHOW VARIABLES`, `my.cnf`, else `<datadir>/mysql.sock` | MySQL socket |
 | `log_file` | — | service log |
 | `parallel` | — | xtrabackup threads |
 | `compress` | `none` | `none`, `zstd`, `lz4` |

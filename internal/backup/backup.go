@@ -26,6 +26,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Roaphy/xtrachain/internal/config"
@@ -79,6 +80,12 @@ type Backup struct {
 	// encryptKeyID is the key this run used, stored before xtrabackup starts so
 	// manager.json names the right key even if the file is rotated mid-run.
 	encryptKeyID string
+
+	// ServerVariables is asked once per Backup and kept here.
+	varsMu     sync.Mutex
+	varsLoaded bool
+	vars       ServerVars
+	varsOK     bool
 }
 
 // New builds a Backup.
@@ -457,7 +464,6 @@ func (b *Backup) takeFull() (int, error) {
 		return 1, err
 	}
 
-	cfg := b.Config
 	name := b.backupName("full")
 	stamp := name
 	if len(stamp) > 15 {
@@ -467,7 +473,7 @@ func (b *Backup) takeFull() (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	if err := b.CheckFreeSpace(root, cfg.Datadir(), "full backup"); err != nil {
+	if err := b.CheckFreeSpace(root, b.Datadir(), "full backup"); err != nil {
 		return 1, err
 	}
 	dir := filepath.Join(root, name)
@@ -546,8 +552,7 @@ func (b *Backup) takeIncremental() (int, error) {
 		return 1, err
 	}
 
-	cfg := b.Config
-	if err := b.CheckFreeSpace(b.Config.BackupRoot(), cfg.Datadir(), "incremental backup"); err != nil {
+	if err := b.CheckFreeSpace(b.Config.BackupRoot(), b.Datadir(), "incremental backup"); err != nil {
 		return 1, err
 	}
 
@@ -1577,7 +1582,7 @@ func (b *Backup) restore(opts RestoreOptions) (int, error) {
 
 	datadir := opts.Datadir
 	if datadir == "" {
-		datadir = b.Config.Datadir()
+		datadir = b.Datadir()
 	}
 	if datadir == "" {
 		return 1, fmt.Errorf("a target datadir is required (--datadir or datadir in the config)")
@@ -1795,12 +1800,18 @@ func (b *Backup) CheckRestoreTarget(dir string) error {
 		return fmt.Errorf("a restore target must not contain '..': %s", dir)
 	}
 
-	datadir := b.Config.Datadir()
+	datadir := b.Datadir()
 	if datadir != "" && filepath.Clean(datadir) == clean {
 		return nil
 	}
 
 	roots := b.Config.RestoreRoots()
+	if len(roots) == 0 && datadir != "" {
+		parent := filepath.Dir(datadir)
+		if parent != "" && parent != datadir && parent != "/" {
+			roots = []string{parent}
+		}
+	}
 	for _, root := range roots {
 		base := filepath.Clean(root)
 		if base != "/" {
@@ -1861,7 +1872,7 @@ func (b *Backup) DefaultsArgs() ([]string, error) {
 		args = append(args, "--defaults-file="+path)
 	}
 
-	if socket := cfg.Socket(); socket != "" {
+	if socket := b.Socket(); socket != "" {
 		args = append(args, "--socket="+socket)
 	}
 	if user := cfg.User(); user != "" {
@@ -1885,10 +1896,10 @@ func (b *Backup) writeDefaults(include, password string) (string, error) {
 		fmt.Fprintf(&body, "!include %s\n\n", include)
 	}
 	body.WriteString("[mysqld]\n")
-	if datadir := cfg.Datadir(); datadir != "" {
+	if datadir := b.Datadir(); datadir != "" {
 		fmt.Fprintf(&body, "datadir=%s\n", datadir)
 	}
-	if socket := cfg.Socket(); socket != "" {
+	if socket := b.Socket(); socket != "" {
 		fmt.Fprintf(&body, "socket=%s\n", socket)
 	}
 	if password != "" {
@@ -2091,7 +2102,7 @@ func (b *Backup) DatadirChownCommand(dir, owner string) []string {
 // either this account owns the directory above it, or it may run the helper.
 func (b *Backup) CheckDatadirSwap(datadir string) bool {
 	if datadir == "" {
-		datadir = b.Config.Datadir()
+		datadir = b.Datadir()
 	}
 	if datadir == "" {
 		return true
@@ -2258,7 +2269,7 @@ func CheckDatadirRead(datadir, account string) error {
 // itself afterwards.
 func (b *Backup) TuningArgs(bin string) ([]string, error) {
 	cfg := b.Config
-	if err := CheckDatadirRead(cfg.Datadir(), accountName()); err != nil {
+	if err := CheckDatadirRead(b.Datadir(), accountName()); err != nil {
 		return nil, err
 	}
 	args := append([]string{}, cfg.ExtraArgs()...)
@@ -2385,7 +2396,7 @@ func (b *Backup) DecompressEntry(entry *Entry) (int, error) {
 // staging host, instead of a raw "Permission denied" halfway through a backup.
 func (b *Backup) DatadirAccessAdvice(datadir string) string {
 	if datadir == "" {
-		datadir = b.Config.Datadir()
+		datadir = b.Datadir()
 	}
 	if datadir == "" {
 		datadir = "/var/lib/mysql"
@@ -2406,7 +2417,7 @@ func (b *Backup) CheckDatadirAccess() error {
 		return nil
 	}
 
-	datadir := b.Config.Datadir()
+	datadir := b.Datadir()
 	if datadir == "" {
 		return nil
 	}

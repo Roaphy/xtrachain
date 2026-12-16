@@ -122,7 +122,7 @@ func (b *Backup) replicaFromStatus() (on bool, why string, known bool) {
 // replicaFromRelayLogs is the check that needs no MySQL client: a replica keeps
 // a relay log next to its data, a source never does.
 func (b *Backup) replicaFromRelayLogs() string {
-	datadir := b.Config.Datadir()
+	datadir := b.Datadir()
 	if datadir == "" || !isDir(datadir) {
 		return ""
 	}

@@ -13,12 +13,14 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Roaphy/xtrachain/internal/activity"
@@ -99,6 +101,11 @@ type Server struct {
 	replicaMu sync.Mutex
 	replica   backup.Replica
 	replicaAt time.Time
+
+	// The server datadir and socket answer also costs a MySQL client call.
+	varsMu sync.Mutex
+	vars   backup.ServerVars
+	varsAt time.Time
 }
 
 // New builds the server, creating the state directory and loading its jobs.
@@ -153,6 +160,83 @@ func (s *Server) ClearReplicaCache() {
 	s.replicaMu.Lock()
 	s.replicaAt = time.Time{}
 	s.replicaMu.Unlock()
+}
+
+// ServerVariables asks the running MySQL server for its datadir and socket and
+// keeps the answer for a minute, so the state poll does not run a client each
+// time.
+func (s *Server) ServerVariables() backup.ServerVars {
+	s.varsMu.Lock()
+	if !s.varsAt.IsZero() && time.Since(s.varsAt) < time.Minute {
+		vars := s.vars
+		s.varsMu.Unlock()
+		return vars
+	}
+	s.varsMu.Unlock()
+
+	worker := backup.New(s.Config, s.Log, run.New(s.Log, false))
+	vars, _ := worker.ServerVariables()
+
+	s.varsMu.Lock()
+	s.vars = vars
+	s.varsAt = time.Now()
+	s.varsMu.Unlock()
+	return vars
+}
+
+// ClearServerVariablesCache forgets the datadir and socket answer after a
+// config change.
+func (s *Server) ClearServerVariablesCache() {
+	s.varsMu.Lock()
+	s.varsAt = time.Time{}
+	s.varsMu.Unlock()
+}
+
+// ResolvedDatadir is the configured datadir, or the one the running server
+// reports when the config leaves it empty.
+func (s *Server) ResolvedDatadir() string {
+	if datadir := s.Config.Datadir(); datadir != "" {
+		return datadir
+	}
+	return s.ServerVariables().Datadir
+}
+
+// ResolvedSocket is the configured socket, or the one the running server
+// reports, then the defaults-file and path checks.
+func (s *Server) ResolvedSocket() string {
+	if s.Config.SocketSet() {
+		return s.Config.Socket()
+	}
+	if socket := s.ServerVariables().Socket; socket != "" {
+		return socket
+	}
+	return s.Config.Socket()
+}
+
+// datadirOwner is the current owner of dir, used as the light default for the
+// restore ownership field.
+func datadirOwner(dir string) string {
+	fallback := "mysql:mysql"
+	if dir == "" {
+		return fallback
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return fallback
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fallback
+	}
+	name := strconv.FormatUint(uint64(stat.Uid), 10)
+	if entry, err := user.LookupId(name); err == nil {
+		name = entry.Username
+	}
+	group := strconv.FormatUint(uint64(stat.Gid), 10)
+	if entry, err := user.LookupGroupId(group); err == nil {
+		group = entry.Name
+	}
+	return name + ":" + group
 }
 
 // Jobs is the job manager, for tests and the CLI.
@@ -1580,7 +1664,8 @@ func (s *Server) apiConfig(w http.ResponseWriter, user string, jsonBody map[stri
 	s.xtrabackupVersion = nil // the binary or its path may have changed
 	s.authStamp = ""
 	s.mu.Unlock()
-	s.ClearReplicaCache() // replica may have changed, and its reason with it
+	s.ClearReplicaCache()         // replica may have changed, and its reason with it
+	s.ClearServerVariablesCache() // datadir and socket may have changed
 
 	s.Log.Info("configuration saved from the UI")
 	s.recordAction(user, "config", "configuration saved", "ok", "")
@@ -1634,7 +1719,7 @@ func (s *Server) XtrabackupVersion() string {
 	}
 	s.mu.Unlock()
 
-	bin := backup.ResolveBin(s.Config)
+	bin := backup.ResolveBinWithDatadir(s.Config, s.ResolvedDatadir())
 	lines, rc := run.New(s.Log, false).Capture(bin, "--version")
 
 	text := strings.Join(lines, " ")
@@ -1768,17 +1853,20 @@ func (s *Server) state() map[string]any {
 		keyName = filepath.Base(passwordKey)
 	}
 
+	resolvedDatadir := s.ResolvedDatadir()
+	resolvedTool := backup.ResolveBinWithDatadir(cfg, resolvedDatadir)
 	configBlock := map[string]any{
 		"backup_root":             cfg.BackupRoot(),
-		"datadir":                 cfg.Datadir(),
+		"datadir":                 resolvedDatadir,
+		"datadir_set":             boolInt(cfg.Datadir() != ""),
 		"defaults_file":           cfg.DefaultsFile(),
-		"socket":                  cfg.Socket(),
+		"socket":                  s.ResolvedSocket(),
 		"socket_set":              boolInt(cfg.SocketSet()),
 		"user":                    cfg.User(),
 		"log_file":                cfg.LogFile(),
 		"xtrabackup_bin":          cfg.XtrabackupBin(),
 		"xtrabackup_bin_set":      boolInt(!backup.AutoBinName(cfg.XtrabackupBin())),
-		"xtrabackup_bin_resolved": backup.ResolveBin(cfg),
+		"xtrabackup_bin_resolved": resolvedTool,
 		"parallel":                parallelValue,
 		"compress":                cfg.Compress(),
 		"encrypt":                 cfg.Encrypt(),
@@ -1794,13 +1882,15 @@ func (s *Server) state() map[string]any {
 			"inc_every_minutes": settings.IncEveryMinutes,
 			"full_every_days":   settings.FullEveryDays,
 		},
-		"stage_root":            cfg.StageRoot(),
-		"stage_root_set":        boolInt(cfg.StageRootSet()),
-		"state_dir":             cfg.StateDir(),
-		"restore_backup":        cfg.RestoreBackup(),
-		"datadir_owner":         cfg.DatadirOwner(),
-		"mysql_restart_command": append([]string{}, cfg.MysqlRestartCommand()...),
-		"restore_roots":         append([]string{}, cfg.RestoreRoots()...),
+		"stage_root":             cfg.StageRoot(),
+		"stage_root_set":         boolInt(cfg.StageRootSet()),
+		"state_dir":              cfg.StateDir(),
+		"restore_backup":         cfg.RestoreBackup(),
+		"datadir_owner":          cfg.DatadirOwner(),
+		"datadir_owner_set":      boolInt(cfg.DatadirOwner() != ""),
+		"datadir_owner_resolved": datadirOwner(resolvedDatadir),
+		"mysql_restart_command":  append([]string{}, cfg.MysqlRestartCommand()...),
+		"restore_roots":          append([]string{}, cfg.RestoreRoots()...),
 		"ui": map[string]any{
 			"bind": ui.Bind,
 			"port": ui.Port,
@@ -1825,7 +1915,7 @@ func (s *Server) state() map[string]any {
 		"password_key_file":    keyName,
 		"password_source":      passwordSource,
 		"xtrabackup":           s.XtrabackupVersion(),
-		"xtrabackup_name":      filepath.Base(backup.ResolveBin(cfg)),
+		"xtrabackup_name":      filepath.Base(resolvedTool),
 		"config":               configBlock,
 		"backups":              backups,
 		"job":                  running,

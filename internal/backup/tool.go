@@ -21,7 +21,12 @@ func AutoBinName(name string) bool {
 // ServerIsMariaDB says whether the configured datadir belongs to MariaDB.
 // MariaDB creates aria_log_control there; MySQL does not.
 func ServerIsMariaDB(cfg *config.Config) bool {
-	datadir := cfg.Datadir()
+	return serverIsMariaDB(cfg.Datadir())
+}
+
+func (b *Backup) ServerIsMariaDB() bool { return serverIsMariaDB(b.Datadir()) }
+
+func serverIsMariaDB(datadir string) bool {
 	if datadir != "" && isDir(datadir) {
 		if exists(filepath.Join(datadir, "aria_log_control")) ||
 			exists(filepath.Join(datadir, "mariadb_upgrade_info")) {
@@ -44,6 +49,11 @@ func ServerIsMariaDB(cfg *config.Config) bool {
 // is not installed, the other one is left alone and the run fails with the
 // normal not-found error.
 func ResolveBin(cfg *config.Config) string {
+	return ResolveBinWithDatadir(cfg, cfg.Datadir())
+}
+
+// ResolveBinWithDatadir is ResolveBin with a datadir detected from the server.
+func ResolveBinWithDatadir(cfg *config.Config, datadir string) string {
 	configured := cfg.XtrabackupBin()
 	if !AutoBinName(configured) {
 		return configured
@@ -56,7 +66,7 @@ func ResolveBin(cfg *config.Config) string {
 		}
 		return "", false
 	}
-	if ServerIsMariaDB(cfg) {
+	if serverIsMariaDB(datadir) {
 		if path, ok := look("mariadb-backup", "mariabackup"); ok {
 			return path
 		}
@@ -74,8 +84,12 @@ func isMariaDBBin(bin string) bool {
 	return strings.Contains(name, "mariadb") || strings.Contains(name, "mariabackup")
 }
 
+// ResolveBin picks the backup binary for this host, using the detected datadir
+// when the config leaves it on auto.
+func (b *Backup) ResolveBin() string { return ResolveBinWithDatadir(b.Config, b.Datadir()) }
+
 // ToolBin is the backup binary for new work on this host.
-func (b *Backup) ToolBin() string { return ResolveBin(b.Config) }
+func (b *Backup) ToolBin() string { return b.ResolveBin() }
 
 // ToolForEntry is the binary that wrote a backup. Old backups did not record
 // it, so they follow the auto choice on this host.
