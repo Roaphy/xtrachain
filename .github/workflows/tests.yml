@@ -16,7 +16,7 @@ jobs:
       matrix:
         perl: ['5.36', '5.38', 'latest']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install the requested perl
         uses: shogo82148/actions-setup-perl@v1

@@ -28,7 +28,7 @@ jobs:
           perl -MFindBin -e 'print "FindBin ok\n"'
           rpm -q perl perl-interpreter perl-libs perl-JSON-PP perl-Digest-SHA perl-MIME-Base64
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build the package
         run: |
