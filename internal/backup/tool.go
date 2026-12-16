@@ -8,9 +8,9 @@ import (
 	"github.com/Roaphy/xtrachain/internal/config"
 )
 
-// autoBinNames are the values of xtrabackup_bin that still mean "choose the
+// AutoBinName reports whether a value of xtrabackup_bin means "choose the
 // tool for this host". A path or any other name is taken literally.
-func autoBinNames(name string) bool {
+func AutoBinName(name string) bool {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "", "auto", "xtrabackup", "mariadb-backup", "mariabackup", "mariadb_backup":
 		return true
@@ -45,7 +45,7 @@ func ServerIsMariaDB(cfg *config.Config) bool {
 // normal not-found error.
 func ResolveBin(cfg *config.Config) string {
 	configured := cfg.XtrabackupBin()
-	if !autoBinNames(configured) {
+	if !AutoBinName(configured) {
 		return configured
 	}
 	look := func(names ...string) (string, bool) {

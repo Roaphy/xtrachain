@@ -520,7 +520,10 @@ function fillForm() {
   $('c-datadir').value = c.datadir || '';
   $('c-mysql_restart_command').value = (c.mysql_restart_command || []).join(', ');
   $('c-datadir_owner').value = c.datadir_owner || '';
-  $('c-xtrabackup_bin').value = c.xtrabackup_bin || 'xtrabackup';
+  // Like the socket: an empty field means "auto", so the placeholder shows the
+  // tool the service resolves for this server without pinning it.
+  $('c-xtrabackup_bin').value = c.xtrabackup_bin_set ? (c.xtrabackup_bin || '') : '';
+  $('c-xtrabackup_bin').placeholder = c.xtrabackup_bin_resolved || 'auto';
   $('c-defaults_file').value = c.defaults_file || '';
   // Like the staging dir: an empty field means "find it", not "none", so the
   // placeholder shows the socket the service resolves without pinning it.
@@ -937,7 +940,7 @@ $('btn-save').onclick = async () => {
   const payload = {
     backup_root: $('c-backup_root').value.trim(),
     datadir: $('c-datadir').value.trim(),
-    xtrabackup_bin: $('c-xtrabackup_bin').value.trim() || 'xtrabackup',
+    xtrabackup_bin: $('c-xtrabackup_bin').value.trim() || 'auto',
     defaults_file: $('c-defaults_file').value.trim(),
     socket: $('c-socket').value.trim(),
     user: $('c-user').value.trim(),
