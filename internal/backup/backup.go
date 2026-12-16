@@ -2251,11 +2251,22 @@ func CheckDatadirRead(datadir, account string) error {
 	if datadir == "" || os.Geteuid() == 0 || !isDir(datadir) {
 		return nil
 	}
+	deny := func(path string, err error) error {
+		return fmt.Errorf("the account %s cannot read %s: %v\n"+
+			"the backup runs as %s; add it to the mysql group (SupplementaryGroups=mysql) "+
+			"and remove any ACL that blocks search, then retry", account, path, err, account)
+	}
 	return filepath.WalkDir(datadir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return fmt.Errorf("the account %s cannot read %s: %v\n"+
-				"the backup runs as %s; add it to the mysql group (SupplementaryGroups=mysql) "+
-				"and remove any ACL that blocks search, then retry", account, path, err, account)
+			return deny(path, err)
+		}
+		// Reading a directory with mode 0400 works, but searching it does not.
+		// WalkDir only stats the directory itself, so ask for a path inside it
+		// to catch a datadir without search permission before the backup starts.
+		if d.IsDir() {
+			if _, statErr := os.Stat(path + string(filepath.Separator) + "."); statErr != nil {
+				return deny(path, statErr)
+			}
 		}
 		return nil
 	})
