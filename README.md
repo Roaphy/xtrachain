@@ -385,56 +385,36 @@ give it ownership of `/var/backups/mysql`, `/var/log/xtrachain` and
 
 ## Using the UI
 
-1. **Config** → backup root, datadir, MySQL user and password → **Save**.
-2. **Full backup** once, to start a chain.
-3. Tick **Run backups automatically** → **Save**.
-4. **Validate** on a row to prove the chain is restorable.
-5. **Restore** on a row → target datadir → **Restore**.
+1. Open **Config**. Set the backup root, datadir, MySQL user and password. Press **Save**.
+2. Press **Full backup** to start a chain.
+3. Tick **Run backups automatically**. Press **Save**.
+4. Press **Validate** on a row to prove that the chain is restorable.
+5. Press **Restore** on a row. Pick the target datadir. Press **Restore**.
 
-Backups are listed ten per page, newest first. Every row has a download icon
-in its **Log** column that saves that backup's own log as `<backup-name>.log`;
-a dash means no log was kept.
+### The backups table
 
-The **Stored** column shows how each backup was written: `plain`, or the
-compressor and cipher it used (`zstd`, `lz4`, `AES128`, `AES192`, `AES256`).
-It comes from that backup's own metadata, so a row keeps showing what is on
-disk after the config changes.
+- The table lists ten backups per page, newest first.
+- **Log**: the download icon saves that backup's log as `<backup-name>.log`. A dash means no log was kept.
+- **Stored**: how the backup was written: `plain`, or its compressor and cipher (`zstd`, `lz4`, `AES128`, `AES192`, `AES256`). This comes from the backup's own metadata.
+- **Duration**: how long the backup took. A running backup counts up the time so far. An older backup with no timing shows `—`.
 
-The **Duration** column shows how long each backup took. A backup still being
-written counts up the time so far. A backup from before timings were recorded
-shows `—`.
-
-**Job log** shows one job at a time: the one you started (full, incremental,
-validate, restore). Starting another replaces the panel, and **Download log**
-saves exactly the job on screen. Duplicate `Done: Copying` lines from
-xtrabackup are dropped, so a long chain does not double the log size.
+**Job log** shows the last job you started: full, incremental, validate or restore. A new job replaces the panel. **Download log** saves the log on screen. Duplicate `Done: Copying` lines from xtrabackup are removed.
 
 ### Validate
 
-**Validate** on a backup's row checks that backup and its chain.
-**Validate newest**, next to **Save configuration**, does the same for the
-newest backup. Both run as a job, so the panel shows the log as for a backup.
+**Validate** on a row checks that backup and its chain. **Validate newest**, next to **Save configuration**, checks the newest backup. Both run as a job.
 
-- Checks the chain's files and that the LSNs line up from the full backup to
-  the last increment, before copying anything.
-- Copies the chain into `stage_root/<name>-<stamp>/` and runs
-  `xtrabackup --prepare` on the copy, so live backups are never touched.
-- On success, logs `validation PASSED: … this chain is restorable` and deletes
-  the copy.
-- On failure, logs what is wrong and keeps the copy at the path it prints.
-- Warns, without failing, if a restore would later stop at moving the datadir
-  aside or setting `datadir_owner` (usually a missing sudoers rule).
+- Checks the chain files and that the LSNs line up from the full backup to the last increment, before copying.
+- Copies the chain to `stage_root/<name>-<stamp>/` and runs `--prepare` on the copy. The live backups and datadir are not touched.
+- On success, logs `validation PASSED: … this chain is restorable` and deletes the copy.
+- On failure, logs the reason and keeps the copy at the path it prints.
+- Warns, without failing, if a restore could later fail to move the datadir aside or set `datadir_owner` (usually a missing sudoers rule).
 
-It never writes to the datadir and never restarts MySQL. It needs free space in
-`stage_root` equal to the chain's size, and stays disabled until a MySQL
-password is stored.
+Validate never writes to the datadir and never restarts MySQL. It needs free space in `stage_root` equal to the chain size. It is disabled until a MySQL password is stored.
 
 ### Restore point in time
 
-Enter a date and time under **Restore point in time** and press **Search**. It
-shows the backup a restore would use, how far away it is and its LSN, with
-**Restore this…** to open the restore form for it. A tie goes to the earlier
-backup. From the CLI:
+Enter a date and time under **Restore point in time** and press **Search**. It shows the backup a restore would use, how far away it is, and its LSN. Press **Restore this…** to open the restore form for that backup. A tie picks the earlier backup. The same from the CLI:
 
 ```bash
 xtrachain restore --at '2026-12-04 20:30' -d /var/lib/mysql-restore
@@ -444,12 +424,11 @@ xtrachain restore --at '2026-12-04 20:30' -d /var/lib/mysql-restore
 
 ### What a restore does
 
-- Stages a copy of the chain and prepares it; the live chain is not modified.
-- Checks that the prepared data ends at the LSN of the backup you asked for,
-  and stops before writing anything if it does not.
+- Copies the chain to staging and prepares it. The live chain is not changed.
+- Checks that the prepared data ends at the LSN of the backup you chose. It stops before writing if not.
 - Moves the current datadir to `<datadir>.pre-restore-YYYYmmdd-HHMMSS`.
 - Copies the prepared data back, sets `datadir_owner`, and restarts MySQL.
-- Marks the chain as reset: the next backup is a full one.
+- Marks the chain as reset, so the next backup is a full backup.
 
 ---
 
