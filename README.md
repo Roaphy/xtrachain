@@ -11,11 +11,6 @@ One full backup plus any number of incrementals, a scheduler, a local web UI
 and a CLI. One static binary for x86_64 Linux: no runtime, no CPAN, no Node,
 no build step at run time.
 
-> **0.4.x is the official build.** It replaces the Perl program with a single
-> static binary, with the same commands, web UI and config file. The package
-> name is still `xtrachain`, so an upgrade keeps the config, keys, UI password
-> and backups.
-
 XtraBackup takes good backups but leaves the bookkeeping to you: which
 increments belong to which full, when the log has to be applied, and whether
 the result can be restored. xtrachain keeps that chain, validates it on a copy
