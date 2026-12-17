@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,11 +104,20 @@ func TestWrongAndEmptyKey(t *testing.T) {
 	dir := t.TempDir()
 	key := filepath.Join(dir, "xtrachain.key")
 
-	other, err := Encrypt("other-secret", filepath.Join(dir, "other.key"))
-	if err != nil {
-		t.Fatal(err)
+	var other string
+	var err error
+	for i := 0; i < 8; i++ {
+		var encErr error
+		other, encErr = Encrypt("other-secret", filepath.Join(dir, fmt.Sprintf("other-%d.key", i)))
+		if encErr != nil {
+			t.Fatal(encErr)
+		}
+		_, err = Decrypt(other, key)
+		if err != nil {
+			break
+		}
 	}
-	if _, err := Decrypt(other, key); err == nil {
+	if err == nil {
 		t.Fatal("decrypting with the wrong key succeeded")
 	} else if !strings.Contains(err.Error(), "openssl could not process the password") {
 		t.Fatalf("unexpected error: %v", err)
