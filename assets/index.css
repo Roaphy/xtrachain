@@ -134,7 +134,7 @@
   .muted { color: var(--muted); }
   .empty { color: var(--muted); font-size: 13.5px; padding: 8px 0; }
   /* Notices float over the page, top right: a backup result must be seen, not
-     hunted for under a button. Green means done, red means failed. */
+     hunted for under a button. Green means done, yellow means warning, red means failed. */
   .toasts { position: fixed; top: 14px; right: 18px; z-index: 40; display: flex;
             flex-direction: column; gap: 8px; max-width: 380px; }
   .toast { display: flex; gap: 10px; align-items: flex-start; background: #1c2530;
@@ -142,8 +142,10 @@
            border-radius: 8px; padding: 10px 12px; box-shadow: 0 6px 20px rgba(0,0,0,.45);
            font-size: 13.5px; color: #e6edf3; animation: toast-in .18s ease-out; }
   .toast.bad { border-color: #5c1a17; border-left-color: var(--bad); background: #2a1b1a; }
+  .toast.warn { border-color: #5c4413; border-left-color: var(--warn); background: #2a2418; }
   .toast .dot { font-weight: 700; color: var(--accent); line-height: 1.4; }
   .toast.bad .dot { color: var(--bad); }
+  .toast.warn .dot { color: var(--warn); }
   .toast .msg { font-weight: 600; }
   .toast .sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
   .toast .x { margin-left: auto; background: none; border: 0; color: var(--muted);

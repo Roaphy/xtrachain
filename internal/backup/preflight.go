@@ -34,6 +34,26 @@ func CheckParallelLimit(parallel int64, cpus int) error {
 	return nil
 }
 
+// ParallelWarning returns a warning when compression and parallel together use
+// more threads than this host has CPUs. An empty string means no warning.
+func ParallelWarning(parallel int64, compress string, cpus int) string {
+	if parallel <= 0 {
+		return ""
+	}
+	if cpus < 1 {
+		cpus = 1
+	}
+	compress = strings.ToLower(strings.TrimSpace(compress))
+	if compress == "" || compress == "none" {
+		return ""
+	}
+	if parallel*2 <= int64(cpus) {
+		return ""
+	}
+	return fmt.Sprintf("parallel=%d with compression uses %d threads (%d copy + %d compression) on %d CPU(s); this can starve the redo log reader and fail the backup; lower parallel or turn compression off",
+		parallel, parallel*2, parallel, parallel, cpus)
+}
+
 // Preflight checks the backup tuning against this host before the backup tool
 // runs. A returned error refuses the backup. Lower-severity conditions are
 // warnings in the job log.
@@ -59,16 +79,10 @@ func (b *Backup) checkParallel() error {
 		cpus = 1
 	}
 
-	if b.compressionOn() && parallel*2 > int64(cpus) {
-		b.Log.Warnf("parallel=%d with compression uses %d threads (%d copy + %d compression) on %d CPU(s); this can starve the redo log reader and fail the backup; lower parallel or turn compression off",
-			parallel, parallel*2, parallel, parallel, cpus)
+	if warning := ParallelWarning(parallel, b.Config.Compress(), cpus); warning != "" {
+		b.Log.Warn(warning)
 	}
 	return nil
-}
-
-func (b *Backup) compressionOn() bool {
-	compress := strings.ToLower(b.Config.Compress())
-	return compress != "" && compress != "none"
 }
 
 func (b *Backup) checkRedoLog() {

@@ -53,6 +53,18 @@ func TestPreflightRefusesParallelAboveCPU(t *testing.T) {
 	}
 }
 
+func TestParallelWarning(t *testing.T) {
+	if got := ParallelWarning(2, "zstd", 2); !strings.Contains(got, "uses 4 threads") {
+		t.Errorf("ParallelWarning(2, zstd, 2) = %q, want a 4-thread warning", got)
+	}
+	if got := ParallelWarning(2, "none", 2); got != "" {
+		t.Errorf("ParallelWarning with compression off = %q, want no warning", got)
+	}
+	if got := ParallelWarning(1, "zstd", 2); got != "" {
+		t.Errorf("ParallelWarning(1, zstd, 2) = %q, want no warning", got)
+	}
+}
+
 func TestPreflightWarnsCompressionThreadsOverCPU(t *testing.T) {
 	setTestCPUs(t, 4)
 
