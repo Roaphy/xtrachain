@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -492,6 +493,26 @@ func TestConfigSaveRefusesABadBackupRoot(t *testing.T) {
 	}
 	answer := jsonOf(t, response)
 	if !strings.Contains(answer["error"].(string), "is a file, not a directory") {
+		t.Errorf("error = %v", answer["error"])
+	}
+}
+
+// TestConfigSaveRefusesParallelAboveCPUs: a parallel value above the host CPU
+// count is refused before it reaches a backup job.
+func TestConfigSaveRefusesParallelAboveCPUs(t *testing.T) {
+	f := newFixture(t)
+	cookie := f.signIn(t)
+
+	body := `{"parallel":` + strconv.Itoa(runtime.NumCPU()+1) + `}`
+	response := f.do(t, "POST", "/api/config", body, map[string]string{
+		"Cookie":           cookie,
+		"X-Requested-With": "xtrachain",
+	})
+	if response.StatusCode != 422 {
+		t.Fatalf("parallel above the CPU count = %d, want 422: %s", response.StatusCode, bodyOf(t, response))
+	}
+	answer := jsonOf(t, response)
+	if !strings.Contains(answer["error"].(string), "CPU count") {
 		t.Errorf("error = %v", answer["error"])
 	}
 }

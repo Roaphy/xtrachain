@@ -460,6 +460,9 @@ func (b *Backup) TakeFull() (int, error) {
 
 func (b *Backup) takeFull() (int, error) {
 	b.ApplyPasswordEnv()
+	if err := b.Preflight(); err != nil {
+		return 1, err
+	}
 	if err := b.CheckDatadirAccess(); err != nil {
 		return 1, err
 	}
@@ -548,6 +551,9 @@ func (b *Backup) TakeIncremental() (int, error) {
 
 func (b *Backup) takeIncremental() (int, error) {
 	b.ApplyPasswordEnv()
+	if err := b.Preflight(); err != nil {
+		return 1, err
+	}
 	if err := b.CheckDatadirAccess(); err != nil {
 		return 1, err
 	}

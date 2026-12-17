@@ -18,6 +18,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -1624,6 +1625,12 @@ func (s *Server) apiConfig(w http.ResponseWriter, user string, jsonBody map[stri
 	if err != nil {
 		s.respondJSON(w, 422, map[string]any{"error": strings.TrimSpace(err.Error())})
 		return
+	}
+	if parallel, ok := fresh.Parallel(); ok {
+		if err := backup.CheckParallelLimit(parallel, runtime.NumCPU()); err != nil {
+			s.respondJSON(w, 422, map[string]any{"error": strings.TrimSpace(err.Error())})
+			return
+		}
 	}
 
 	// The service account writes backups and the state directory under the
