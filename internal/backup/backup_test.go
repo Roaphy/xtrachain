@@ -192,6 +192,7 @@ func TestFailedBackupIsNotRestorable(t *testing.T) {
 	if len(entries) != 1 {
 		t.Fatalf("entries = %d, want the failed directory", len(entries))
 	}
+	checkFailedTiming(t, entries[0].Meta)
 	if worker.Restorable(entries[0]) {
 		t.Error("a failed backup must not be restorable")
 	}
@@ -217,9 +218,34 @@ func TestFailedBackupIsNotRestorable(t *testing.T) {
 	if rc, err := worker.TakeIncremental(); err != nil || rc != 1 {
 		t.Fatalf("a failing incremental = %d, %v", rc, err)
 	}
+	entries = mustEntries(t, worker)
+	checkFailedTiming(t, entries[len(entries)-1].Meta)
 	tip := worker.ChainTip()
 	if tip == nil || tip.Name != good.Name {
 		t.Errorf("chain tip = %v, want the last good full %q", tip, good.Name)
+	}
+}
+
+// checkFailedTiming checks that a failed backup keeps the timing fields the
+// Duration column needs.
+func checkFailedTiming(t *testing.T, meta map[string]any) {
+	t.Helper()
+
+	number := func(key string) int64 {
+		value, ok := meta[key].(float64)
+		if !ok {
+			t.Fatalf("%s = %v, want a number", key, meta[key])
+		}
+		return int64(value)
+	}
+	started := number("started_at")
+	finished := number("finished_at")
+	seconds := number("seconds")
+	if started <= 0 || finished < started {
+		t.Errorf("started_at = %d, finished_at = %d", started, finished)
+	}
+	if seconds < 0 || seconds != finished-started {
+		t.Errorf("seconds = %d, want %d", seconds, finished-started)
 	}
 }
 

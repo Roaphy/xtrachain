@@ -168,6 +168,27 @@ func (b *Backup) WriteMeta(dir string, meta map[string]any) error {
 	return nil
 }
 
+// writeFailedMeta records a backup that did not finish. It keeps the timing
+// fields of a completed backup, so the UI still shows how long the failed run
+// took instead of an empty duration.
+func (b *Backup) writeFailedMeta(dir, name, kind string, started int64, extra map[string]any) {
+	now := time.Now()
+	meta := map[string]any{
+		"name":        name,
+		"type":        kind,
+		"status":      "failed",
+		"started":     time.Unix(started, 0).Format("20060102-150405"),
+		"finished":    now.Format("20060102-150405"),
+		"seconds":     now.Unix() - started,
+		"started_at":  started,
+		"finished_at": now.Unix(),
+	}
+	for key, value := range extra {
+		meta[key] = value
+	}
+	_ = b.WriteMeta(dir, meta)
+}
+
 // ReadCheckpoints parses the checkpoint file a backup wrote. xtrabackup writes
 // xtrabackup_checkpoints; mariadb-backup writes mariadb_backup_checkpoints.
 // MariaDB also calls a full backup "full-backuped", which is stored as "full"
@@ -468,10 +489,6 @@ func (b *Backup) takeFull() (int, error) {
 	}
 
 	name := b.backupName("full")
-	stamp := name
-	if len(stamp) > 15 {
-		stamp = stamp[:15]
-	}
 	root, err := b.Root()
 	if err != nil {
 		return 1, err
@@ -512,10 +529,7 @@ func (b *Backup) takeFull() (int, error) {
 	}
 
 	if rc != 0 {
-		_ = b.WriteMeta(dir, map[string]any{
-			"name": name, "type": "full", "status": "failed", "exit": rc,
-			"started": stamp, "finished": time.Now().Format("20060102-150405"),
-		})
+		b.writeFailedMeta(dir, name, "full", started, map[string]any{"exit": rc})
 		b.Log.Errorf("xtrabackup exited %d; partial backup left in %s", rc, dir)
 		// A full backup that did not finish is never a base, and it is not part
 		// of the chain either: the chain still ends at the last backup that
@@ -526,10 +540,7 @@ func (b *Backup) takeFull() (int, error) {
 	}
 
 	if err := b.encryptForMariaDB(dir, bin); err != nil {
-		_ = b.WriteMeta(dir, map[string]any{
-			"name": name, "type": "full", "status": "failed", "reason": "encrypt-failed",
-			"started": stamp, "finished": time.Now().Format("20060102-150405"),
-		})
+		b.writeFailedMeta(dir, name, "full", started, map[string]any{"reason": "encrypt-failed"})
 		b.Log.Errorf("could not encrypt %s: %v", name, err)
 		return 1, nil
 	}
@@ -585,10 +596,6 @@ func (b *Backup) takeIncremental() (int, error) {
 	}
 
 	name := b.backupName("inc")
-	stamp := name
-	if len(stamp) > 15 {
-		stamp = stamp[:15]
-	}
 	root, err := b.Root()
 	if err != nil {
 		return 1, err
@@ -625,11 +632,7 @@ func (b *Backup) takeIncremental() (int, error) {
 	}
 
 	if rc != 0 {
-		_ = b.WriteMeta(dir, map[string]any{
-			"name": name, "type": "inc", "status": "failed", "exit": rc,
-			"basedir": tip.Name,
-			"started": stamp, "finished": time.Now().Format("20060102-150405"),
-		})
+		b.writeFailedMeta(dir, name, "inc", started, map[string]any{"exit": rc, "basedir": tip.Name})
 		b.Log.Errorf("xtrabackup exited %d; partial backup left in %s", rc, dir)
 		return 1, nil
 	}
@@ -641,10 +644,9 @@ func (b *Backup) takeIncremental() (int, error) {
 	checkpoints := b.ReadCheckpoints(dir)
 	actual := checkpoints["from_lsn"]
 	if expected != "" && actual != "" && expected != actual {
-		_ = b.WriteMeta(dir, map[string]any{
-			"name": name, "type": "inc", "status": "failed", "reason": "lsn-mismatch",
-			"basedir": tip.Name, "from_lsn": actual, "to_lsn": checkpoints["to_lsn"],
-			"started": stamp, "finished": time.Now().Format("20060102-150405"),
+		b.writeFailedMeta(dir, name, "inc", started, map[string]any{
+			"reason": "lsn-mismatch", "basedir": tip.Name,
+			"from_lsn": actual, "to_lsn": checkpoints["to_lsn"],
 		})
 		b.Log.Errorf("LSN mismatch: %s ends at %s but %s starts at %s; marked failed, the chain still ends at the last good backup",
 			tip.Name, expected, name, actual)
@@ -652,11 +654,7 @@ func (b *Backup) takeIncremental() (int, error) {
 	}
 
 	if err := b.encryptForMariaDB(dir, bin); err != nil {
-		_ = b.WriteMeta(dir, map[string]any{
-			"name": name, "type": "inc", "status": "failed", "reason": "encrypt-failed",
-			"basedir": tip.Name,
-			"started": stamp, "finished": time.Now().Format("20060102-150405"),
-		})
+		b.writeFailedMeta(dir, name, "inc", started, map[string]any{"reason": "encrypt-failed", "basedir": tip.Name})
 		b.Log.Errorf("could not encrypt %s: %v", name, err)
 		return 1, nil
 	}
