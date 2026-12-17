@@ -517,6 +517,36 @@ func TestConfigSaveRefusesParallelAboveCPUs(t *testing.T) {
 	}
 }
 
+// TestConfigSaveWarnsParallelCompressionThreads: saving a config where
+// compression and parallel use more threads than CPUs returns a warning for
+// the UI to show.
+func TestConfigSaveWarnsParallelCompressionThreads(t *testing.T) {
+	f := newFixture(t)
+	cookie := f.signIn(t)
+
+	cpus := runtime.NumCPU()
+	parallel := cpus/2 + 1
+	if parallel > cpus {
+		parallel = cpus
+	}
+	body := `{"parallel":` + strconv.Itoa(parallel) + `,"compress":"zstd"}`
+	response := f.do(t, "POST", "/api/config", body, map[string]string{
+		"Cookie":           cookie,
+		"X-Requested-With": "xtrachain",
+	})
+	if response.StatusCode != 200 {
+		t.Fatalf("config save = %d, want 200: %s", response.StatusCode, bodyOf(t, response))
+	}
+	answer := jsonOf(t, response)
+	warnings, _ := answer["warnings"].([]any)
+	if len(warnings) == 0 {
+		t.Fatalf("warnings = %v, want a parallel compression warning", answer["warnings"])
+	}
+	if !strings.Contains(warnings[0].(string), "uses") {
+		t.Errorf("warning = %v, want the thread count", warnings[0])
+	}
+}
+
 // TestActivityLogAndClear: the state carries the activity log, and the clear
 // endpoint empties it.
 func TestActivityLogAndClear(t *testing.T) {

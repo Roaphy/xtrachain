@@ -8,12 +8,13 @@ let logJob = null, logShownId = null, warnedMysql = false;
 function toast(message, bad, detail) {
   const box = $('toasts');
   const el = document.createElement('div');
-  el.className = 'toast' + (bad ? ' bad' : '');
-  el.setAttribute('role', bad ? 'alert' : 'status');
+  const warn = bad === 'warn';
+  el.className = 'toast' + (warn ? ' warn' : bad ? ' bad' : '');
+  el.setAttribute('role', bad === true ? 'alert' : 'status');
 
   const dot = document.createElement('span');
   dot.className = 'dot';
-  dot.textContent = bad ? '\u2715' : '\u2713';
+  dot.textContent = bad === true ? '\u2715' : warn ? '!' : '\u2713';
 
   const body = document.createElement('div');
   const msg = document.createElement('div');
@@ -973,14 +974,16 @@ $('btn-save').onclick = async () => {
   if ($('c-password').value) payload.password = $('c-password').value;
 
   try {
-    await api('/api/config', payload);
+    const answer = await api('/api/config', payload);
     if ($('c-password').value) {
       $('c-password').value = '';
       $('c-password').type = 'password';
       $('btn-eye').classList.remove('on');
       formFilled = false;
     }
-    toast('Configuration saved');
+    const warnings = Array.isArray(answer.warnings) ? answer.warnings : [];
+    if (warnings.length) toast('Configuration saved with warning', 'warn', warnings.join(' '));
+    else toast('Configuration saved');
     refresh();
   } catch (e) { toast(e.message, true); }
 };

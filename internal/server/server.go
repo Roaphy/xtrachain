@@ -1626,10 +1626,14 @@ func (s *Server) apiConfig(w http.ResponseWriter, user string, jsonBody map[stri
 		s.respondJSON(w, 422, map[string]any{"error": strings.TrimSpace(err.Error())})
 		return
 	}
+	var warnings []string
 	if parallel, ok := fresh.Parallel(); ok {
 		if err := backup.CheckParallelLimit(parallel, runtime.NumCPU()); err != nil {
 			s.respondJSON(w, 422, map[string]any{"error": strings.TrimSpace(err.Error())})
 			return
+		}
+		if warning := backup.ParallelWarning(parallel, fresh.Compress(), runtime.NumCPU()); warning != "" {
+			warnings = append(warnings, warning)
 		}
 	}
 
@@ -1697,7 +1701,11 @@ func (s *Server) apiConfig(w http.ResponseWriter, user string, jsonBody map[stri
 	s.Log.Info("configuration saved from the UI")
 	s.recordAction(user, "config", "configuration saved", "ok", "")
 	state := s.state()
-	s.respondJSON(w, 200, map[string]any{"ok": 1, "config": state["config"]})
+	answer := map[string]any{"ok": 1, "config": state["config"]}
+	if len(warnings) > 0 {
+		answer["warnings"] = warnings
+	}
+	s.respondJSON(w, 200, answer)
 }
 
 // backupRootError is why the backup root cannot be used, or "" when it can be.
