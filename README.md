@@ -115,8 +115,7 @@ Both RPMs are for x86_64 and include the binary and the web UI files in
 `/opt/xtrachain/assets`. The `.deb` depends on `openssl`, `sudo`, `adduser`,
 `zstd` and `lz4`, and keeps your config on upgrade. The RPM also requires
 `openssl`, `sudo`, `shadow-utils`, `zstd` and `lz4`. The `.deb` is built from
-the source tree with `packaging/build-deb-go.sh` when a release does not
-attach one.
+the source tree with `packaging/build-deb-go.sh`.
 
 `dnf install ./file.rpm` and `dnf upgrade ./file.rpm` resolve dependencies.
 `rpm -ivh` installs the files but not what they need. Use `install` the first
@@ -699,19 +698,20 @@ GitHub runs these checks on the repository:
 ### Release build provenance
 
 On a `v*` tag, `.github/workflows/release.yml` builds the Linux amd64 CLI
-binary, a `.tar.gz` archive with the web assets and SHA-256 checksums, and
-EL8/EL9 x86_64 RPMs. It attaches SLSA build provenance attestations to the CLI
-binary, archive and RPMs with `actions/attest`, then uploads the files to the
-GitHub Release. To verify a downloaded file:
+binary, a `.tar.gz` archive with the web assets and SHA-256 checksums, EL8/EL9
+x86_64 RPMs and the amd64 `.deb`. It attaches SLSA build provenance
+attestations to the CLI binary, archive, RPMs and `.deb` with `actions/attest`,
+then uploads the files to the GitHub Release. To verify a downloaded file:
 
 ```bash
 gh attestation verify xtrachain-0.4.1-1.el9.x86_64.rpm --repo Roaphy/xtrachain
+gh attestation verify xtrachain_0.4.1-1_amd64.deb --repo Roaphy/xtrachain
 gh attestation verify xtrachain_0.4.1_linux_amd64.tar.gz --repo Roaphy/xtrachain
 ```
 
 Use the file names for the release you downloaded. The release checksums file
 covers the CLI binary and archive. Attestations are available for files
-produced by the tag release workflow on future tags.
+produced by the tag release workflow.
 
 Current scan results are in the repository's **Security** tab. The full policy,
 application controls and deployment checklist are in
