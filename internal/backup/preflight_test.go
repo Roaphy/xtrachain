@@ -54,14 +54,20 @@ func TestPreflightRefusesParallelAboveCPU(t *testing.T) {
 }
 
 func TestParallelWarning(t *testing.T) {
-	if got := ParallelWarning(2, "zstd", 2); !strings.Contains(got, "uses 4 threads") {
-		t.Errorf("ParallelWarning(2, zstd, 2) = %q, want a 4-thread warning", got)
+	if got := ParallelWarning(2, "zstd", 2, "/usr/bin/xtrabackup"); !strings.Contains(got, "4 total") || !strings.Contains(got, "--compress-threads=2") {
+		t.Errorf("ParallelWarning(2, zstd, 2, xtrabackup) = %q, want a 4-thread warning", got)
 	}
-	if got := ParallelWarning(2, "none", 2); got != "" {
+	if got := ParallelWarning(2, "none", 2, "/usr/bin/xtrabackup"); got != "" {
 		t.Errorf("ParallelWarning with compression off = %q, want no warning", got)
 	}
-	if got := ParallelWarning(1, "zstd", 2); got != "" {
-		t.Errorf("ParallelWarning(1, zstd, 2) = %q, want no warning", got)
+	if got := ParallelWarning(2, "zstd", 4, "/usr/bin/xtrabackup"); got != "" {
+		t.Errorf("ParallelWarning(2, zstd, 4, xtrabackup) = %q, want no warning", got)
+	}
+	if got := ParallelWarning(2, "zstd", 2, "/usr/bin/mariadb-backup"); !strings.Contains(got, "3 total") || !strings.Contains(got, "1 compression thread") {
+		t.Errorf("ParallelWarning(2, zstd, 2, mariadb) = %q, want a 3-thread warning", got)
+	}
+	if got := ParallelWarning(2, "zstd", 4, "/usr/bin/mariadb-backup"); got != "" {
+		t.Errorf("ParallelWarning(2, zstd, 4, mariadb) = %q, want no warning", got)
 	}
 }
 
@@ -72,16 +78,26 @@ func TestPreflightWarnsCompressionThreadsOverCPU(t *testing.T) {
 	if err := worker.Preflight(); err != nil {
 		t.Fatalf("parallel=4 on 4 CPUs should be allowed: %v", err)
 	}
-	if msg := out.String(); !strings.Contains(msg, "uses 8 threads") {
-		t.Errorf("log = %q, want a warning about 8 threads", msg)
+	if msg := out.String(); !strings.Contains(msg, "8 total") || !strings.Contains(msg, "--compress-threads=4") {
+		t.Errorf("log = %q, want a warning about 8 total threads", msg)
 	}
 
 	worker, out = preflightBackup(t, map[string]any{"parallel": 2, "compress": "zstd"})
 	if err := worker.Preflight(); err != nil {
 		t.Fatalf("parallel=2 on 4 CPUs should be allowed: %v", err)
 	}
-	if strings.Contains(out.String(), "uses") {
+	if strings.Contains(out.String(), "total") {
 		t.Errorf("parallel=2 on 4 CPUs should not warn: %s", out.String())
+	}
+
+	worker, out = preflightBackup(t, map[string]any{
+		"parallel": 4, "compress": "zstd", "xtrabackup_bin": "/usr/bin/mariadb-backup",
+	})
+	if err := worker.Preflight(); err != nil {
+		t.Fatalf("parallel=4 on 4 CPUs with MariaDB should be allowed: %v", err)
+	}
+	if msg := out.String(); !strings.Contains(msg, "5 total") || !strings.Contains(msg, "1 compression thread") {
+		t.Errorf("log = %q, want a warning about 5 total threads for MariaDB", msg)
 	}
 }
 

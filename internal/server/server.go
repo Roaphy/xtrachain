@@ -1632,7 +1632,12 @@ func (s *Server) apiConfig(w http.ResponseWriter, user string, jsonBody map[stri
 			s.respondJSON(w, 422, map[string]any{"error": strings.TrimSpace(err.Error())})
 			return
 		}
-		if warning := backup.ParallelWarning(parallel, fresh.Compress(), runtime.NumCPU()); warning != "" {
+		datadir := fresh.Datadir()
+		if datadir == "" {
+			datadir = s.ResolvedDatadir()
+		}
+		bin := backup.ResolveBinWithDatadir(fresh, datadir)
+		if warning := backup.ParallelWarning(parallel, fresh.Compress(), runtime.NumCPU(), bin); warning != "" {
 			warnings = append(warnings, warning)
 		}
 	}
