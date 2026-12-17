@@ -34,9 +34,12 @@ func CheckParallelLimit(parallel int64, cpus int) error {
 	return nil
 }
 
-// ParallelWarning returns a warning when compression and parallel together use
-// more threads than this host has CPUs. An empty string means no warning.
-func ParallelWarning(parallel int64, compress string, cpus int) string {
+// ParallelWarning returns a warning when the copy and compression threads
+// together use more threads than this host has CPUs. An empty string means no
+// warning. XtraBackup runs --compress-threads equal to parallel (xtrachain
+// sets it in TuningArgs), while mariadb-backup keeps its default of one
+// compression thread because xtrachain does not pass --compress-threads.
+func ParallelWarning(parallel int64, compress string, cpus int, bin string) string {
 	if parallel <= 0 {
 		return ""
 	}
@@ -47,11 +50,22 @@ func ParallelWarning(parallel int64, compress string, cpus int) string {
 	if compress == "" || compress == "none" {
 		return ""
 	}
-	if parallel*2 <= int64(cpus) {
+
+	maria := isMariaDBBin(bin)
+	compressThreads := parallel
+	if maria {
+		compressThreads = 1
+	}
+	total := parallel + compressThreads
+	if total <= int64(cpus) {
 		return ""
 	}
-	return fmt.Sprintf("parallel=%d with compression uses %d threads (%d copy + %d compression) on %d CPU(s); this can starve the redo log reader and fail the backup; lower parallel or turn compression off",
-		parallel, parallel*2, parallel, parallel, cpus)
+	if maria {
+		return fmt.Sprintf("parallel=%d with compression runs %d copy threads and 1 compression thread (%d total) on %d CPU(s); mariadb-backup keeps its default --compress-threads=1; this can starve the redo log reader and fail the backup; lower parallel or turn compression off",
+			parallel, parallel, total, cpus)
+	}
+	return fmt.Sprintf("parallel=%d with compression runs %d copy threads and %d compression threads (%d total) on %d CPU(s); xtrachain passes --compress-threads=%d; this can starve the redo log reader and fail the backup; lower parallel (this also lowers --compress-threads), use a lighter compression algorithm, or turn compression off",
+		parallel, parallel, compressThreads, total, cpus, compressThreads)
 }
 
 // Preflight checks the backup tuning against this host before the backup tool
@@ -79,7 +93,7 @@ func (b *Backup) checkParallel() error {
 		cpus = 1
 	}
 
-	if warning := ParallelWarning(parallel, b.Config.Compress(), cpus); warning != "" {
+	if warning := ParallelWarning(parallel, b.Config.Compress(), cpus, b.ToolBin()); warning != "" {
 		b.Log.Warn(warning)
 	}
 	return nil

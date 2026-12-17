@@ -542,7 +542,7 @@ func TestConfigSaveWarnsParallelCompressionThreads(t *testing.T) {
 	if len(warnings) == 0 {
 		t.Fatalf("warnings = %v, want a parallel compression warning", answer["warnings"])
 	}
-	if !strings.Contains(warnings[0].(string), "uses") {
+	if !strings.Contains(warnings[0].(string), "total") {
 		t.Errorf("warning = %v, want the thread count", warnings[0])
 	}
 }
