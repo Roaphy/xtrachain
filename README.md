@@ -40,7 +40,6 @@ xtrachain restore --at '2026-12-04 20:30' -d /var/lib/mysql-restore
 - [Files and permissions](#files-and-permissions)
 - [Upgrade](#upgrade)
 - [Security and reliability](#security-and-reliability)
-- [Project history](#project-history)
 - [Licence](#licence)
 
 ## Features
@@ -722,10 +721,6 @@ application controls and deployment checklist are in
 
 Do not open a public issue. Report the problem privately through GitHub, as
 [SECURITY.md](SECURITY.md) describes.
-
-## Project history
-
-See [PROJECT_HISTORY.md](PROJECT_HISTORY.md) for the phase-by-phase release history and the roadmap for upcoming work.
 
 ## Licence
 
