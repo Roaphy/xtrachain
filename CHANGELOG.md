@@ -6,80 +6,39 @@ that GitHub release, with the packages attached there. Older releases are on the
 
 ## 0.4.1 — 2026-12-16
 
-0.4.1 adds MariaDB support, hardens the Go rewrite and adds repository security
-and release automation.
+0.4.1 adds MariaDB support, hardens the Go rewrite and adds repository security and release automation.
 
 ### Added
 
-- **MariaDB support.** xtrachain reads `mariadb_backup_checkpoints`, accepts the
-  `full-backuped` backup type, and prepares, validates and restores MariaDB
-  chains with `mariadb-backup`.
-- **Automatic tool detection.** The default `xtrabackup_bin: "auto"` finds
-  MariaDB from the data directory and uses `mariadb-backup` on MariaDB or
-  `xtrabackup` on MySQL. Each backup records the tool that made it, and the UI
-  shows the detected tool.
-- **MariaDB compression and encryption.** MariaDB backups use QuickLZ
-  compression and are encrypted by xtrachain itself (AES-CTR with HMAC-SHA256),
-  since `mariadb-backup` has no AES option.
-- **MariaDB install and grant steps** in the README, including `mariadb-backup`,
-  `qpress` and the MariaDB grants with `BINLOG MONITOR`.
-- **Go test and fuzz coverage.** Tests cover MariaDB tool detection and server
-  defaults, and the native `FuzzCleanPath` fuzz target checks path cleaning.
-  GitHub runs formatting, `go vet`, `go test` and `go build` on pushes and pull
-  requests.
-- **Release workflow and build attestations.** A `v*` tag builds the Linux amd64
-  CLI binary, `.tar.gz` archive, SHA-256 checksums, EL8/EL9 x86_64 RPMs and the
-  amd64 `.deb`, attaches SLSA build provenance with `actions/attest`, and
-  uploads them to the GitHub Release.
+- **MariaDB support.** xtrachain reads `mariadb_backup_checkpoints`, accepts the `full-backuped` backup type, and prepares, validates and restores MariaDB chains with `mariadb-backup`.
+- **Automatic tool detection.** The default `xtrabackup_bin: "auto"` finds MariaDB from the data directory, uses `mariadb-backup` on MariaDB or `xtrabackup` on MySQL, records the tool in each backup and shows it in the UI.
+- **MariaDB compression and encryption.** MariaDB backups use QuickLZ compression and xtrachain AES-CTR/HMAC-SHA256 encryption because `mariadb-backup` has no AES option.
+- **MariaDB install and grant steps** in the README cover `mariadb-backup`, `qpress` and the MariaDB grants with `BINLOG MONITOR`.
+- **Go test and fuzz coverage.** Tests cover MariaDB tool detection and server defaults, `FuzzCleanPath` checks path cleaning, and GitHub runs formatting, `go vet`, `go test` and `go build` on pushes and pull requests.
+- **Release workflow and build attestations.** A `v*` tag builds the Linux amd64 CLI binary, `.tar.gz` archive, SHA-256 checksums, EL8/EL9 x86_64 RPMs and amd64 `.deb`, attaches SLSA build provenance with `actions/attest`, and uploads them to the GitHub Release.
 
 ### Security
 
-- **Hardening from code scans.** The command runner rejects unsafe executable
-  names. Configured paths are cleaned and normalized. The UI login cache uses a
-  keyed HMAC instead of a plain SHA-256 hash. Key and lock file close errors are
-  handled, and UI port values above 65535 are rejected.
-- **Repository security checks.** Dependabot alerts, security updates and weekly
-  version updates are enabled for Go modules and GitHub Actions. Secret
-  scanning with push protection and private vulnerability reporting are on.
-  CodeQL scans Actions, Go and JavaScript/TypeScript; CodeQL Code Quality scans
-  Go and JavaScript/TypeScript; OSV-Scanner checks Go modules; OpenSSF
-  Scorecard checks repository practices. CodeQL and OSV results upload to Code
-  Scanning. All actions are pinned to full commit SHAs, workflow tokens use
-  read-only defaults, and the `main` ruleset blocks deletion and force pushes,
-  requires linear history and requires the tests, CodeQL and OSV pull-request
-  checks with the branch up to date.
-- **Safer datadir access check.** The pre-backup datadir read check rejects a
-  directory without search permission, including for non-root accounts.
+- **Hardening from code scans.** The command runner rejects unsafe executable names, configured paths are cleaned and normalized, the UI login cache uses a keyed HMAC, key and lock close errors are handled, and UI ports above 65535 are rejected.
+- **Repository security checks.** Dependabot alerts, security updates and weekly version updates cover Go modules and GitHub Actions; secret scanning with push protection and private vulnerability reporting are on; CodeQL scans Actions, Go and JavaScript/TypeScript; Code Quality scans Go and JavaScript/TypeScript; OSV-Scanner and OpenSSF Scorecard run on the repository.
+- **Branch and workflow controls.** CodeQL and OSV results upload to Code Scanning, all actions are pinned to full commit SHAs, workflow tokens use read-only defaults, and the `main` ruleset blocks deletion and force pushes, requires linear history and requires the tests, CodeQL and OSV pull-request checks with the branch up to date.
+- **Safer datadir access check.** The pre-backup datadir read check rejects a directory without search permission, including for non-root accounts.
 
 ### Changed
 
-- **README and SECURITY.md** were rewritten with clear sections for installation,
-  configuration, restore, encryption, CLI, repository controls and deployment
-  security.
-- **Go-only repository.** The legacy Perl program, tests, packaging, benchmark
-  and Perl RPM workflow are removed. The test workflow now runs Go formatting,
-  vet, tests and build checks.
-- **MariaDB backup behavior.** `zstd` and `lz4` settings map to QuickLZ on
-  MariaDB, and the backup row shows `quicklz`. `mariadb-backup` is selected for
-  MariaDB datadirs.
-- **Database defaults.** When unset, datadir, socket and datadir owner are
-  detected from the running server; tests no longer depend on the host server.
-- **Release packaging.** RPMs and the `.deb` build from the Go code. RPMs include
-  `CHANGELOG.md` in the source archive, and the release workflow builds and
-  attests all packages.
+- **Documentation.** The README and security policy were rewritten with clear sections for installation, configuration, restore, encryption, CLI, repository controls and deployment security.
+- **Go-only repository.** The legacy Perl program, tests, packaging, benchmark and Perl RPM workflow are removed, and the test workflow runs Go formatting, vet, tests and build checks.
+- **MariaDB backup behavior.** `zstd` and `lz4` settings map to QuickLZ on MariaDB, the backup row shows `quicklz`, and `mariadb-backup` is selected for MariaDB datadirs.
+- **Database defaults.** When unset, datadir, socket and datadir owner are detected from the running server, and tests no longer depend on the host server.
+- **Release packaging.** RPMs and the `.deb` build from the Go code, RPMs include the changelog in the source archive, and the release workflow builds and attests all packages.
 
 ### Fixed
 
-- **Non-root CI tests.** The datadir search-permission test and key-rotation
-  backup timing test now pass on a non-root GitHub runner.
+- **Non-root CI tests.** The datadir search-permission test and key-rotation backup timing test now pass on a non-root GitHub runner.
 
 ### Removed
 
-- **Legacy Perl code and tooling.** Removed `bin/xtrachain`, `lib/Xtrachain`,
-  the Perl tests in `t/`, Perl packaging scripts and specs, `bench/` and
-  `.github/workflows/rpm.yml`. The Go tests keep the shell mock in
-  `t/mock/xtrabackup`. Python was removed from the CodeQL and Code Quality
-  setups because no Python code remains.
+- **Legacy Perl code and tooling.** Removed `bin/xtrachain`, `lib/Xtrachain`, the Perl tests in `t/`, Perl packaging scripts and specs, `bench/` and `.github/workflows/rpm.yml`; the Go tests keep the shell mock in `t/mock/xtrabackup`, and Python was removed from the CodeQL and Code Quality setups because no Python code remains.
 
 ## 0.4.0 — 2026-12-16
 
