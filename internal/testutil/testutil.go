@@ -106,6 +106,9 @@ func WriteConfig(t *testing.T, dir string, overrides map[string]any) string {
 			"full_every_days":   1,
 		},
 		"retention": map[string]any{"full_backups": 3},
+		// Health checks are enabled only by the tests that cover them, so a
+		// developer machine with a MySQL server cannot change a test result.
+		"health": map[string]any{"enabled": 0},
 		// The documented form is 1, so the suite writes the config an operator
 		// would: the Perl version refused a JSON boolean here.
 		"restore_backup": 1,

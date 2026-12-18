@@ -26,24 +26,25 @@ const Version = "0.4.1"
 const Prog = "xtrachain"
 
 type options struct {
-	config   string
-	backup   string
-	datadir  string
-	keep     int64
-	hasKeep  bool
-	at       int64
-	hasAt    bool
-	dryRun   bool
-	force    bool
-	yes      bool
-	restart  *bool
-	port     int
-	bind     string
-	user     string
-	schedule bool
-	verbose  bool
-	help     bool
-	version  bool
+	config     string
+	backup     string
+	datadir    string
+	keep       int64
+	hasKeep    bool
+	at         int64
+	hasAt      bool
+	dryRun     bool
+	force      bool
+	yes        bool
+	breakGlass bool
+	restart    *bool
+	port       int
+	bind       string
+	user       string
+	schedule   bool
+	verbose    bool
+	help       bool
+	version    bool
 }
 
 var commands = map[string]string{
@@ -123,6 +124,7 @@ func Run(args []string) int {
 	worker := backup.New(cfg, logger, runner)
 	worker.Force = opt.force
 	worker.Yes = opt.yes
+	worker.BreakGlass = opt.breakGlass
 
 	if command != "passwd" && !cfg.PasswordSet() && os.Getenv("MYSQL_PWD") == "" {
 		logger.Warn("no MySQL password: set one in the UI (stored encrypted) or export MYSQL_PWD before running this")
@@ -299,6 +301,8 @@ func parseArgs(args []string) (options, []string, int) {
 			opt.force = true
 		case "-y", "--yes":
 			opt.yes = true
+		case "--break-glass":
+			opt.breakGlass = true
 		case "--restart":
 			value := true
 			opt.restart = &value
@@ -511,6 +515,8 @@ Options:
                        The nearest backup is restored; a tie goes to the earlier one.
   -n, --dry-run        print the xtrabackup commands without running them
   -f, --force          allow restore into a non-empty datadir
+      --break-glass    run a backup or restore on an unsafe node (administrator
+                       override; the node health reasons are still logged)
       --restart        start MySQL again once the files are back (the default
                        when mysql_restart_command is configured)
       --no-restart     copy the data back and leave MySQL stopped
