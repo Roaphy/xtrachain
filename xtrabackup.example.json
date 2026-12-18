@@ -20,6 +20,11 @@
     "full_backups": 7,
     "max_age_days": 30
   },
+  "health": {
+    "enabled": true,
+    "min_free_bytes": 1073741824,
+    "max_replication_lag_seconds": 300
+  },
   "restore_backup": 1,
   "datadir_owner": "mysql:mysql",
   "restore_roots": ["/var/lib"],
