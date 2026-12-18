@@ -129,7 +129,7 @@ GitHub runs these automated checks on the repository:
 
 | Control | What it does | When it runs |
 | --- | --- | --- |
-| Branch ruleset | Stops deletion and force pushes on `main`, requires linear history, and requires the Go tests, CodeQL checks and OSV pull-request check with the branch up to date | Always on `main` |
+| Branch ruleset | Stops deletion and force pushes on `main`, requires linear history, a pull request with one code-owner approval and approval of the last push, dismisses stale reviews, and requires the Go tests, CodeQL checks and OSV pull-request check with the branch up to date | Always on `main` |
 | Tests | Runs formatting checks, `go vet`, `go test` and `go build` | Every push, pull request and manual run |
 | CodeQL code scanning | Runs the pinned advanced workflow in `.github/workflows/codeql.yml` for Actions, Go and JavaScript/TypeScript, finds code security issues and uploads SARIF to Code Scanning | Push and pull request to `main`, weekly schedule and manual run |
 | CodeQL Code Quality | Uses default setup for Go and JavaScript/TypeScript to find maintainability and quality issues | Push, pull request and weekly schedule |
@@ -138,9 +138,11 @@ GitHub runs these automated checks on the repository:
 | Dependabot | Raises alerts and opens security updates and weekly version updates for Go modules and GitHub Actions | Continuous alerts; weekly update checks |
 | Secret scanning | Finds committed secrets and blocks pushes with known secret patterns | Push and repository history |
 
-The `main` ruleset has no bypass actors. It does not yet require a pull request
-review; add a `pull_request` rule with required reviewers and a CODEOWNERS file
-when a second maintainer is available.
+The `main` ruleset requires a pull request with one approving review from a code
+owner in `.github/CODEOWNERS` and approval of the most recent push. The
+repository admin role can bypass the rules only by merging a pull request, so a
+single maintainer can merge their own changes with an audit trail. Add a second
+reviewer when another maintainer is available.
 
 Repository settings also enable the dependency graph, Dependabot alerts and
 security updates, private vulnerability reporting, and secret scanning push
@@ -201,10 +203,11 @@ checksums file covers the CLI binary and archive.
 - Password expiry and history. The app has neither; an operator can change the
   password at any time.
 - Code review and change management for your deployment process. The repository
-  ruleset already blocks direct changes that fail the required checks, enforces
-  linear history and requires the branch to be up to date. Add required
-  reviewers and CODEOWNERS to enforce review on `main`, and review changes in
-  your deployment process.
+  ruleset blocks direct changes, requires a code-owner approval and passing
+  checks with the branch up to date, and dismisses stale reviews. The
+  repository admin role can bypass the rules only by merging a pull request, so
+  review changes in your deployment process and add a second reviewer when
+  another maintainer is available.
 
 ## Compliance note
 
