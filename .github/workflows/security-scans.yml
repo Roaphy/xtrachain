@@ -14,7 +14,7 @@ permissions: read-all
 jobs:
   go-security:
     name: Go security scans
-    uses: Roaphy/.github/.github/workflows/go-security.yml@main
+    uses: Roaphy/.github/.github/workflows/go-security.yml@1ca58c3cb28cba94d0c82a8899da95e73dcfcc7c # main
     permissions:
       contents: read
       security-events: write
