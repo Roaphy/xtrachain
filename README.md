@@ -703,9 +703,11 @@ GitHub runs these checks on the repository:
 - **Secret scanning** with push protection and **private vulnerability
   reporting** are enabled.
 - **Branch ruleset:** `main` is protected by a repository ruleset. It blocks
-  deletion and force pushes, requires linear history, and requires the `go
-  test`, CodeQL and OSV pull-request checks with the branch up to date. No actor
-  has bypass access. Review is not yet required by the ruleset.
+  deletion and force pushes, requires linear history, a pull request, one
+  approving review from a code owner (`.github/CODEOWNERS`), approval of the
+  most recent push, and the `go test`, CodeQL and OSV pull-request checks with
+  the branch up to date. Stale reviews are dismissed on new pushes. The
+  repository admin role can bypass the rules only by merging a pull request.
 - All workflow actions are pinned to full commit SHAs with version comments.
   Workflows use read-only default permissions, and write permissions apply only
   to the job that needs them.
