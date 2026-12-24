@@ -1262,8 +1262,15 @@ func (s *Server) serveLog(w http.ResponseWriter, r *http.Request, download bool)
 // --------------------------------------------------------------------- api ---
 
 type jobFlags struct {
-	force bool
-	yes   bool
+	force      bool
+	yes        bool
+	breakGlass bool
+}
+
+// isAdmin is true for the configured UI account. The break-glass override is
+// only for it; finer roles arrive with the multi-user work.
+func (s *Server) isAdmin(user string) bool {
+	return user != "" && user == s.Config.UI().User
 }
 
 // startJob answers 409 when no job may run, otherwise starts one and returns
@@ -1292,6 +1299,7 @@ func (s *Server) startJob(w http.ResponseWriter, user, kind, label string, flags
 		worker := backup.New(cfg, logger, runner)
 		worker.Force = flags.force
 		worker.Yes = flags.yes
+		worker.BreakGlass = flags.breakGlass
 		return work(ctx, worker, out)
 	})
 
@@ -1324,11 +1332,17 @@ func (s *Server) apiBackup(w http.ResponseWriter, user string, jsonBody map[stri
 		return
 	}
 
+	breakGlass, _ := jsonBody["break_glass"].(bool)
+	if breakGlass && !s.isAdmin(user) {
+		s.respondJSON(w, 403, map[string]any{"error": "only an administrator can use the break-glass override"})
+		return
+	}
+
 	label := "incremental backup"
 	if kind == "full" {
 		label = "full backup"
 	}
-	s.startJob(w, user, kind, label, jobFlags{}, func(ctx context.Context, b *backup.Backup, out io.Writer) int {
+	s.startJob(w, user, kind, label, jobFlags{breakGlass: breakGlass}, func(ctx context.Context, b *backup.Backup, out io.Writer) int {
 		if kind == "full" {
 			rc, err := b.TakeFull()
 			return result(rc, err, out)
@@ -1380,6 +1394,11 @@ func (s *Server) apiRestore(w http.ResponseWriter, user string, jsonBody map[str
 	datadir, _ := jsonBody["datadir"].(string)
 	force, _ := jsonBody["force"].(bool)
 	verify, _ := jsonBody["verify"].(bool)
+	breakGlass, _ := jsonBody["break_glass"].(bool)
+	if breakGlass && !s.isAdmin(user) {
+		s.respondJSON(w, 403, map[string]any{"error": "only an administrator can use the break-glass override"})
+		return
+	}
 
 	if datadir == "" || !regexp.MustCompile(`^/|^[A-Za-z]:[\\/]`).MatchString(datadir) {
 		s.respondJSON(w, 400, map[string]any{"error": "an absolute datadir is required"})
@@ -1417,7 +1436,7 @@ func (s *Server) apiRestore(w http.ResponseWriter, user string, jsonBody map[str
 		label = "restore to " + time.Unix(opts.At, 0).Format("2006-01-02 15:04")
 	}
 
-	s.startJob(w, user, "restore", label, jobFlags{force: force}, func(ctx context.Context, b *backup.Backup, out io.Writer) int {
+	s.startJob(w, user, "restore", label, jobFlags{force: force, breakGlass: breakGlass}, func(ctx context.Context, b *backup.Backup, out io.Writer) int {
 		rc, err := b.Restore(opts)
 		return result(rc, err, out)
 	})

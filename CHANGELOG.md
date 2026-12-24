@@ -6,6 +6,10 @@ that GitHub release, with the packages attached there. Older releases are on the
 
 ## Unreleased
 
+### Added
+
+- **Node health gate.** A full or incremental backup and a restore refuse to start on an unsafe node: the server is offline or returns an error, a replica's IO or SQL thread is not running, replication lag is above `health.max_replication_lag_seconds` (default 300), a Galera node is a donor, desynced or not primary, or free space at the backup root or restore target is below `health.min_free_bytes` (default 1 GiB). The engine sits behind a shared runner interface: MySQL/XtraBackup first, MariaDB with its Galera signals on the same contract. An administrator can use `--break-glass` on the CLI or `"break_glass": true` in the backup and restore API calls; the reasons are still logged. The check is skipped when the `mysql`/`mariadb` client is missing or the run is a dry run.
+
 ### Changed
 
 - **Backup preflight checks.** A backup refuses `parallel` higher than the host CPU count before xtrabackup starts, and the config form refuses to save such a value. A backup warns when compression is on and `2 × parallel` is higher than the CPU count, and when the redo log capacity is below 1 GiB or the estimated redo log write time is below 60 seconds. The redo log check reads `innodb_redo_log_capacity` on MySQL 8.0.30+ and Percona Server, or `innodb_log_file_size` on MariaDB and older MySQL, through the `mysql` or `mariadb` client; it is skipped if the client or query fails.
