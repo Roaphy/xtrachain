@@ -105,12 +105,21 @@ func (b *Backup) probeNode(engine string) health.NodeFacts {
 	}
 
 	if engine == health.EngineMariaDB {
-		if status, rc := query("SHOW STATUS WHERE Variable_name IN ('wsrep_cluster_status','wsrep_local_state_comment','wsrep_ready')", true); rc == 0 {
-			values := health.ParseStatusVariables(status)
-			facts.ClusterStatus = values["wsrep_cluster_status"]
-			facts.LocalState = values["wsrep_local_state_comment"]
-			facts.Ready = values["wsrep_ready"]
-			facts.Galera = facts.ClusterStatus != "" || facts.LocalState != "" || facts.Ready != ""
+		// wsrep_on is OFF on a MariaDB server that is not in a Galera cluster.
+		// Newer servers still answer the wsrep_* status variables when wsrep is
+		// off (wsrep_cluster_status=Disconnected, wsrep_ready=OFF), so the
+		// status variables alone do not prove the node is a cluster member.
+		if on, rc := query("SHOW VARIABLES WHERE Variable_name IN ('wsrep_on')", true); rc == 0 {
+			values := health.ParseStatusVariables(on)
+			facts.Galera = strings.EqualFold(values["wsrep_on"], "ON")
+		}
+		if facts.Galera {
+			if status, rc := query("SHOW STATUS WHERE Variable_name IN ('wsrep_cluster_status','wsrep_local_state_comment','wsrep_ready')", true); rc == 0 {
+				values := health.ParseStatusVariables(status)
+				facts.ClusterStatus = values["wsrep_cluster_status"]
+				facts.LocalState = values["wsrep_local_state_comment"]
+				facts.Ready = values["wsrep_ready"]
+			}
 		}
 	}
 	return facts

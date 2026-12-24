@@ -31,6 +31,12 @@ case "$*" in
     fi
     exit 0
     ;;
+  *"wsrep_on"*)
+    if [ -n "${FAKE_WSREP_ON:-}" ]; then
+      printf 'wsrep_on\t%s\n' "${FAKE_WSREP_ON}"
+    fi
+    exit 0
+    ;;
   *"wsrep_cluster_status"*)
     if [ -n "${FAKE_GALERA_STATUS:-}" ]; then
       printf '%s\n' "${FAKE_GALERA_STATUS}"
@@ -145,6 +151,7 @@ func TestNodeHealthGateBlocksReplicationLag(t *testing.T) {
 
 func TestNodeHealthGateBlocksGaleraDonor(t *testing.T) {
 	worker, _ := healthWorkerFor(t, true, nil)
+	t.Setenv("FAKE_WSREP_ON", "ON")
 	t.Setenv("FAKE_GALERA_STATUS", "wsrep_cluster_status\tnon-Primary\nwsrep_local_state_comment\tDonor\nwsrep_ready\tOFF\n")
 
 	err := worker.CheckNodeHealth("full backup", worker.Config.BackupRoot())
@@ -158,6 +165,18 @@ func TestNodeHealthGateBlocksGaleraDonor(t *testing.T) {
 	t.Setenv("FAKE_GALERA_STATUS", "wsrep_cluster_status\tPrimary\nwsrep_local_state_comment\tSynced\nwsrep_ready\tON\n")
 	if err := worker.CheckNodeHealth("full backup", worker.Config.BackupRoot()); err != nil {
 		t.Fatalf("a synced primary Galera node should pass: %v", err)
+	}
+}
+
+func TestNodeHealthGateSkipsGaleraPlaceholdersWhenWsrepIsOff(t *testing.T) {
+	worker, _ := healthWorkerFor(t, true, nil)
+	// MariaDB 11.8 without Galera reports wsrep_on=OFF and still answers the
+	// wsrep_* status variables with placeholder values.
+	t.Setenv("FAKE_WSREP_ON", "OFF")
+	t.Setenv("FAKE_GALERA_STATUS", "wsrep_cluster_status\tDisconnected\nwsrep_local_state_comment\t\nwsrep_ready\tOFF\n")
+
+	if err := worker.CheckNodeHealth("full backup", worker.Config.BackupRoot()); err != nil {
+		t.Fatalf("a MariaDB server with wsrep off is not a Galera node: %v", err)
 	}
 }
 
