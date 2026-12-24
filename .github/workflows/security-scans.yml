@@ -1,0 +1,40 @@
+name: security scans
+
+# Non-blocking Go security checks: govulncheck and RPM/DEB package scan.
+# The shared logic lives in Roaphy/.github. Results are uploaded to GitHub Code
+# Scanning as SARIF and never block a pull request.
+on:
+  pull_request:
+  schedule:
+    - cron: '50 6 * * 1'
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  go-security:
+    name: Go security scans
+    uses: Roaphy/.github/.github/workflows/go-security.yml@main
+    permissions:
+      contents: read
+      security-events: write
+    with:
+      govulncheck: true
+      scan_container: false
+      scan_packages: true
+      rpm_build_command: |
+        set -eux
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends rpm >/dev/null
+        version=$(sed -n 's/^Version:[[:space:]]*//p' packaging/xtrachain-go.spec | head -n 1)
+        test -n "$version"
+        top="$PWD/rpmbuild"
+        mkdir -p "$top/SOURCES" "$top/SPECS" "$top/BUILD" "$top/BUILDROOT" "$top/RPMS" "$top/SRPMS"
+        git archive --format=tgz --prefix="xtrachain-${version}/" -o "$top/SOURCES/xtrachain-${version}.tar.gz" HEAD
+        cp packaging/xtrachain-go.spec "$top/SPECS/xtrachain.spec"
+        rpmbuild -bb "$top/SPECS/xtrachain.spec" --define "_topdir $top" --define "_sourcedir $top/SOURCES" --nodeps
+      deb_build_command: |
+        set -eux
+        packaging/build-deb-go.sh
+      rpm_images: rockylinux:9,rockylinux:8
+      deb_images: ubuntu:24.04
