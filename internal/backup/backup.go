@@ -66,6 +66,11 @@ type Backup struct {
 	Yes       bool
 	KeepStage bool
 
+	// BreakGlass is the administrator override for an unsafe node: the health
+	// gate logs the reasons and lets the backup or restore run. The scheduler
+	// never sets it.
+	BreakGlass bool
+
 	// JobID names the backup after the job that runs it, so the UI row and its
 	// log share one name.
 	JobID string
@@ -481,6 +486,9 @@ func (b *Backup) TakeFull() (int, error) {
 
 func (b *Backup) takeFull() (int, error) {
 	b.ApplyPasswordEnv()
+	if err := b.CheckNodeHealth("full backup", b.Config.BackupRoot()); err != nil {
+		return 1, err
+	}
 	if err := b.Preflight(); err != nil {
 		return 1, err
 	}
@@ -562,6 +570,9 @@ func (b *Backup) TakeIncremental() (int, error) {
 
 func (b *Backup) takeIncremental() (int, error) {
 	b.ApplyPasswordEnv()
+	if err := b.CheckNodeHealth("incremental backup", b.Config.BackupRoot()); err != nil {
+		return 1, err
+	}
 	if err := b.Preflight(); err != nil {
 		return 1, err
 	}
@@ -1593,6 +1604,10 @@ func (b *Backup) restore(opts RestoreOptions) (int, error) {
 	}
 
 	if err := b.CheckRestoreTarget(datadir); err != nil {
+		return 1, err
+	}
+
+	if err := b.CheckNodeHealth("restore", datadir); err != nil {
 		return 1, err
 	}
 

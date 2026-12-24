@@ -241,6 +241,25 @@ func New(data map[string]any, path string) (*Config, error) {
 		data["retention"] = map[string]any{}
 	}
 
+	// Node health guardrail before a backup or restore. Every threshold is a
+	// whole number of bytes or seconds, and 0 turns that rule off.
+	if health, ok := data["health"]; ok && health != nil {
+		block, ok := health.(map[string]any)
+		if !ok {
+			return nil, errors.New("health must be an object")
+		}
+		if enabled, present := block["enabled"]; present && enabled != nil && !isBoolOrFlag(enabled) {
+			return nil, errors.New("health.enabled must be true or false")
+		}
+		for _, key := range []string{"min_free_bytes", "max_replication_lag_seconds"} {
+			if value, present := block[key]; present && value != nil {
+				if _, ok := wholeNumber(value); !ok {
+					return nil, fmt.Errorf("health.%s must be a whole number", key)
+				}
+			}
+		}
+	}
+
 	if schedule, ok := data["schedule"]; ok && schedule != nil {
 		block, ok := schedule.(map[string]any)
 		if !ok {
@@ -543,6 +562,32 @@ func (c *Config) MaxAgeDays() int64 {
 		return days
 	}
 	return 30
+}
+
+// HealthSettings are the node health guardrail settings with defaults applied.
+type HealthSettings struct {
+	Enabled                  bool
+	MinFreeBytes             int64
+	MaxReplicationLagSeconds int64
+}
+
+// Health reads the health block. The gate is on by default: a backup or a
+// restore refuses an unsafe node unless an administrator uses the break-glass
+// override. A threshold of 0 turns that rule off.
+func (c *Config) Health() HealthSettings {
+	settings := HealthSettings{Enabled: true, MinFreeBytes: 1 << 30, MaxReplicationLagSeconds: 300}
+	block, ok := c.data["health"].(map[string]any)
+	if !ok {
+		return settings
+	}
+	settings.Enabled = flagValue(block["enabled"], true)
+	if value, ok := wholeNumber(block["min_free_bytes"]); ok {
+		settings.MinFreeBytes = value
+	}
+	if value, ok := wholeNumber(block["max_replication_lag_seconds"]); ok {
+		settings.MaxReplicationLagSeconds = value
+	}
+	return settings
 }
 
 func (c *Config) Schedule() ScheduleSettings {

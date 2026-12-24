@@ -188,6 +188,7 @@ Edit `/etc/xtrachain/xtrachain.json`:
   "extra_args": ["--no-version-check"],
   "schedule": { "enabled": true, "inc_every_minutes": 15, "full_every_days": 7 },
   "retention": { "full_backups": 7, "max_age_days": 30 },
+  "health": { "enabled": true, "min_free_bytes": 1073741824, "max_replication_lag_seconds": 300 },
   "restore_backup": 1,
   "datadir_owner": "mysql:mysql",
   "restore_roots": ["/var/lib"],
@@ -453,6 +454,8 @@ xtrachain restore --at '2026-12-04 20:30' -d /var/lib/mysql-restore
 
 ### What a restore does
 
+- Checks node health. An offline server or an unsafe node stops the restore
+  before anything is copied, unless an administrator passes `--break-glass`.
 - Copies the chain to staging and prepares it. The live chain is not changed.
 - Checks that the prepared data ends at the LSN of the backup you chose. It
   stops before writing if not.
@@ -570,6 +573,9 @@ sudo XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 | `schedule.full_every_days` | `7` | full backup interval |
 | `retention.full_backups` | `7` | count: drop chains beyond the newest N, whatever their age |
 | `retention.max_age_days` | `30` | age: drop chains older than this, whatever the count |
+| `health.enabled` | `true` | check node health before a backup or restore; `0` turns the gate off |
+| `health.min_free_bytes` | `1073741824` (1 GiB) | free space below this on the backup root or restore target refuses the job; `0` turns this rule off |
+| `health.max_replication_lag_seconds` | `300` | replication lag above this refuses the job; `0` turns this rule off |
 | `restore_backup` | `1` | keep the old datadir as `datadir.pre-restore-*` |
 | `restore_roots` | parent of `datadir` | where a restore may write |
 | `datadir_owner` | — | owner given to a restored datadir, e.g. `mysql:mysql` |
@@ -645,6 +651,15 @@ is a design alignment, not a certification, formal audit or compliance claim.
   can be restored. Validate and restore check free space and datadir read
   access. Restore verifies every copied file by SHA-256 and size, and puts the
   old datadir back if a copy fails.
+- **Node health gate:** a full or incremental backup and a restore refuse an
+  unsafe node: the server is offline or returns an error, a replica's IO or SQL
+  thread is not running, replication lag is above the limit, a Galera node is a
+  donor, desynced or not primary, or free space at the backup root or restore
+  target is below the minimum. The check is skipped when the `mysql`/`mariadb`
+  client is missing or the run is a dry run. An administrator can override it
+  with `--break-glass`, or `"break_glass": true` in the backup or restore API
+  call; the reasons are still logged. A stopped server counts as offline, so a
+  restore on a stopped server needs the override.
 - **Jobs and state:** one job runs at a time. A file lock on the backup root
   stops two processes from changing backups together. Config, job, schedule,
   activity and login-limit files use temporary-file writes and rename. A
