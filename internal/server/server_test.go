@@ -112,6 +112,7 @@ func bodyOf(t *testing.T, response *http.Response) string {
 
 func jsonOf(t *testing.T, response *http.Response) map[string]any {
 	t.Helper()
+	defer response.Body.Close()
 	text := bodyOf(t, response)
 	var data map[string]any
 	if err := json.Unmarshal([]byte(text), &data); err != nil {
@@ -314,11 +315,11 @@ func TestStaticAssets(t *testing.T) {
 		{"password.css", "text/css"},
 		{"password.js", "javascript"},
 	} {
-		response := f.do(t, "GET", "/assets/"+item.name, "", map[string]string{"Cookie": cookie})
-		if response.StatusCode != 200 || !strings.Contains(response.Header.Get("Content-Type"), item.want) {
-			t.Errorf("%s = %d %q", item.name, response.StatusCode, response.Header.Get("Content-Type"))
+		res := f.do(t, "GET", "/assets/"+item.name, "", map[string]string{"Cookie": cookie})
+		if res.StatusCode != 200 || !strings.Contains(res.Header.Get("Content-Type"), item.want) {
+			t.Errorf("%s = %d %q", item.name, res.StatusCode, res.Header.Get("Content-Type"))
 		}
-		bodyOf(t, response)
+		bodyOf(t, res)
 	}
 
 	response = f.do(t, "GET", "/assets/nope.js", "", map[string]string{"Cookie": cookie})
@@ -563,6 +564,7 @@ func TestActivityLogAndClear(t *testing.T) {
 	})
 
 	response := f.do(t, "GET", "/api/state", "", map[string]string{"Cookie": cookie})
+	defer response.Body.Close()
 	state := jsonOf(t, response)
 	entries, ok := state["activity"].([]any)
 	if !ok || len(entries) != 1 {
@@ -580,6 +582,7 @@ func TestActivityLogAndClear(t *testing.T) {
 	bodyOf(t, response)
 
 	response = f.do(t, "GET", "/api/state", "", map[string]string{"Cookie": cookie})
+	defer response.Body.Close()
 	state = jsonOf(t, response)
 	if entries, _ := state["activity"].([]any); len(entries) != 0 {
 		t.Errorf("after clear = %v, want an empty list", state["activity"])

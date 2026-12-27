@@ -235,8 +235,8 @@ func splitCheckpoint(line string) (string, string, bool) {
 		return "", "", false
 	}
 	for _, char := range key {
-		if !(char >= 'A' && char <= 'Z' || char >= 'a' && char <= 'z' ||
-			char >= '0' && char <= '9' || char == '_') {
+		if (char < 'A' || char > 'Z') && (char < 'a' || char > 'z') &&
+			(char < '0' || char > '9') && char != '_' {
 			return "", "", false
 		}
 	}
@@ -501,8 +501,8 @@ func (b *Backup) takeFull() (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	if err := b.CheckFreeSpace(root, b.Datadir(), "full backup"); err != nil {
-		return 1, err
+	if spaceErr := b.CheckFreeSpace(root, b.Datadir(), "full backup"); spaceErr != nil {
+		return 1, spaceErr
 	}
 	dir := filepath.Join(root, name)
 
@@ -1603,12 +1603,12 @@ func (b *Backup) restore(opts RestoreOptions) (int, error) {
 		return 1, fmt.Errorf("a target datadir is required (--datadir or datadir in the config)")
 	}
 
-	if err := b.CheckRestoreTarget(datadir); err != nil {
-		return 1, err
+	if targetErr := b.CheckRestoreTarget(datadir); targetErr != nil {
+		return 1, targetErr
 	}
 
-	if err := b.CheckNodeHealth("restore", datadir); err != nil {
-		return 1, err
+	if healthErr := b.CheckNodeHealth("restore", datadir); healthErr != nil {
+		return 1, healthErr
 	}
 
 	if !b.Force && !b.Run.DryRun && b.DirNotEmpty(datadir) > 0 {
@@ -1616,8 +1616,8 @@ func (b *Backup) restore(opts RestoreOptions) (int, error) {
 	}
 
 	if opts.Verify {
-		if rc, err := b.Verify(name); err != nil || rc != 0 {
-			return rc, err
+		if rc, verifyErr := b.Verify(name); verifyErr != nil || rc != 0 {
+			return rc, verifyErr
 		}
 	}
 

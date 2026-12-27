@@ -140,8 +140,8 @@ func TestAuthTokenIsHashed(t *testing.T) {
 
 	// A token added in memory is hashed by Save too.
 	cfg.data["ui"].(map[string]any)["auth_token"] = "second-secret"
-	if err := cfg.Save(); err != nil {
-		t.Fatal(err)
+	if saveErr := cfg.Save(); saveErr != nil {
+		t.Fatal(saveErr)
 	}
 	raw, err = os.ReadFile(path)
 	if err != nil {
@@ -402,8 +402,8 @@ func TestPassword(t *testing.T) {
 	}
 
 	const secret = `sup3r-"secret"-p@ss`
-	if err := cfg.SetPassword(secret, ""); err != nil {
-		t.Fatalf("set password: %v", err)
+	if setErr := cfg.SetPassword(secret, ""); setErr != nil {
+		t.Fatalf("set password: %v", setErr)
 	}
 	if !cfg.PasswordSet() {
 		t.Fatal("the password does not count as set")
@@ -412,8 +412,8 @@ func TestPassword(t *testing.T) {
 		t.Fatalf("password = %q, %v", plain, ok)
 	}
 
-	if err := cfg.Save(); err != nil {
-		t.Fatalf("save: %v", err)
+	if saveErr := cfg.Save(); saveErr != nil {
+		t.Fatalf("save: %v", saveErr)
 	}
 
 	saved := readJSON(t, path)

@@ -74,11 +74,11 @@ func TestResolveBinAutoDetect(t *testing.T) {
 
 	mysqlRoot := t.TempDir()
 	mysqlDir := filepath.Join(mysqlRoot, "data")
-	if err := os.MkdirAll(mysqlDir, 0o755); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.MkdirAll(mysqlDir, 0o755); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
-	if err := os.WriteFile(filepath.Join(mysqlDir, "ibdata1"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(mysqlDir, "ibdata1"), []byte("x"), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	mysqlCfg, err := config.New(map[string]any{"backup_root": mysqlRoot, "datadir": mysqlDir}, "")
 	if err != nil {
@@ -90,8 +90,8 @@ func TestResolveBinAutoDetect(t *testing.T) {
 
 	// An explicit path is taken as written, even on a MariaDB datadir.
 	explicit := filepath.Join(binDir, "custom-backup")
-	if err := os.WriteFile(explicit, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
+	if explicitErr := os.WriteFile(explicit, []byte("#!/bin/sh\nexit 0\n"), 0o755); explicitErr != nil {
+		t.Fatal(explicitErr)
 	}
 	explicitCfg, err := config.New(map[string]any{"backup_root": mariaRoot, "datadir": mariaDir, "xtrabackup_bin": explicit}, "")
 	if err != nil {

@@ -352,16 +352,16 @@ func (m *Manager) LogTail(id string, max int64) string {
 
 	size := info.Size()
 	if size > max {
-		if _, err := file.Seek(size-max, io.SeekStart); err != nil {
+		if _, seekErr := file.Seek(size-max, io.SeekStart); seekErr != nil {
 			return ""
 		}
 		// The first line begins mid-word: drop it.
 		reader := bufio.NewReader(file)
-		if _, err := reader.ReadString('\n'); err != nil {
+		if _, readErr := reader.ReadString('\n'); readErr != nil {
 			return ""
 		}
-		body, err := io.ReadAll(reader)
-		if err != nil {
+		body, readErr := io.ReadAll(reader)
+		if readErr != nil {
 			return ""
 		}
 		return string(body)
