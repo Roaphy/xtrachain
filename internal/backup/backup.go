@@ -111,7 +111,7 @@ func (b *Backup) Root() (string, error) {
 			return "", fmt.Errorf("cannot create the backup root %s: %v\n"+
 				"backup_root may point anywhere, but this account has to be able to write there;\n"+
 				"create the directory once and give it to the service account:\n"+
-				"  install -d -o xtrachain -g mysql -m 0750 '%s'\n", root, err, root)
+				"  install -d -o xtrachain -g mysql -m 0750 '%s'", root, err, root)
 		}
 		_ = os.Chmod(root, 0o700) // backups hold the database itself
 	}
@@ -119,7 +119,7 @@ func (b *Backup) Root() (string, error) {
 	if !writable(root) {
 		return "", fmt.Errorf("the backup root %s is not writable by %s;\n"+
 			"an existing directory is never re-owned behind your back, so fix it once:\n"+
-			"  chown -R xtrachain:mysql '%s'\n", root, accountName(), root)
+			"  chown -R xtrachain:mysql '%s'", root, accountName(), root)
 	}
 
 	return root, nil
@@ -153,7 +153,7 @@ func (b *Backup) ReadMeta(dir string) map[string]any {
 // WriteMeta records what this tool knows about a backup.
 func (b *Backup) WriteMeta(dir string, meta map[string]any) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("cannot write %s: %v", filepath.Join(dir, "manager.json"), err)
+		return fmt.Errorf("cannot write %s: %w", filepath.Join(dir, "manager.json"), err)
 	}
 	file := filepath.Join(dir, "manager.json")
 	body, err := marshalPretty(meta)
@@ -164,11 +164,11 @@ func (b *Backup) WriteMeta(dir string, meta map[string]any) error {
 	// record instead of leaving half a JSON file.
 	tmp := fmt.Sprintf("%s.tmp.%d", file, os.Getpid())
 	if err := os.WriteFile(tmp, body, 0o644); err != nil {
-		return fmt.Errorf("cannot write %s: %v", tmp, err)
+		return fmt.Errorf("cannot write %s: %w", tmp, err)
 	}
 	if err := os.Rename(tmp, file); err != nil {
 		_ = os.Remove(tmp)
-		return fmt.Errorf("cannot write %s: %v", file, err)
+		return fmt.Errorf("cannot write %s: %w", file, err)
 	}
 	return nil
 }
@@ -287,7 +287,7 @@ func (b *Backup) Entries() ([]*Entry, error) {
 
 	items, err := os.ReadDir(root)
 	if err != nil {
-		return nil, fmt.Errorf("cannot read backup root %s: %v", root, err)
+		return nil, fmt.Errorf("cannot read backup root %s: %w", root, err)
 	}
 
 	var names []string
@@ -1734,8 +1734,10 @@ func (b *Backup) restore(opts RestoreOptions) (int, error) {
 	// The restored data replaces everything the chain was built from, so the
 	// increments can never be applied again: the next backup must be a full one.
 	if !b.Run.DryRun {
-		b.ChainState().RequireFull(fmt.Sprintf("restored %s at %s", name,
-			time.Now().Format("2006-01-02 15:04:05")))
+		if err := b.ChainState().RequireFull(fmt.Sprintf("restored %s at %s", name,
+			time.Now().Format("2006-01-02 15:04:05"))); err != nil {
+			b.Log.Warnf("could not mark that the next backup must be full: %v", err)
+		}
 		b.Log.Warn("the chain starts over after a restore: the next backup will be a full one")
 	}
 

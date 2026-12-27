@@ -83,7 +83,7 @@ func Load(path string) (*Config, error) {
 	decoder.UseNumber()
 	var decoded any
 	if decodeErr := decoder.Decode(&decoded); decodeErr != nil {
-		return nil, fmt.Errorf("%s is not valid JSON: %v", path, decodeErr)
+		return nil, fmt.Errorf("%s is not valid JSON: %w", path, decodeErr)
 	}
 	data, ok := decoded.(map[string]any)
 	if !ok {

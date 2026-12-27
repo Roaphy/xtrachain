@@ -183,7 +183,7 @@ func (m *Manager) Start(kind, label string, code func(ctx context.Context, out *
 	handle, err := os.OpenFile(logPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		m.mu.Unlock()
-		return "", fmt.Errorf("could not fork: %v", err)
+		return "", fmt.Errorf("could not fork: %w", err)
 	}
 	_ = os.Chmod(logPath, 0o600)
 

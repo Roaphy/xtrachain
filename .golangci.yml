@@ -1,12 +1,27 @@
-# TODO: tighten to Roaphy/.github templates/golangci.v2.yml before promoting to Production
 version: "2"
 
 linters:
   default: none
   enable:
+    - bodyclose
+    - errcheck
+    - errorlint
     - govet
     - ineffassign
+    - staticcheck
     - unused
+  settings:
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
 
 formatters:
   enable:
