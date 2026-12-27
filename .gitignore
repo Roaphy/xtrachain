@@ -11,6 +11,7 @@ xtrachain.key
 *.log
 logs/
 .pid
+tmp/
 
 # backups, if backup_root points inside the checkout
 backups/
@@ -23,10 +24,30 @@ debbuild/
 *.rpm
 *.deb
 
+# Go build and test output
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage.out
+coverage.html
+
+# local secrets and environment files
+.env
+.env.*
+!.env.example
+*.pem
+*.bundle
+
 # editor / OS
 .DS_Store
+Thumbs.db
+*.swp
+*.swo
 .idea/
 .vscode/
+.tmpedit/
 
 # agent and chat attachments
 .freebuff/

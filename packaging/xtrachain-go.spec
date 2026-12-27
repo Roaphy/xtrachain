@@ -133,6 +133,7 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 
 %files
 %license LICENSE
+%license NOTICE
 %doc README.md
 %doc CHANGELOG.md
 %doc xtrabackup.example.json
