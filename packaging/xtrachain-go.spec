@@ -5,7 +5,7 @@ Version:        0.4.1
 Release:        1%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI (Go build)
 
-License:        MIT
+License:        Apache-2.0
 URL:            https://github.com/Roaphy/xtrachain
 Source0:        %{name}-%{version}.tar.gz
 

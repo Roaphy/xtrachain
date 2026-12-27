@@ -737,4 +737,4 @@ Do not open a public issue. Report the problem privately through GitHub, as
 
 ## Licence
 
-MIT — see [LICENSE](LICENSE).
+Apache-2.0 — see [LICENSE](LICENSE).
