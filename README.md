@@ -1,10 +1,6 @@
 # xtrachain
 
-[![tests](https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml/badge.svg)](https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml)
-[![OSV-Scanner](https://github.com/Roaphy/xtrachain/actions/workflows/osv-scanner.yml/badge.svg)](https://github.com/Roaphy/xtrachain/actions/workflows/osv-scanner.yml)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Roaphy/xtrachain/badge)](https://scorecard.dev/viewer/?uri=github.com/Roaphy/xtrachain)
-[![latest release](https://img.shields.io/github/v/release/Roaphy/xtrachain)](https://github.com/Roaphy/xtrachain/releases/latest)
-[![licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+[![latest release](https://img.shields.io/github/v/release/Roaphy/xtrachain)](https://github.com/Roaphy/xtrachain/releases/latest) [![tests](https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml/badge.svg)](https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Roaphy/xtrachain/badge)](https://scorecard.dev/viewer/?uri=github.com/Roaphy/xtrachain)
 
 xtrachain is a backup chain manager for Percona XtraBackup and MariaDB Backup
 on RHEL 8/9, Debian 12+ and Ubuntu 22.04+. It manages one full backup plus any
