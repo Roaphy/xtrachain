@@ -49,6 +49,7 @@ install -m 0440 packaging/debian/sudoers \
 install -m 0644 README.md "$stage/usr/share/doc/$name/README.md"
 install -m 0644 CHANGELOG.md "$stage/usr/share/doc/$name/CHANGELOG.md"
 install -m 0644 LICENSE   "$stage/usr/share/doc/$name/copyright"
+install -m 0644 NOTICE    "$stage/usr/share/doc/$name/NOTICE"
 
 # --------------------------------------------------------------- metadata ---
 

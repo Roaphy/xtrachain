@@ -46,7 +46,7 @@ jobs:
           mkdir -p "${stage}/xtrachain-${version}/bin"
           install -m 0755 dist/xtrachain "${stage}/xtrachain-${version}/bin/xtrachain"
           cp -r assets "${stage}/xtrachain-${version}/assets"
-          cp README.md LICENSE xtrabackup.example.json "${stage}/xtrachain-${version}/"
+          cp README.md LICENSE NOTICE xtrabackup.example.json "${stage}/xtrachain-${version}/"
           tar -C "$stage" -czf "dist/xtrachain_${version}_linux_amd64.tar.gz" "xtrachain-${version}"
           rm -rf "$stage"
           (cd dist && sha256sum xtrachain "xtrachain_${version}_linux_amd64.tar.gz" \
