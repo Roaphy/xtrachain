@@ -681,23 +681,34 @@ is a design alignment, not a certification, formal audit or compliance claim.
 
 GitHub runs these checks on the repository:
 
-- **Tests** run formatting checks, `go vet ./...`, `go test ./...` and
-  `go build ./...` on pushes, pull requests and manual runs.
+- **Tests** run the shared Go checks from `Roaphy/.github` through
+  `.github/workflows/tests.yml`: `gofmt`, `go vet ./...`, `go test -race ./...`,
+  `golangci-lint` v2 and `govulncheck ./...`. They run on pushes to `main`,
+  pull requests and manual runs.
 - **CodeQL code scanning** runs in the pinned advanced workflow
   `.github/workflows/codeql.yml` on pushes and pull requests to `main`, a weekly
   schedule and manual runs. It scans Actions, Go and JavaScript/TypeScript.
   **CodeQL Code Quality** uses its own default setup for Go and
   JavaScript/TypeScript. Code scanning default setup is off because the
   advanced workflow above handles code scanning.
-- **OSV-Scanner** scans Go module dependencies in `go.mod` (and `go.sum` when
-  present) on push to `main`, pull requests and a weekly schedule. It uploads
-  SARIF results to Code Scanning, and the pull-request check fails if it finds
-  a new vulnerability.
-- **OpenSSF Scorecard** runs on push to `main`, a weekly schedule and branch
-  protection changes. It publishes its results and uploads SARIF to Code
-  Scanning.
-- **Dependabot** has alerts, security updates and weekly version updates for Go
-  modules and GitHub Actions enabled. The dependency graph is enabled.
+- **OSV-Scanner and OpenSSF Scorecard** run in the shared security workflow
+  `.github/workflows/security.yml`. OSV-Scanner scans Go module dependencies in
+  `go.mod` (and `go.sum` when present) on push to `main`, pull requests and a
+  weekly schedule. It uploads SARIF results to Code Scanning, and the
+  pull-request check fails if it finds a new vulnerability. OpenSSF Scorecard
+  runs on push to `main`, a weekly schedule and manual runs, publishes its
+  results and uploads SARIF to Code Scanning.
+- **Package scanning** runs in `.github/workflows/security-scans.yml` on pull
+  requests, a weekly schedule and manual runs. It builds the EL8/EL9 RPM and
+  amd64 DEB packages and scans their root filesystems with Trivy
+  (non-blocking) and uploads SARIF to Code Scanning.
+- **Roaphy Gate** runs in `.github/workflows/gate.yml` on pushes to `main`,
+  pull requests and manual runs. It checks the repository against the Roaphy
+  organization standard with `strict: false` (Incubating tier): findings are
+  warnings until the repository meets the Production tier.
+- **Dependabot** has alerts, security updates and weekly grouped version
+  updates for Go modules and GitHub Actions enabled. The dependency graph is
+  enabled.
 - **Secret scanning** with push protection and **private vulnerability
   reporting** are enabled.
 - **Branch ruleset:** `main` is protected by a repository ruleset. It blocks
@@ -706,9 +717,9 @@ GitHub runs these checks on the repository:
   most recent push, and the `go test`, CodeQL and OSV pull-request checks with
   the branch up to date. Stale reviews are dismissed on new pushes. The
   repository admin role can bypass the rules only by merging a pull request.
-- All workflow actions are pinned to full commit SHAs with version comments.
-  Workflows use read-only default permissions, and write permissions apply only
-  to the job that needs them.
+- All workflow actions and reusable workflow calls are pinned to full commit
+  SHAs with version comments. Workflows use read-only default permissions, and
+  write permissions apply only to the job that needs them.
 
 ### Release build provenance
 

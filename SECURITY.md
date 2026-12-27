@@ -130,12 +130,14 @@ GitHub runs these automated checks on the repository:
 | Control | What it does | When it runs |
 | --- | --- | --- |
 | Branch ruleset | Stops deletion and force pushes on `main`, requires linear history, a pull request with one code-owner approval and approval of the last push, dismisses stale reviews, and requires the Go tests, CodeQL checks and OSV pull-request check with the branch up to date | Always on `main` |
-| Tests | Runs formatting checks, `go vet`, `go test` and `go build` | Every push, pull request and manual run |
-| CodeQL code scanning | Runs the pinned advanced workflow in `.github/workflows/codeql.yml` for Actions, Go and JavaScript/TypeScript, finds code security issues and uploads SARIF to Code Scanning | Push and pull request to `main`, weekly schedule and manual run |
-| CodeQL Code Quality | Uses default setup for Go and JavaScript/TypeScript to find maintainability and quality issues | Push, pull request and weekly schedule |
-| OSV-Scanner | Scans Go module dependencies in `go.mod` (and `go.sum` when present), uploads SARIF to Code Scanning, and fails a pull request that adds a new vulnerability | Push to `main`, pull requests and weekly schedule |
-| OpenSSF Scorecard | Checks repository security practices, publishes results and uploads SARIF to Code Scanning | Push to `main`, weekly schedule and branch protection changes |
-| Dependabot | Raises alerts and opens security updates and weekly version updates for Go modules and GitHub Actions | Continuous alerts; weekly update checks |
+| Tests | Runs the shared Go checks from `Roaphy/.github` in `.github/workflows/tests.yml`: `gofmt`, `go vet`, `go test -race`, `golangci-lint` v2 and `govulncheck` | Push to `main`, pull requests and manual runs |
+| CodeQL code scanning | Runs the pinned advanced workflow in `.github/workflows/codeql.yml` for Actions, Go and JavaScript/TypeScript, finds code security issues and uploads SARIF to Code Scanning. Code scanning default setup is off because this advanced workflow handles it | Push and pull request to `main`, weekly schedule and manual run |
+| CodeQL Code Quality | Uses its own default setup for Go and JavaScript/TypeScript to find maintainability and quality issues | Push, pull request and weekly schedule |
+| OSV-Scanner | Runs in the shared security workflow in `.github/workflows/security.yml`; scans Go module dependencies in `go.mod` (and `go.sum` when present), uploads SARIF to Code Scanning, and fails a pull request that adds a new vulnerability | Push to `main`, pull requests and weekly schedule |
+| OpenSSF Scorecard | Runs in the shared security workflow in `.github/workflows/security.yml`; checks repository security practices, publishes results and uploads SARIF to Code Scanning | Push to `main`, weekly schedule and manual runs |
+| Package scanning | Builds the EL8/EL9 RPM and amd64 DEB packages in `.github/workflows/security-scans.yml` and scans their root filesystems with Trivy; uploads SARIF to Code Scanning and never blocks a pull request | Pull requests, weekly schedule and manual runs |
+| Roaphy Gate | Runs the shared Roaphy organization compliance Gate in `.github/workflows/gate.yml` with `strict: false` (Incubating tier, findings are warnings) | Push to `main`, pull requests and manual runs |
+| Dependabot | Raises alerts and opens security updates and weekly grouped version updates for Go modules and GitHub Actions | Continuous alerts; weekly update checks |
 | Secret scanning | Finds committed secrets and blocks pushes with known secret patterns | Push and repository history |
 
 The `main` ruleset requires a pull request with one approving review from a code
@@ -153,9 +155,9 @@ The Go code includes a native fuzz target (`FuzzCleanPath` in
 `internal/config`) for path cleaning checks. Run a short fuzz session with
 `go test -fuzz=FuzzCleanPath -fuzztime=30s ./internal/config`.
 
-All workflow actions are pinned to full commit SHAs with version comments.
-Workflows use read-only default permissions, and write permissions apply only
-to the job that needs them.
+All workflow actions and reusable workflow calls are pinned to full commit SHAs
+with version comments. Workflows use read-only default permissions, and write
+permissions apply only to the job that needs them.
 
 ### Release build provenance
 
