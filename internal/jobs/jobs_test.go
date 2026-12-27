@@ -56,10 +56,10 @@ func TestOneJobAtATime(t *testing.T) {
 		t.Errorf("id = %q, want it to end in -full", id)
 	}
 
-	if _, err := m.Start("inc", "another", func(context.Context, *os.File) int { return 0 }); err == nil {
+	if _, startErr := m.Start("inc", "another", func(context.Context, *os.File) int { return 0 }); startErr == nil {
 		t.Error("a second job must be refused while one runs")
-	} else if !strings.Contains(err.Error(), "already running") {
-		t.Errorf("error = %q, want it to say a job is running", err)
+	} else if !strings.Contains(startErr.Error(), "already running") {
+		t.Errorf("error = %q, want it to say a job is running", startErr)
 	}
 
 	close(release)

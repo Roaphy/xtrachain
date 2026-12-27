@@ -164,9 +164,9 @@ func encryptOneFile(path string, key []byte) error {
 		return err
 	}
 	iv := make([]byte, encIVSize)
-	if _, err := rand.Read(iv); err != nil {
+	if _, randErr := rand.Read(iv); randErr != nil {
 		src.Close()
-		return err
+		return randErr
 	}
 
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".xtcenc-*")
@@ -241,7 +241,7 @@ func decryptOneFile(path string, key []byte) error {
 	}
 
 	header := make([]byte, len(encMagic)+encIVSize)
-	if _, err := io.ReadFull(src, header); err != nil {
+	if _, readErr := io.ReadFull(src, header); readErr != nil {
 		src.Close()
 		// Not encrypted: an already plain file is not an error.
 		return nil

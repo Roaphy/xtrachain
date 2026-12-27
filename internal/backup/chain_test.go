@@ -107,8 +107,8 @@ func TestBrokenChainStopsTheIncrement(t *testing.T) {
 	}
 	tip := entries[len(entries)-1]
 	broken := "backup_type = incremental\nfrom_lsn = 999\nto_lsn = 1000\n"
-	if err := os.WriteFile(filepath.Join(tip.Dir, "xtrabackup_checkpoints"), []byte(broken), 0o644); err != nil {
-		t.Fatalf("cannot break the checkpoints: %v", err)
+	if writeErr := os.WriteFile(filepath.Join(tip.Dir, "xtrabackup_checkpoints"), []byte(broken), 0o644); writeErr != nil {
+		t.Fatalf("cannot break the checkpoints: %v", writeErr)
 	}
 
 	testutil.Tick()

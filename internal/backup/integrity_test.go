@@ -139,8 +139,8 @@ func TestBackupLockRefusesConcurrentRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		t.Fatalf("cannot hold the lock: %v", err)
+	if flockErr := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); flockErr != nil {
+		t.Fatalf("cannot hold the lock: %v", flockErr)
 	}
 
 	rc, err := worker.TakeFull()

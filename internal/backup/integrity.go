@@ -170,7 +170,7 @@ func isHexDigest(value string) bool {
 		return false
 	}
 	for _, char := range value {
-		if !(char >= '0' && char <= '9' || char >= 'a' && char <= 'f') {
+		if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
 			return false
 		}
 	}
@@ -232,7 +232,7 @@ func (b *Backup) WithLock(what string, fn func() (int, error)) (int, error) {
 		_ = fh.Close()
 		return 1, errors.New("another backup or restore is already running; wait for it to finish")
 	}
-	_, _ = fh.WriteString(fmt.Sprintf("%d\n", os.Getpid()))
+	_, _ = fmt.Fprintf(fh, "%d\n", os.Getpid())
 	rc, runErr := fn()
 	_ = syscall.Flock(int(fh.Fd()), syscall.LOCK_UN)
 	if closeErr := fh.Close(); runErr == nil && closeErr != nil {

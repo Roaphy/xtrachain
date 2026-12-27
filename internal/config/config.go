@@ -82,8 +82,8 @@ func Load(path string) (*Config, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var decoded any
-	if err := decoder.Decode(&decoded); err != nil {
-		return nil, fmt.Errorf("%s is not valid JSON: %v", path, err)
+	if decodeErr := decoder.Decode(&decoded); decodeErr != nil {
+		return nil, fmt.Errorf("%s is not valid JSON: %v", path, decodeErr)
 	}
 	data, ok := decoded.(map[string]any)
 	if !ok {
@@ -720,8 +720,8 @@ func (c *Config) EncryptKey() (string, error) {
 	file := c.EncryptKeyFile()
 
 	if !exists(file) {
-		if err := writeEncryptKey(file, want); err != nil {
-			return "", err
+		if writeErr := writeEncryptKey(file, want); writeErr != nil {
+			return "", writeErr
 		}
 	}
 	if !isFile(file) {
@@ -872,8 +872,8 @@ func (c *Config) RotateEncryptKey() (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	if err := writeEncryptKey(c.EncryptKeyFile(), want); err != nil {
-		return "", "", err
+	if writeErr := writeEncryptKey(c.EncryptKeyFile(), want); writeErr != nil {
+		return "", "", writeErr
 	}
 	c.encryptKeyLoaded = false
 	c.encryptKey = ""

@@ -166,7 +166,7 @@ func mariadbSingleRedoLog(version string) bool {
 	}
 
 	tokens := strings.FieldsFunc(lower[:index], func(r rune) bool {
-		return !(r >= '0' && r <= '9' || r == '.')
+		return (r < '0' || r > '9') && r != '.'
 	})
 	for i := len(tokens) - 1; i >= 0; i-- {
 		if !strings.Contains(tokens[i], ".") {

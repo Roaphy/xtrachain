@@ -21,7 +21,7 @@ func TestCheckDatadirReadCatchesSearchDenied(t *testing.T) {
 	if err := os.Chmod(sub, 0o400); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(sub, 0o755) })
+	t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
 	if err := CheckDatadirRead(root, "xtrachain"); err == nil {
 		t.Fatal("a directory without search permission was accepted")
 	}

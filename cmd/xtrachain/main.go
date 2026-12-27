@@ -83,10 +83,6 @@ func Run(args []string) int {
 		return 0
 	}
 
-	if opt.hasAt {
-		// already parsed
-	}
-
 	if len(positional) == 0 {
 		usage(2)
 		return 2
