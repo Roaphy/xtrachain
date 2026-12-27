@@ -56,7 +56,7 @@ func encryptKeyBytes(algorithm, keyFile string) ([]byte, error) {
 	}
 	raw, err := os.ReadFile(keyFile)
 	if err != nil {
-		return nil, fmt.Errorf("cannot read the key file %s: %v", keyFile, err)
+		return nil, fmt.Errorf("cannot read the key file %s: %w", keyFile, err)
 	}
 	raw = []byte(strings.TrimRight(string(raw), "\r\n"))
 	if len(raw) != want {

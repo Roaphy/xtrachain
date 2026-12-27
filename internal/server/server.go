@@ -2125,7 +2125,7 @@ func (s *Server) Run() error {
 
 	listener, err := net.Listen("tcp", listen)
 	if err != nil {
-		return fmt.Errorf("cannot listen on %s:%d: %v", addr, port, err)
+		return fmt.Errorf("cannot listen on %s:%d: %w", addr, port, err)
 	}
 
 	s.Log.Infof("xtrabackup UI: http://%s:%d  (config %s)", addr, port, s.Config.Path())

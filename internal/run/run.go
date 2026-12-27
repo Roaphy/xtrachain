@@ -3,6 +3,7 @@ package run
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -102,7 +103,7 @@ func (r *Runner) Run(argv ...string) int {
 		if strings.Contains(line, copyEcho) {
 			return
 		}
-		out.WriteString(line + "\n")
+		_, _ = out.WriteString(line + "\n")
 		out.Flush() // the UI tails this log while the job runs
 	})
 	pipe.Close()
@@ -198,7 +199,8 @@ func (r *Runner) wait(name string, cmd *exec.Cmd) int {
 	if err == nil {
 		return 0
 	}
-	if exit, ok := err.(*exec.ExitError); ok {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
 		if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 			r.Log.Errorf("%s was killed by signal %d", name, int(status.Signal()))
 			return 128 + int(status.Signal())

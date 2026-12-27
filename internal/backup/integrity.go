@@ -226,7 +226,7 @@ func (b *Backup) WithLock(what string, fn func() (int, error)) (int, error) {
 	path := filepath.Join(root, ".lock")
 	fh, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
-		return 1, fmt.Errorf("cannot open the lock file %s: %v", path, err)
+		return 1, fmt.Errorf("cannot open the lock file %s: %w", path, err)
 	}
 	if err := syscall.Flock(int(fh.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = fh.Close()
@@ -236,7 +236,7 @@ func (b *Backup) WithLock(what string, fn func() (int, error)) (int, error) {
 	rc, runErr := fn()
 	_ = syscall.Flock(int(fh.Fd()), syscall.LOCK_UN)
 	if closeErr := fh.Close(); runErr == nil && closeErr != nil {
-		runErr = fmt.Errorf("cannot close the lock file %s: %v", path, closeErr)
+		runErr = fmt.Errorf("cannot close the lock file %s: %w", path, closeErr)
 	}
 	return rc, runErr
 }
