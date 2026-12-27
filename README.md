@@ -686,7 +686,9 @@ GitHub runs these checks on the repository:
 - **CodeQL code scanning** runs in the pinned advanced workflow
   `.github/workflows/codeql.yml` on pushes and pull requests to `main`, a weekly
   schedule and manual runs. It scans Actions, Go and JavaScript/TypeScript.
-  **CodeQL Code Quality** uses default setup for Go and JavaScript/TypeScript.
+  **CodeQL Code Quality** uses its own default setup for Go and
+  JavaScript/TypeScript. Code scanning default setup is off because the
+  advanced workflow above handles code scanning.
 - **OSV-Scanner** scans Go module dependencies in `go.mod` (and `go.sum` when
   present) on push to `main`, pull requests and a weekly schedule. It uploads
   SARIF results to Code Scanning, and the pull-request check fails if it finds
