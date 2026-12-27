@@ -1,46 +1,22 @@
 name: tests
 
-permissions: read-all
-
-# Runs on every commit pushed to any branch, and on every pull request, so a
-# change to the backup or restore path cannot land untested.
+# Runs the shared Roaphy Go checks: gofmt, go vet, go test -race,
+# golangci-lint v2 and govulncheck.
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   test:
     name: go test
-    runs-on: ubuntu-latest
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-
-      - name: Check formatting
-        run: |
-          set -euo pipefail
-          out="$(gofmt -l cmd internal)"
-          if [ -n "$out" ]; then
-            echo "gofmt needed:"
-            echo "$out"
-            exit 1
-          fi
-
-      - name: Vet
-        run: go vet ./...
-
-      - name: Test
-        run: go test ./...
-
-      - name: Build
-        run: go build ./...
+    uses: Roaphy/.github/.github/workflows/reusable-go.yml@c4e45b77d01b3787fb97b35627b4a31f52472d1e # main
+    with:
+      # govulncheck v1.11.0 needs Go 1.26 or newer; go.mod says go 1.22.
+      go-version: '1.27.x'
