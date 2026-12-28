@@ -22,4 +22,4 @@ jobs:
       contents: read
       id-token: write
       security-events: write
-    uses: Roaphy/.github/.github/workflows/reusable-security.yml@c4e45b77d01b3787fb97b35627b4a31f52472d1e # main
+    uses: Roaphy/.github/.github/workflows/reusable-security.yml@da402a0328307f26d3e162c3ff89c33f4d91d0f3 # main
