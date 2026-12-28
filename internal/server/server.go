@@ -2048,11 +2048,18 @@ func (s *Server) Tick() {
 		runner.Ctx = ctx
 
 		worker := backup.New(cfg, logger, runner)
+		var rc int
+		var err error
 		if due == "full" {
-			rc, err := worker.TakeFull()
-			return result(rc, err, out)
+			rc, err = worker.TakeFull()
+		} else {
+			rc, err = worker.TakeIncremental()
 		}
-		rc, err := worker.TakeIncremental()
+		if rc == 0 && err == nil {
+			// Apply retention after a backup that finished, so old chains do
+			// not wait for someone to run prune by hand.
+			pruneAfterScheduledBackup(worker, logger)
+		}
 		return result(rc, err, out)
 	})
 	if err != nil {
@@ -2061,6 +2068,21 @@ func (s *Server) Tick() {
 	}
 	_ = s.schedule.Mark(due, time.Time{})
 	_ = id
+}
+
+// pruneAfterScheduledBackup applies the retention policy after a scheduled
+// backup that finished. A prune problem is logged and does not change the
+// backup result.
+func pruneAfterScheduledBackup(worker *backup.Backup, logger *log.Logger) {
+	worker.Yes = true
+	rc, err := worker.Prune(0, false)
+	if err != nil {
+		logger.Warnf("automatic retention prune failed: %v", err)
+		return
+	}
+	if rc != 0 {
+		logger.Warn("automatic retention prune could not remove every old chain")
+	}
 }
 
 // finishActivities ends activity lines whose jobs have finished. It runs on

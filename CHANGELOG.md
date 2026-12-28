@@ -17,6 +17,7 @@ that GitHub release, with the packages attached there. Older releases are on the
 
 ### Fixed
 
+- **Automatic retention after scheduled backups.** A scheduled full or incremental backup now applies `retention.full_backups` and `retention.max_age_days` when it succeeds, so old chains are removed without a manual prune.
 - **Failed backups keep their duration.** Failed full and incremental backups now save their start time, finish time and duration in the backup metadata.
 
 ## 0.4.1 — 2026-12-16

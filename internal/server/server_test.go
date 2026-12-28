@@ -47,9 +47,16 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	return newFixtureWith(t, false, nil)
+}
+
+// newFixtureWith builds a server with the given config overrides and schedule
+// switch.
+func newFixtureWith(t *testing.T, scheduleEnabled bool, overrides map[string]any) *fixture {
+	t.Helper()
 
 	dir := testutil.Workspace(t)
-	cfg := testutil.NewConfig(t, dir, nil)
+	cfg := testutil.NewConfig(t, dir, overrides)
 
 	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 	if err != nil {
@@ -61,7 +68,7 @@ func newFixture(t *testing.T) *fixture {
 	logger.SetOutput(null, null)
 
 	assets := filepath.Dir(testutil.RepoFile(t, filepath.Join("assets", "login.html")))
-	ui := server.New(cfg, logger, assets, "0.4.1", "", 0, false)
+	ui := server.New(cfg, logger, assets, "0.4.1", "", 0, scheduleEnabled)
 
 	httpServer := httptest.NewServer(ui.Handler())
 	t.Cleanup(httpServer.Close)
