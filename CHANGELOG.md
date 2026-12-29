@@ -24,6 +24,7 @@ that GitHub release, with the packages attached there. Older releases are on the
 
 ### Fixed
 
+- **Chain verify rejects mixed and backwards chains.** `verify` and the check before an incremental backup now reject a chain that mixes backup tools or checkpoint formats, or whose LSN moves backwards. The old check passed such a chain, but prepare failed on it.
 - **Automatic retention after scheduled backups.** A scheduled full or incremental backup now applies `retention.full_backups` and `retention.max_age_days` when it succeeds, so old chains are removed without a manual prune.
 - **Failed backups keep their duration.** Failed full and incremental backups now save their start time, finish time and duration in the backup metadata.
 

@@ -1011,9 +1011,19 @@ func isPrepared(entry *Entry) bool {
 	return checkpointPrepared(entry.Checkpoints)
 }
 
+// parseChainLSN reads one numeric LSN from a checkpoint file.
+func parseChainLSN(value string) (uint64, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0, false
+	}
+	number, err := strconv.ParseUint(value, 10, 64)
+	return number, err == nil
+}
+
 // ChainProblems is what stops the chain that ends at name from being trusted.
-// It reads the recorded checkpoints and the metadata only, so it costs nothing
-// and is safe to run before every increment.
+// It reads the recorded checkpoints, metadata and checkpoint file names only,
+// so it costs little and is safe to run before every increment.
 func (b *Backup) ChainProblems(name string) ([]string, error) {
 	chain, err := b.ChainFor(name)
 	if err != nil {
@@ -1032,7 +1042,20 @@ func (b *Backup) ChainProblems(name string) ([]string, error) {
 	prepared := isPrepared(base)
 	last := base.Checkpoints["to_lsn"]
 
-	for _, item := range chain {
+	baseTool := backupToolFamily(base)
+	baseFormat := backupFormatFamily(base.Dir)
+	if baseFormat == "mixed" {
+		problems = append(problems, fmt.Sprintf(
+			"%s has both xtrabackup_checkpoints and mariadb_backup_checkpoints (mixed backup formats)", base.Name))
+	}
+
+	// The LSN must not move backwards. A prepared base carries the final
+	// to_lsn of the chain, so its to_lsn is not compared with the increments.
+	var prevTo string
+	var prevToLSN uint64
+	havePrevTo := false
+
+	for index, item := range chain {
 		checkpoints := item.Checkpoints
 		if len(checkpoints) == 0 {
 			problems = append(problems, fmt.Sprintf("%s: checkpoints are missing", item.Name))
@@ -1043,6 +1066,20 @@ func (b *Backup) ChainProblems(name string) ([]string, error) {
 				problems = append(problems, fmt.Sprintf("%s: checkpoints have no %s", item.Name, key))
 			}
 		}
+
+		fromLSN, fromOK := parseChainLSN(checkpoints["from_lsn"])
+		if checkpoints["from_lsn"] != "" && !fromOK {
+			problems = append(problems, fmt.Sprintf("%s: from_lsn %q is not a number", item.Name, checkpoints["from_lsn"]))
+		}
+		toLSN, toOK := parseChainLSN(checkpoints["to_lsn"])
+		if checkpoints["to_lsn"] != "" && !toOK {
+			problems = append(problems, fmt.Sprintf("%s: to_lsn %q is not a number", item.Name, checkpoints["to_lsn"]))
+		}
+		if fromOK && toOK && toLSN < fromLSN {
+			problems = append(problems, fmt.Sprintf(
+				"%s: to_lsn %s is lower than from_lsn %s (decreasing LSN)",
+				item.Name, checkpoints["to_lsn"], checkpoints["from_lsn"]))
+		}
 		if !prepared && item.Type == "inc" && last != "" && checkpoints["from_lsn"] != "" &&
 			checkpoints["from_lsn"] != last {
 			problems = append(problems, fmt.Sprintf(
@@ -1051,6 +1088,50 @@ func (b *Backup) ChainProblems(name string) ([]string, error) {
 		}
 		if checkpoints["to_lsn"] != "" {
 			last = checkpoints["to_lsn"]
+		}
+
+		tool := backupToolFamily(item)
+		format := backupFormatFamily(item.Dir)
+		if format == "mixed" && index > 0 {
+			problems = append(problems, fmt.Sprintf(
+				"%s has both xtrabackup_checkpoints and mariadb_backup_checkpoints (mixed backup formats)", item.Name))
+		}
+		if tool != "" && tool != "mixed" && format != "" && format != "mixed" && tool != format {
+			problems = append(problems, fmt.Sprintf(
+				"%s records backup tool %s but its checkpoints use the %s format (mixed backup tool and format)",
+				item.Name, tool, format))
+		}
+		if index > 0 {
+			if format != "" && baseFormat != "" && format != "mixed" && baseFormat != "mixed" && format != baseFormat {
+				problems = append(problems, fmt.Sprintf(
+					"%s uses backup format %s, but the chain base %s uses %s (mixed backup formats)",
+					item.Name, format, base.Name, baseFormat))
+			}
+			if tool != "" && baseTool != "" && tool != "mixed" && baseTool != "mixed" && tool != baseTool {
+				problems = append(problems, fmt.Sprintf(
+					"%s uses backup tool %s, but the chain base %s uses %s (mixed backup tools)",
+					item.Name, tool, base.Name, baseTool))
+			}
+		}
+
+		if !(prepared && index == 0) {
+			if havePrevTo {
+				if toOK && toLSN < prevToLSN {
+					problems = append(problems, fmt.Sprintf(
+						"%s: to_lsn %s is lower than the previous to_lsn %s (decreasing LSN)",
+						item.Name, checkpoints["to_lsn"], prevTo))
+				}
+				if prepared && fromOK && fromLSN < prevToLSN {
+					problems = append(problems, fmt.Sprintf(
+						"%s: from_lsn %s is lower than the previous to_lsn %s (decreasing LSN)",
+						item.Name, checkpoints["from_lsn"], prevTo))
+				}
+			}
+			if toOK {
+				prevTo = checkpoints["to_lsn"]
+				prevToLSN = toLSN
+				havePrevTo = true
+			}
 		}
 
 		if item.Meta == nil {
