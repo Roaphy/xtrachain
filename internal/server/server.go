@@ -1737,9 +1737,9 @@ func (s *Server) apiConfig(w http.ResponseWriter, user string, jsonBody map[stri
 		return
 	}
 
-	reloaded, err := config.Load(s.configPath)
-	if err != nil {
-		s.respondJSON(w, 500, map[string]any{"error": strings.TrimSpace(err.Error())})
+	reloaded, loadErr := config.Load(s.configPath)
+	if loadErr != nil {
+		s.respondJSON(w, 500, map[string]any{"error": strings.TrimSpace(loadErr.Error())})
 		return
 	}
 	s.Config = reloaded
