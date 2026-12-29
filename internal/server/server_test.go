@@ -619,6 +619,47 @@ func TestConfigSaveEncryptsMySQLPasswordWithRSA(t *testing.T) {
 	if plain, ok := reloaded.Password(); !ok || plain != secret {
 		t.Fatalf("reloaded password = %q, %v", plain, ok)
 	}
+
+	// Saving a second password keeps the pinned key path and reloads s.Config.
+	const updatedSecret = "Second-pass-2028!"
+	otherKey := filepath.Join(t.TempDir(), "other.key")
+	payload2, marshalErr := json.Marshal(map[string]any{"password": updatedSecret, "password_key_file": otherKey})
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
+	}
+	response2 := f.do(t, "POST", "/api/config", string(payload2), map[string]string{
+		"Cookie":           cookie,
+		"X-Requested-With": "xtrachain",
+	})
+	if response2.StatusCode != 200 {
+		t.Fatalf("second config save = %d, want 200: %s", response2.StatusCode, bodyOf(t, response2))
+	}
+	bodyOf(t, response2)
+	if _, statErr := os.Stat(otherKey); !os.IsNotExist(statErr) {
+		t.Fatalf("the API wrote a key at the request-supplied path %s (err=%v)", otherKey, statErr)
+	}
+	if plain, ok := f.server.Config.Password(); !ok || plain != updatedSecret {
+		t.Fatalf("in-memory reloaded password = %q, %v", plain, ok)
+	}
+}
+
+// TestConfigSaveRejectsPathTraversal: path fields carrying ".." segments are
+// refused before they reach config.New or disk.
+func TestConfigSaveRejectsPathTraversal(t *testing.T) {
+	f := newFixture(t)
+	cookie := f.signIn(t)
+
+	response := f.do(t, "POST", "/api/config", `{"backup_root":"/tmp/../etc"}`, map[string]string{
+		"Cookie":           cookie,
+		"X-Requested-With": "xtrachain",
+	})
+	if response.StatusCode != 422 {
+		t.Fatalf("path traversal backup_root = %d, want 422: %s", response.StatusCode, bodyOf(t, response))
+	}
+	answer := jsonOf(t, response)
+	if !strings.Contains(answer["error"].(string), "..") {
+		t.Errorf("error = %v, want message mentioning ..", answer["error"])
+	}
 }
 
 // TestConfigSaveWarnsParallelCompressionThreads: saving a config where
