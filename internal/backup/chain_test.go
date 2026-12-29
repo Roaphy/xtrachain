@@ -121,6 +121,55 @@ func TestBrokenChainStopsTheIncrement(t *testing.T) {
 	}
 }
 
+// fakeChainBackup writes a finished backup with the chosen tool, checkpoint
+// format and LSN range. It lets a test build a chain the mock cannot produce.
+func fakeChainBackup(t *testing.T, root, name, kind, base, tool, format, fromLSN, toLSN string) {
+	t.Helper()
+
+	dir := filepath.Join(root, name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("cannot create %s: %v", dir, err)
+	}
+	meta := map[string]any{
+		"name": name, "type": kind, "status": "ok",
+		"compress": "none", "encrypt": "none",
+	}
+	if base != "" {
+		meta["basedir"] = base
+	}
+	if tool != "" {
+		meta["bin"] = tool
+	}
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatalf("cannot encode the metadata: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manager.json"), raw, 0o644); err != nil {
+		t.Fatalf("cannot write manager.json: %v", err)
+	}
+
+	checkpointFile := "xtrabackup_checkpoints"
+	backupType := "full"
+	if kind == "inc" {
+		backupType = "incremental"
+	}
+	if format == "mariadb-backup" {
+		checkpointFile = "mariadb_backup_checkpoints"
+		if kind == "full" {
+			backupType = "full-backuped"
+		}
+	}
+	checkpoints := "backup_type = " + backupType + "\nfrom_lsn = " + fromLSN + "\nto_lsn = " + toLSN + "\n"
+	if err := os.WriteFile(filepath.Join(dir, checkpointFile), []byte(checkpoints), 0o644); err != nil {
+		t.Fatalf("cannot write the checkpoints: %v", err)
+	}
+	if kind == "full" {
+		if err := os.WriteFile(filepath.Join(dir, "ibdata1"), []byte("pages\n"), 0o644); err != nil {
+			t.Fatalf("cannot write ibdata1: %v", err)
+		}
+	}
+}
+
 // fakeFull writes the directory of a finished full backup, as the mock would have
 // left it.
 func fakeFull(t *testing.T, root, name, toLSN string) {
@@ -146,6 +195,140 @@ func fakeFull(t *testing.T, root, name, toLSN string) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "ibdata1"), []byte("pages\n"), 0o644); err != nil {
 		t.Fatalf("cannot write ibdata1: %v", err)
+	}
+}
+
+// TestVerifyRejectsMixedChains: a chain that changes backup tool or checkpoint
+// format between its base and its increments cannot be prepared. Verify must
+// refuse it before restore or prepare finds out the hard way.
+func TestVerifyRejectsMixedChains(t *testing.T) {
+	cases := []struct {
+		name, baseTool, baseFormat, incTool, incFormat string
+		want                                           []string
+	}{
+		{
+			name:     "mixed tools",
+			baseTool: "/usr/bin/xtrabackup", baseFormat: "xtrabackup",
+			incTool: "/usr/bin/mariadb-backup", incFormat: "xtrabackup",
+			want: []string{"mixed backup tools"},
+		},
+		{
+			name:     "mixed formats",
+			baseTool: "/usr/bin/mariadb-backup", baseFormat: "mariadb-backup",
+			incTool: "/usr/bin/mariadb-backup", incFormat: "xtrabackup",
+			want: []string{"mixed backup formats"},
+		},
+		{
+			name:     "mixed tool and format like the live chain",
+			baseTool: "/usr/bin/xtrabackup", baseFormat: "xtrabackup",
+			incTool: "/usr/bin/mariadb-backup", incFormat: "mariadb-backup",
+			want: []string{"mixed backup tools", "mixed backup formats"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			requireUnix(t)
+			dir := testutil.Workspace(t)
+			worker := newBackup(t, dir, nil, false, false)
+			root := worker.Config.BackupRoot()
+			baseName := "20260101-100000-full"
+			incName := "20260101-100100-inc"
+			fakeChainBackup(t, root, baseName, "full", "", tc.baseTool, tc.baseFormat, "0", "1000")
+			fakeChainBackup(t, root, incName, "inc", baseName, tc.incTool, tc.incFormat, "1000", "2000")
+
+			problems, err := worker.ChainProblems(incName)
+			if err != nil {
+				t.Fatalf("chain problems: %v", err)
+			}
+			joined := strings.Join(problems, "\n")
+			for _, want := range tc.want {
+				if !strings.Contains(joined, want) {
+					t.Fatalf("chain problems = %q, want %q", joined, want)
+				}
+			}
+			if rc, err := worker.Verify(incName); err != nil || rc == 0 {
+				t.Fatalf("verify = %d, %v; want a refusal", rc, err)
+			}
+		})
+	}
+}
+
+// TestVerifyRejectsDecreasingLSN: a healthy chain passes, then an LSN that
+// falls below its from_lsn or below the previous backup is refused.
+func TestVerifyRejectsDecreasingLSN(t *testing.T) {
+	requireUnix(t)
+	dir := testutil.Workspace(t)
+	worker := newBackup(t, dir, nil, false, false)
+	root := worker.Config.BackupRoot()
+	baseName := "20260101-100000-full"
+	incName := "20260101-100100-inc"
+	fakeChainBackup(t, root, baseName, "full", "", "/usr/bin/xtrabackup", "xtrabackup", "0", "1000")
+	fakeChainBackup(t, root, incName, "inc", baseName, "/usr/bin/xtrabackup", "xtrabackup", "1000", "2000")
+
+	if problems, err := worker.ChainProblems(incName); err != nil || len(problems) != 0 {
+		t.Fatalf("healthy chain problems = %v, %v; want none", problems, err)
+	}
+	if rc, err := worker.Verify(incName); err != nil || rc != 0 {
+		t.Fatalf("verify of the healthy chain = %d, %v", rc, err)
+	}
+
+	broken := "backup_type = incremental\nfrom_lsn = 1000\nto_lsn = 500\n"
+	if err := os.WriteFile(filepath.Join(root, incName, "xtrabackup_checkpoints"), []byte(broken), 0o644); err != nil {
+		t.Fatalf("cannot break the checkpoints: %v", err)
+	}
+	problems, err := worker.ChainProblems(incName)
+	if err != nil {
+		t.Fatalf("chain problems: %v", err)
+	}
+	joined := strings.Join(problems, "\n")
+	if !strings.Contains(joined, "decreasing LSN") || !strings.Contains(joined, "to_lsn 500") {
+		t.Fatalf("chain problems = %q, want a decreasing LSN", joined)
+	}
+	if rc, err := worker.Verify(incName); err != nil || rc == 0 {
+		t.Fatalf("verify = %d, %v; want a refusal", rc, err)
+	}
+}
+
+// TestIncrementalBackupRefusesUnsafeChain: the check before an incremental
+// backup must reject the same mixed and backwards chains that verify rejects.
+func TestIncrementalBackupRefusesUnsafeChain(t *testing.T) {
+	cases := []struct {
+		name, baseTool, baseFormat, incTool, incFormat, incFrom, incTo, want string
+	}{
+		{
+			name:     "mixed tool and format like the live chain",
+			baseTool: "/usr/bin/xtrabackup", baseFormat: "xtrabackup",
+			incTool: "/usr/bin/mariadb-backup", incFormat: "mariadb-backup",
+			incFrom: "100", incTo: "200", want: "mixed backup",
+		},
+		{
+			name:     "decreasing LSN",
+			baseTool: "/usr/bin/xtrabackup", baseFormat: "xtrabackup",
+			incTool: "/usr/bin/xtrabackup", incFormat: "xtrabackup",
+			incFrom: "100", incTo: "50", want: "decreasing LSN",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			requireUnix(t)
+			dir := testutil.Workspace(t)
+			worker := newBackup(t, dir, nil, false, false)
+			root := worker.Config.BackupRoot()
+			baseName := "20260101-100000-full"
+			incName := "20260101-100100-inc"
+			fakeChainBackup(t, root, baseName, "full", "", tc.baseTool, tc.baseFormat, "0", "100")
+			fakeChainBackup(t, root, incName, "inc", baseName, tc.incTool, tc.incFormat, tc.incFrom, tc.incTo)
+
+			rc, err := worker.TakeIncremental()
+			if rc == 0 || err == nil {
+				t.Fatalf("incremental on a broken chain = %d, %v; want a refusal", rc, err)
+			}
+			if !strings.Contains(err.Error(), "is broken") || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("the refusal = %v, want it to name %q", err, tc.want)
+			}
+		})
 	}
 }
 
