@@ -83,6 +83,9 @@ type Server struct {
 	jobs     *jobs.Manager
 	schedule *schedule.Schedule
 
+	configPath      string
+	passwordKeyFile string
+
 	mu       sync.Mutex
 	sessions map[string]session
 
@@ -131,6 +134,8 @@ func New(cfg *config.Config, logger *log.Logger, assets, version, bind string, p
 		Bind:            bind,
 		Port:            port,
 		ScheduleEnabled: scheduleEnabled,
+		configPath:      cfg.Path(),
+		passwordKeyFile: cfg.PasswordKeyFile(),
 		sessions:        map[string]session{},
 		authCache:       map[string]bool{},
 		loginFails:      loadLoginFails(state),
@@ -1567,6 +1572,20 @@ func (s *Server) apiActivityClear(w http.ResponseWriter) {
 	s.respondJSON(w, 200, map[string]any{"ok": 1})
 }
 
+// hasPathTraversal reports whether a configured path carries a NUL byte or a
+// ".." segment.
+func hasPathTraversal(path string) bool {
+	if strings.ContainsRune(path, 0) {
+		return true
+	}
+	for _, part := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if part == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) apiConfig(w http.ResponseWriter, user string, jsonBody map[string]any) {
 	current := s.Config
 	raw := map[string]any{}
@@ -1576,10 +1595,26 @@ func (s *Server) apiConfig(w http.ResponseWriter, user string, jsonBody map[stri
 	delete(raw, "_path")
 	delete(raw, "password_env") // obsolete: the password itself is stored encrypted
 
+	pathKeys := map[string]bool{
+		"backup_root":      true,
+		"datadir":          true,
+		"defaults_file":    true,
+		"socket":           true,
+		"log_file":         true,
+		"encrypt_key_file": true,
+		"stage_root":       true,
+		"state_dir":        true,
+	}
 	for _, key := range []string{"backup_root", "datadir", "defaults_file", "socket", "user",
 		"log_file", "xtrabackup_bin", "compress", "encrypt", "encrypt_key_file", "stage_root",
 		"state_dir", "datadir_owner", "replica"} {
 		if value, ok := jsonBody[key]; ok {
+			if pathKeys[key] {
+				if text, ok := value.(string); ok && hasPathTraversal(text) {
+					s.respondJSON(w, 422, map[string]any{"error": fmt.Sprintf("%s must not contain .. or NUL", key)})
+					return
+				}
+			}
 			raw[key] = value
 		}
 	}
@@ -1609,7 +1644,7 @@ func (s *Server) apiConfig(w http.ResponseWriter, user string, jsonBody map[stri
 	}
 
 	if password, _ := jsonBody["password"].(string); password != "" {
-		key := current.PasswordKeyFile()
+		key := s.passwordKeyFile
 		encrypted, err := crypto.Encrypt(password, key)
 		if err != nil {
 			s.respondJSON(w, 422, map[string]any{"error": strings.TrimSpace(err.Error())})
@@ -1637,7 +1672,7 @@ func (s *Server) apiConfig(w http.ResponseWriter, user string, jsonBody map[stri
 		raw["schedule"] = settings
 	}
 
-	fresh, err := config.New(raw, current.Path())
+	fresh, err := config.New(raw, s.configPath)
 	if err != nil {
 		s.respondJSON(w, 422, map[string]any{"error": strings.TrimSpace(err.Error())})
 		return
@@ -1702,14 +1737,20 @@ func (s *Server) apiConfig(w http.ResponseWriter, user string, jsonBody map[stri
 		return
 	}
 
-	s.Config = fresh
+	reloaded, err := config.Load(s.configPath)
+	if err != nil {
+		s.respondJSON(w, 500, map[string]any{"error": strings.TrimSpace(err.Error())})
+		return
+	}
+	s.Config = reloaded
 	if stateMoved {
 		if err := config.RemoveState(oldState); err != nil {
 			s.Log.Warnf("the state moved to %s, but %s could not be removed: %v", newState, oldState, err)
 		}
-		s.jobs = jobs.New(newState, s.Log)
+		reloadedState := reloaded.StateDir()
+		s.jobs = jobs.New(reloadedState, s.Log)
 		s.historySeen = len(s.jobs.HistoryList())
-		s.schedule = schedule.New(filepath.Join(newState, "schedule.json"))
+		s.schedule = schedule.New(filepath.Join(reloadedState, "schedule.json"))
 	}
 
 	s.mu.Lock()
