@@ -149,8 +149,8 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %changelog
 * Tue Dec 29 2026 Ahmed Habeeb <ahmed@localhost> - 0.4.2-1
 - Add node health gate, backup preflight checks, RSA-4096 password
-  encryption, automatic retention after scheduled backups and duration
-  on failed backups. Relicense under Apache-2.0.
+  encryption, chain safety checks, config path hardening, automatic
+  scheduled retention, and duration on failed backups.
 
 * Wed Dec 16 2026 Ahmed Habeeb <ahmed@localhost> - 0.4.1-1
 - Add MariaDB support with automatic backup tool detection, and MariaDB
