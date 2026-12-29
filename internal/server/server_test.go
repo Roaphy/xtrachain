@@ -1,7 +1,10 @@
 package server_test
 
 import (
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +17,7 @@ import (
 
 	act "github.com/Roaphy/xtrachain/internal/activity"
 	bk "github.com/Roaphy/xtrachain/internal/backup"
+	cfgpkg "github.com/Roaphy/xtrachain/internal/config"
 	"github.com/Roaphy/xtrachain/internal/log"
 	"github.com/Roaphy/xtrachain/internal/run"
 	"github.com/Roaphy/xtrachain/internal/server"
@@ -522,6 +526,98 @@ func TestConfigSaveRefusesParallelAboveCPUs(t *testing.T) {
 	answer := jsonOf(t, response)
 	if !strings.Contains(answer["error"].(string), "CPU count") {
 		t.Errorf("error = %v", answer["error"])
+	}
+}
+
+// TestConfigSaveEncryptsMySQLPasswordWithRSA: the API stores a saved MySQL
+// password with RSA-4096 OAEP and reports the scheme to the UI.
+func TestConfigSaveEncryptsMySQLPasswordWithRSA(t *testing.T) {
+	f := newFixture(t)
+	cookie := f.signIn(t)
+
+	const secret = "Merge-pass-2027!"
+	// A request-supplied key path must not let the API write a key elsewhere.
+	chosen := filepath.Join(t.TempDir(), "chosen.key")
+	payload, marshalErr := json.Marshal(map[string]any{"password": secret, "password_key_file": chosen})
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
+	}
+	response := f.do(t, "POST", "/api/config", string(payload), map[string]string{
+		"Cookie":           cookie,
+		"X-Requested-With": "xtrachain",
+	})
+	if response.StatusCode != 200 {
+		t.Fatalf("config save = %d, want 200: %s", response.StatusCode, bodyOf(t, response))
+	}
+	bodyOf(t, response)
+
+	if _, statErr := os.Stat(chosen); !os.IsNotExist(statErr) {
+		t.Fatalf("the API wrote a key at the request-supplied path %s (err=%v)", chosen, statErr)
+	}
+
+	configPath := filepath.Join(f.dir, "xtrachain.json")
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), secret) {
+		t.Fatal("the config file holds the plaintext MySQL password")
+	}
+	var saved map[string]any
+	if unmarshalErr := json.Unmarshal(raw, &saved); unmarshalErr != nil {
+		t.Fatal(unmarshalErr)
+	}
+	blob, _ := saved["password_enc"].(string)
+	if !strings.HasPrefix(blob, "XTCRSA1:") {
+		t.Fatalf("password_enc does not use RSA: %q", blob)
+	}
+	keyPath := filepath.Join(f.dir, "xtrachain.key")
+	if savedKey, _ := saved["password_key_file"].(string); savedKey != keyPath {
+		t.Fatalf("saved password_key_file = %q, want %q", savedKey, keyPath)
+	}
+
+	keyInfo, err := os.Stat(keyPath)
+	if err != nil {
+		t.Fatalf("the RSA key file was not created: %v", err)
+	}
+	if keyInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("key mode = %04o, want 0600", keyInfo.Mode().Perm())
+	}
+	keyBody, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(keyBody)
+	if block == nil || block.Type != "PRIVATE KEY" {
+		t.Fatal("the key file is not a PEM PKCS#8 private key")
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, ok := parsed.(*rsa.PrivateKey)
+	if !ok {
+		t.Fatalf("key = %T, want RSA", parsed)
+	}
+	if key.N.BitLen() != 4096 {
+		t.Fatalf("key = %d bits, want RSA 4096", key.N.BitLen())
+	}
+
+	stateResponse := f.do(t, "GET", "/api/state", "", map[string]string{"Cookie": cookie})
+	if stateResponse.StatusCode != 200 {
+		t.Fatalf("state = %d, want 200", stateResponse.StatusCode)
+	}
+	state := jsonOf(t, stateResponse)
+	if state["password_encryption"] != "RSA-4096" {
+		t.Errorf("password_encryption = %v, want RSA-4096", state["password_encryption"])
+	}
+
+	reloaded, err := cfgpkg.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain, ok := reloaded.Password(); !ok || plain != secret {
+		t.Fatalf("reloaded password = %q, %v", plain, ok)
 	}
 }
 

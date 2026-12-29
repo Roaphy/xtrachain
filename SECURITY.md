@@ -101,8 +101,11 @@ What the code does:
   delete and prune follow the chain so a base backup is never removed while
   increments depend on it.
 - **Secrets:** the MySQL password is stored encrypted in the config
-  (AES-256-CBC, PBKDF2, key file mode `0600`), never in clear text. A plain
-  `ui.auth_token` from an old config is hashed with SHA-256 and removed on load.
+  (RSA-OAEP with SHA-256, a 4096-bit RSA private key in a `0600` PEM file, no
+  clear text). Values from the earlier AES-256-CBC/PBKDF2 scheme still decrypt
+  with the old key; after migration that key is kept beside the RSA key as
+  `<keyfile>.legacy` (mode `0600`). A plain `ui.auth_token` from an old config
+  is hashed with SHA-256 and removed on load.
 - **UI login:** the login record is a salted PBKDF2-HMAC-SHA256 hash (120,000
   iterations) in a `0600` file. The password rule needs 12+ characters with four
   character kinds and rejects repeats, sequences, the user name and common

@@ -561,7 +561,7 @@ function fillForm() {
 
   const pw = $('password-state');
   if (state.password_set) {
-    pw.textContent = 'stored encrypted (AES-256) · key file ' + state.password_key_file;
+    pw.textContent = 'stored encrypted (' + (state.password_encryption || 'RSA-4096') + ') · key file ' + state.password_key_file;
   } else if (state.password_source === 'env') {
     pw.textContent = 'no password stored — using MYSQL_PWD from the environment';
   } else {

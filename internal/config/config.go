@@ -897,6 +897,12 @@ func (c *Config) PasswordKeyFile() string {
 
 func (c *Config) PasswordSet() bool { return c.str("password_enc") != "" }
 
+// PasswordScheme names the encryption scheme of the stored password, or ""
+// when no password is stored.
+func (c *Config) PasswordScheme() string {
+	return crypto.Scheme(c.str("password_enc"))
+}
+
 // Password is the stored password, decrypted on demand and never written in
 // clear anywhere. A ciphertext that cannot be read reports false and warns,
 // which is what the Perl version did.

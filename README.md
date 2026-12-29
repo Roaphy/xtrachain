@@ -1,6 +1,6 @@
 # xtrachain
 
-[![latest release](https://img.shields.io/github/v/release/Roaphy/xtrachain)](https://github.com/Roaphy/xtrachain/releases/latest) [![tests](https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml/badge.svg)](https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Roaphy/xtrachain/badge)](https://scorecard.dev/viewer/?uri=github.com/Roaphy/xtrachain)
+[![latest release](https://img.shields.io/github/v/release/Roaphy/xtrachain?style=flat-square&color=7c3aed)](https://github.com/Roaphy/xtrachain/releases/latest) [![downloads](https://img.shields.io/github/downloads/Roaphy/xtrachain/total?style=flat-square&color=7c3aed)](https://github.com/Roaphy/xtrachain/releases) [![tests](https://img.shields.io/github/actions/workflow/status/Roaphy/xtrachain/tests.yml?style=flat-square&label=tests&logo=github)](https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml) [![Go version](https://img.shields.io/github/go-mod/go-version/Roaphy/xtrachain?style=flat-square&color=7c3aed)](https://github.com/Roaphy/xtrachain/blob/main/go.mod) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Roaphy/xtrachain/badge)](https://scorecard.dev/viewer/?uri=github.com/Roaphy/xtrachain)
 
 xtrachain is a backup chain manager for Percona XtraBackup and MariaDB Backup
 on RHEL 8/9, Debian 12+ and Ubuntu 22.04+. It manages one full backup plus any
@@ -243,9 +243,15 @@ sudo -u xtrachain test -r /mysql/data/mysql.ibd && echo ok
 **MySQL password**
 
 Nothing is written in clear text. Set the password in the UI after signing in
-(**Config → MySQL password**). It is stored encrypted in `password_enc`, with
-the key in `xtrachain.key` beside the config (mode `0600`). You can also set
-`MYSQL_PWD` in the service environment.
+(**Config → MySQL password**). It is stored encrypted in `password_enc` with
+RSA-OAEP (SHA-256) and a 4096-bit RSA private key in `xtrachain.key` beside the
+config (PEM, mode `0600`). You can also set `MYSQL_PWD` in the service
+environment.
+
+Old configs may still use the earlier AES-256-CBC scheme and symmetric key.
+xtrachain still decrypts those values. When a new password is saved with an old
+key file, the key is upgraded to RSA 4096 and the old AES key is kept as
+`xtrachain.key.legacy` (mode `0600`) so old values stay readable.
 
 The password is required before the first job. Without it, the job buttons
 stay disabled, the API answers `409` naming the setting, and the scheduler
@@ -590,6 +596,7 @@ sudo XTRACHAIN_CONFIG=/etc/xtrachain/xtrachain.json xtrachain status
 | `/opt/xtrachain`, `/usr/bin/xtrachain` | `root:root` | `755` |
 | `/etc/xtrachain/xtrachain.json` | `xtrachain:xtrachain` | `640` |
 | `/etc/xtrachain/xtrachain.key` | `xtrachain:xtrachain` | `600` |
+| `/etc/xtrachain/xtrachain.key.legacy` (only after migration from AES) | `xtrachain:xtrachain` | `600` |
 | `/etc/sudoers.d/xtrachain` | `root:root` | `440` |
 | `/var/backups/mysql` | `xtrachain:mysql` | `750` |
 | `/var/backups/mysql/.xtrachain` | `xtrachain:mysql` | `700` |
@@ -661,8 +668,9 @@ is a design alignment, not a certification, formal audit or compliance claim.
   activity and login-limit files use temporary-file writes and rename. A
   `backup_root` change moves state safely. Backup names follow a fixed pattern
   and path traversal is rejected.
-- **Secrets and access:** the MySQL password is encrypted at rest. The UI
-  password is a salted PBKDF2-SHA256 record with a strong password rule. UI
+- **Secrets and access:** the MySQL password is encrypted at rest with
+  RSA-4096 OAEP (SHA-256) and a 4096-bit RSA key file. The UI password is a
+  salted PBKDF2-SHA256 record with a strong password rule. UI
   sessions expire after 30 idle minutes. Login limits, Host and Origin checks
   and browser security headers protect the web UI. A per-backup encryption key
   store keeps old chains readable after key rotation.
