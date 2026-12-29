@@ -1114,7 +1114,7 @@ func (b *Backup) ChainProblems(name string) ([]string, error) {
 			}
 		}
 
-		if !(prepared && index == 0) {
+		if index != 0 || !prepared {
 			if havePrevTo {
 				if toOK && toLSN < prevToLSN {
 					problems = append(problems, fmt.Sprintf(
