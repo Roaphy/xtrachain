@@ -1970,6 +1970,7 @@ func (s *Server) state() map[string]any {
 		},
 		"now":                  now,
 		"password_set":         boolInt(cfg.PasswordSet()),
+		"password_encryption":  cfg.PasswordScheme(),
 		"needs_mysql_password": boolInt(s.NeedsMysqlPassword()),
 		"password_key_file":    keyName,
 		"password_source":      passwordSource,

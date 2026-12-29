@@ -15,6 +15,10 @@ that GitHub release, with the packages attached there. Older releases are on the
 - **Backup preflight checks.** A backup refuses `parallel` higher than the host CPU count before xtrabackup starts, and the config form refuses to save such a value. A backup warns when compression is on and `2 × parallel` is higher than the CPU count, and when the redo log capacity is below 1 GiB or the estimated redo log write time is below 60 seconds. The redo log check reads `innodb_redo_log_capacity` on MySQL 8.0.30+ and Percona Server, or `innodb_log_file_size` on MariaDB and older MySQL, through the `mysql` or `mariadb` client; it is skipped if the client or query fails.
 - **Config save warning.** Saving a configuration where compression and `parallel` use more threads than the CPU count shows a yellow warning in the UI.
 
+### Security
+
+- **RSA-4096 password encryption.** The stored MySQL password (`password_enc`) now uses RSA-OAEP with SHA-256 and a 4096-bit RSA private key in `xtrachain.key` (PEM, mode `0600`). The UI shows the active scheme. Values from the earlier AES-256-CBC scheme stay readable; saving a password with an old key upgrades the key and keeps the old key as `xtrachain.key.legacy`.
+
 ### Fixed
 
 - **Automatic retention after scheduled backups.** A scheduled full or incremental backup now applies `retention.full_backups` and `retention.max_age_days` when it succeeds, so old chains are removed without a manual prune.
