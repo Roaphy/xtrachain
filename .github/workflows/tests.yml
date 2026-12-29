@@ -16,7 +16,7 @@ jobs:
     name: go test
     permissions:
       contents: read
-    uses: Roaphy/.github/.github/workflows/reusable-go.yml@c4e45b77d01b3787fb97b35627b4a31f52472d1e # main
+    uses: Roaphy/.github/.github/workflows/reusable-go.yml@da402a0328307f26d3e162c3ff89c33f4d91d0f3 # main
     with:
       # govulncheck v1.11.0 needs Go 1.26 or newer; go.mod says go 1.22.
       go-version: '1.27.x'

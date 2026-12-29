@@ -26,3 +26,7 @@ linters:
 formatters:
   enable:
     - gofmt
+
+issues:
+  max-same-issues: 0
+  max-issues-per-linter: 0
