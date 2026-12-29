@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           xtrachain
-Version:        0.4.1
+Version:        0.4.2
 Release:        1%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI (Go build)
 
@@ -147,6 +147,11 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
+* Tue Dec 29 2026 Ahmed Habeeb <ahmed@localhost> - 0.4.2-1
+- Add node health gate, backup preflight checks, RSA-4096 password
+  encryption, automatic retention after scheduled backups and duration
+  on failed backups. Relicense under Apache-2.0.
+
 * Wed Dec 16 2026 Ahmed Habeeb <ahmed@localhost> - 0.4.1-1
 - Add MariaDB support with automatic backup tool detection, and MariaDB
   checkpoints, grants, compression and backup-file encryption.

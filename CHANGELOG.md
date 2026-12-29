@@ -4,7 +4,9 @@ What changed in each release, newest first. Every section is also the text of
 that GitHub release, with the packages attached there. Older releases are on the
 [releases page](https://github.com/Roaphy/xtrachain/releases).
 
-## Unreleased
+## 0.4.2 — 2026-12-29
+
+0.4.2 adds a node health gate, backup preflight checks and RSA-4096 password encryption. It also keeps scheduled retention automatic and relicenses the project under Apache-2.0.
 
 ### Added
 
@@ -14,6 +16,7 @@ that GitHub release, with the packages attached there. Older releases are on the
 
 - **Backup preflight checks.** A backup refuses `parallel` higher than the host CPU count before xtrabackup starts, and the config form refuses to save such a value. A backup warns when compression is on and `2 × parallel` is higher than the CPU count, and when the redo log capacity is below 1 GiB or the estimated redo log write time is below 60 seconds. The redo log check reads `innodb_redo_log_capacity` on MySQL 8.0.30+ and Percona Server, or `innodb_log_file_size` on MariaDB and older MySQL, through the `mysql` or `mariadb` client; it is skipped if the client or query fails.
 - **Config save warning.** Saving a configuration where compression and `parallel` use more threads than the CPU count shows a yellow warning in the UI.
+- **Apache-2.0 licence.** The project moved from MIT to Apache-2.0, and the release archive, RPM and DEB packages ship the NOTICE file.
 
 ### Security
 
