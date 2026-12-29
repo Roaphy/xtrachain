@@ -1,6 +1,6 @@
 # xtrachain
 
-[![latest release](https://img.shields.io/github/v/release/Roaphy/xtrachain)](https://github.com/Roaphy/xtrachain/releases/latest) [![tests](https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml/badge.svg)](https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Roaphy/xtrachain/badge)](https://scorecard.dev/viewer/?uri=github.com/Roaphy/xtrachain)
+[![latest release](https://img.shields.io/github/v/release/Roaphy/xtrachain?style=flat-square&color=7c3aed)](https://github.com/Roaphy/xtrachain/releases/latest) [![downloads](https://img.shields.io/github/downloads/Roaphy/xtrachain/total?style=flat-square&color=7c3aed)](https://github.com/Roaphy/xtrachain/releases) [![tests](https://img.shields.io/github/actions/workflow/status/Roaphy/xtrachain/tests.yml?style=flat-square&label=tests&logo=github)](https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml) [![Go version](https://img.shields.io/github/go-mod/go-version/Roaphy/xtrachain?style=flat-square&color=7c3aed)](https://github.com/Roaphy/xtrachain/blob/main/go.mod) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Roaphy/xtrachain/badge)](https://scorecard.dev/viewer/?uri=github.com/Roaphy/xtrachain)
 
 xtrachain is a backup chain manager for Percona XtraBackup and MariaDB Backup
 on RHEL 8/9, Debian 12+ and Ubuntu 22.04+. It manages one full backup plus any
