@@ -1610,9 +1610,6 @@ func (s *Server) apiConfig(w http.ResponseWriter, user string, jsonBody map[stri
 
 	if password, _ := jsonBody["password"].(string); password != "" {
 		key := current.PasswordKeyFile()
-		if given, ok := jsonBody["password_key_file"].(string); ok && given != "" {
-			key = given
-		}
 		encrypted, err := crypto.Encrypt(password, key)
 		if err != nil {
 			s.respondJSON(w, 422, map[string]any{"error": strings.TrimSpace(err.Error())})
