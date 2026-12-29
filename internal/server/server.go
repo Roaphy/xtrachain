@@ -120,7 +120,7 @@ func New(cfg *config.Config, logger *log.Logger, assets, version, bind string, p
 	_ = os.Chmod(state, 0o700) // schedule state, job logs and the UI token live here
 
 	if version == "" {
-		version = "0.4.1"
+		version = "0.4.2"
 	}
 
 	s := &Server{
@@ -1610,9 +1610,6 @@ func (s *Server) apiConfig(w http.ResponseWriter, user string, jsonBody map[stri
 
 	if password, _ := jsonBody["password"].(string); password != "" {
 		key := current.PasswordKeyFile()
-		if given, ok := jsonBody["password_key_file"].(string); ok && given != "" {
-			key = given
-		}
 		encrypted, err := crypto.Encrypt(password, key)
 		if err != nil {
 			s.respondJSON(w, 422, map[string]any{"error": strings.TrimSpace(err.Error())})
@@ -1970,6 +1967,7 @@ func (s *Server) state() map[string]any {
 		},
 		"now":                  now,
 		"password_set":         boolInt(cfg.PasswordSet()),
+		"password_encryption":  cfg.PasswordScheme(),
 		"needs_mysql_password": boolInt(s.NeedsMysqlPassword()),
 		"password_key_file":    keyName,
 		"password_source":      passwordSource,

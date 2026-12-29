@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Roaphy/xtrachain/internal/crypto"
 )
 
 func writeConfig(t *testing.T, dir string, overrides map[string]any) string {
@@ -386,10 +384,6 @@ func TestValidation(t *testing.T) {
 }
 
 func TestPassword(t *testing.T) {
-	if !crypto.Available() {
-		t.Skip("openssl is not installed")
-	}
-
 	dir := t.TempDir()
 	path := writeConfig(t, dir, nil)
 
@@ -420,8 +414,31 @@ func TestPassword(t *testing.T) {
 	if _, present := saved["password"]; present {
 		t.Fatal("the plaintext password was written")
 	}
-	if ciphertext, _ := saved["password_enc"].(string); ciphertext == "" {
+	ciphertext, _ := saved["password_enc"].(string)
+	if ciphertext == "" {
 		t.Fatal("the ciphertext was not written")
+	}
+	if !strings.HasPrefix(ciphertext, "XTCRSA1:") {
+		t.Fatalf("password_enc does not use RSA: %q", ciphertext)
+	}
+	if cfg.PasswordScheme() != "RSA-4096" {
+		t.Fatalf("password scheme = %q, want RSA-4096", cfg.PasswordScheme())
+	}
+
+	keyPath := filepath.Join(dir, "xtrachain.key")
+	keyInfo, err := os.Stat(keyPath)
+	if err != nil {
+		t.Fatalf("the RSA key file was not created: %v", err)
+	}
+	if keyInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("key mode = %04o, want 0600", keyInfo.Mode().Perm())
+	}
+	keyBody, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(keyBody), "BEGIN PRIVATE KEY") {
+		t.Fatal("the key file is not a PEM private key")
 	}
 
 	reloaded, err := Load(path)

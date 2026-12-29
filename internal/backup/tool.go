@@ -102,6 +102,41 @@ func (b *Backup) ToolForEntry(entry *Entry) string {
 	return b.ToolBin()
 }
 
+// backupToolFamily names the backup tool that wrote an entry. A backup from
+// before the bin field was recorded takes its tool from the checkpoint format
+// it holds, so an old xtrabackup backup is not mistaken for a MariaDB one.
+func backupToolFamily(entry *Entry) string {
+	if entry == nil {
+		return ""
+	}
+	if entry.Meta != nil {
+		if bin, ok := metaString(entry.Meta, "bin"); ok && strings.TrimSpace(bin) != "" {
+			if isMariaDBBin(bin) {
+				return "mariadb-backup"
+			}
+			return "xtrabackup"
+		}
+	}
+	return backupFormatFamily(entry.Dir)
+}
+
+// backupFormatFamily names the checkpoint file format in a backup directory.
+// A directory that holds both checkpoint files mixes the two formats.
+func backupFormatFamily(dir string) string {
+	hasXtrabackup := isFile(filepath.Join(dir, "xtrabackup_checkpoints"))
+	hasMariaDB := isFile(filepath.Join(dir, "mariadb_backup_checkpoints"))
+	switch {
+	case hasXtrabackup && hasMariaDB:
+		return "mixed"
+	case hasMariaDB:
+		return "mariadb-backup"
+	case hasXtrabackup:
+		return "xtrabackup"
+	default:
+		return ""
+	}
+}
+
 // checkpointPrepared says whether a checkpoints map shows a prepared backup.
 // xtrabackup writes "full-prepared"; mariadb-backup writes "log-applied".
 func checkpointPrepared(checkpoints map[string]string) bool {
