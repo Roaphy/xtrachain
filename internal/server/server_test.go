@@ -538,9 +538,9 @@ func TestConfigSaveEncryptsMySQLPasswordWithRSA(t *testing.T) {
 	const secret = "Merge-pass-2027!"
 	// A request-supplied key path must not let the API write a key elsewhere.
 	chosen := filepath.Join(t.TempDir(), "chosen.key")
-	payload, err := json.Marshal(map[string]any{"password": secret, "password_key_file": chosen})
-	if err != nil {
-		t.Fatal(err)
+	payload, marshalErr := json.Marshal(map[string]any{"password": secret, "password_key_file": chosen})
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
 	}
 	response := f.do(t, "POST", "/api/config", string(payload), map[string]string{
 		"Cookie":           cookie,
@@ -551,8 +551,8 @@ func TestConfigSaveEncryptsMySQLPasswordWithRSA(t *testing.T) {
 	}
 	bodyOf(t, response)
 
-	if _, err := os.Stat(chosen); !os.IsNotExist(err) {
-		t.Fatalf("the API wrote a key at the request-supplied path %s (err=%v)", chosen, err)
+	if _, statErr := os.Stat(chosen); !os.IsNotExist(statErr) {
+		t.Fatalf("the API wrote a key at the request-supplied path %s (err=%v)", chosen, statErr)
 	}
 
 	configPath := filepath.Join(f.dir, "xtrachain.json")
