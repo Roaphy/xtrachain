@@ -875,7 +875,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	// file in /assets names the panel, so it waits for a session like the page.
 	if method == "GET" && strings.HasPrefix(path, "/assets/") {
 		name := strings.TrimPrefix(path, "/assets/")
-		if !strings.HasPrefix(name, "login.") {
+		if !strings.HasPrefix(name, "login.") && name != "icon.svg" && name != "favicon-32.png" {
 			if authUser == "" {
 				if wantsHTML(r.Header.Get("Accept")) {
 					s.respondRedirect(w, "/login")
@@ -1032,12 +1032,14 @@ func (s *Server) serveAsset(w http.ResponseWriter, name string) {
 // staticAssets are the only files served from /assets. The pages no longer
 // carry inline script or style, so the CSP can forbid both.
 var staticAssets = map[string]string{
-	"index.css":    "text/css; charset=utf-8",
-	"index.js":     "application/javascript; charset=utf-8",
-	"login.css":    "text/css; charset=utf-8",
-	"login.js":     "application/javascript; charset=utf-8",
-	"password.css": "text/css; charset=utf-8",
-	"password.js":  "application/javascript; charset=utf-8",
+	"index.css":      "text/css; charset=utf-8",
+	"index.js":       "application/javascript; charset=utf-8",
+	"login.css":      "text/css; charset=utf-8",
+	"login.js":       "application/javascript; charset=utf-8",
+	"password.css":   "text/css; charset=utf-8",
+	"password.js":    "application/javascript; charset=utf-8",
+	"icon.svg":       "image/svg+xml",
+	"favicon-32.png": "image/png",
 }
 
 func (s *Server) serveStatic(w http.ResponseWriter, name string) {
