@@ -1,12 +1,16 @@
-<img src="docs/brand/icon.svg" width="96" alt="xtrachain icon" />
-
-# xtrachain
-
-Go CLI and local web UI for Percona XtraBackup and MariaDB backup chains: backup, validate, prepared restore, point-in-time recovery and retention.
-
-A [Roaphy](https://github.com/Roaphy) tool.
-
-[![latest release](https://img.shields.io/github/v/release/Roaphy/xtrachain?style=flat-square&color=7c3aed)](https://github.com/Roaphy/xtrachain/releases/latest) [![downloads](https://img.shields.io/github/downloads/Roaphy/xtrachain/total?style=flat-square&color=7c3aed)](https://github.com/Roaphy/xtrachain/releases) [![tests](https://img.shields.io/github/actions/workflow/status/Roaphy/xtrachain/tests.yml?style=flat-square&label=tests&logo=github)](https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml) [![Go version](https://img.shields.io/github/go-mod/go-version/Roaphy/xtrachain?style=flat-square&color=7c3aed)](https://github.com/Roaphy/xtrachain/blob/main/go.mod) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Roaphy/xtrachain/badge)](https://scorecard.dev/viewer/?uri=github.com/Roaphy/xtrachain)
+<div align="center">
+  <img src="docs/brand/icon.png" width="88" alt="xtrachain icon">
+  <h1>xtrachain</h1>
+  <p><em>Go CLI and local web UI for Percona XtraBackup and MariaDB backup chains: backup, validate, prepared restore, point-in-time recovery and retention.</em></p>
+  <p>
+    <a href="https://github.com/Roaphy/xtrachain/releases/latest"><img src="https://img.shields.io/github/v/release/Roaphy/xtrachain?style=flat-square&amp;color=7c3aed" alt="latest release"></a>
+    <a href="https://github.com/Roaphy/xtrachain/releases"><img src="https://img.shields.io/github/downloads/Roaphy/xtrachain/total?style=flat-square&amp;color=7c3aed" alt="downloads"></a>
+    <a href="https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml"><img src="https://img.shields.io/github/actions/workflow/status/Roaphy/xtrachain/tests.yml?style=flat-square&amp;label=tests&amp;logo=github" alt="tests"></a>
+    <a href="https://github.com/Roaphy/xtrachain/blob/main/go.mod"><img src="https://img.shields.io/github/go-mod/go-version/Roaphy/xtrachain?style=flat-square&amp;color=7c3aed" alt="Go version"></a>
+    <a href="https://scorecard.dev/viewer/?uri=github.com/Roaphy/xtrachain"><img src="https://api.scorecard.dev/projects/github.com/Roaphy/xtrachain/badge" alt="OpenSSF Scorecard"></a>
+  </p>
+  <p><sub>A <a href="https://github.com/Roaphy">Roaphy</a> tool</sub></p>
+</div>
 
 xtrachain is a backup chain manager for Percona XtraBackup and MariaDB Backup
 on RHEL 8/9, Debian 12+ and Ubuntu 22.04+. It manages one full backup plus any
