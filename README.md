@@ -3,20 +3,21 @@
   <h1>xtrachain</h1>
   <p><em>Go CLI and local web UI for Percona XtraBackup and MariaDB backup chains: backup, validate, prepared restore, point-in-time recovery and retention.</em></p>
   <p>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="License: Apache-2.0"></a>
     <a href="https://github.com/Roaphy/xtrachain/releases/latest"><img src="https://img.shields.io/github/v/release/Roaphy/xtrachain?style=flat-square&amp;color=7c3aed" alt="latest release"></a>
     <a href="https://github.com/Roaphy/xtrachain/releases"><img src="https://img.shields.io/github/downloads/Roaphy/xtrachain/total?style=flat-square&amp;color=7c3aed" alt="downloads"></a>
     <a href="https://github.com/Roaphy/xtrachain/actions/workflows/tests.yml"><img src="https://img.shields.io/github/actions/workflow/status/Roaphy/xtrachain/tests.yml?style=flat-square&amp;label=tests&amp;logo=github" alt="tests"></a>
+    <a href="https://github.com/Roaphy/xtrachain/actions/workflows/gate.yml"><img src="https://img.shields.io/github/actions/workflow/status/Roaphy/xtrachain/gate.yml?style=flat-square&amp;label=gate&amp;logo=github" alt="gate"></a>
     <a href="https://github.com/Roaphy/xtrachain/blob/main/go.mod"><img src="https://img.shields.io/github/go-mod/go-version/Roaphy/xtrachain?style=flat-square&amp;color=7c3aed" alt="Go version"></a>
     <a href="https://scorecard.dev/viewer/?uri=github.com/Roaphy/xtrachain"><img src="https://api.scorecard.dev/projects/github.com/Roaphy/xtrachain/badge" alt="OpenSSF Scorecard"></a>
   </p>
   <p><sub>A <a href="https://github.com/Roaphy">Roaphy</a> tool</sub></p>
 </div>
 
-xtrachain is a backup chain manager for Percona XtraBackup and MariaDB Backup
-on RHEL 8/9, Debian 12+ and Ubuntu 22.04+. It manages one full backup plus any
-number of incremental backups, with a scheduler, a local web UI and a CLI. It
-is one static Go binary for x86_64 Linux, with no language runtime, no Node.js
-and no build step at run time.
+It runs on RHEL 8/9, Debian 12+ and Ubuntu 22.04+. It manages one full backup
+plus any number of incremental backups, with a scheduler, a local web UI and a
+CLI. It is one static Go binary for x86_64 Linux, with no language runtime, no
+Node.js and no build step at run time.
 
 XtraBackup takes good backups, but it leaves the bookkeeping to you: which
 increments belong to which full backup, when to apply the log, and whether the
