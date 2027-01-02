@@ -13,6 +13,10 @@ import (
 	"github.com/Roaphy/xtrachain/internal/config"
 )
 
+// MaxIncFailures is the number of failed incremental backups in a row that
+// makes the scheduler run a full backup.
+const MaxIncFailures = 3
+
 // Schedule is the scheduler state file plus the marker a restore leaves behind.
 type Schedule struct {
 	File string
@@ -73,18 +77,20 @@ func writeAtomic(path string, body []byte) error {
 // FullRequired returns why a full backup is needed, or "" when none is.
 func (s *Schedule) FullRequired() string {
 	path := s.MarkerFile()
-	if path == "" {
-		return ""
+	if path != "" {
+		raw, err := os.ReadFile(path)
+		if err == nil {
+			why := trimSpace(string(raw))
+			if why == "" {
+				why = "chain reset"
+			}
+			return why
+		}
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return ""
+	if failures := s.IncFailures(); failures >= MaxIncFailures {
+		return strconv.FormatInt(failures, 10) + " incremental backups failed in a row"
 	}
-	why := trimSpace(string(raw))
-	if why == "" {
-		return "chain reset"
-	}
-	return why
+	return ""
 }
 
 // ClearFullRequired drops the marker after a full backup has run.
@@ -126,7 +132,7 @@ func (s *Schedule) Save() error {
 	return writeAtomic(s.File, raw)
 }
 
-// Mark records that a backup of this kind finished.
+// Mark records that a backup of this kind finished successfully.
 func (s *Schedule) Mark(kind string, when time.Time) error {
 	if when.IsZero() {
 		when = time.Now()
@@ -134,6 +140,7 @@ func (s *Schedule) Mark(kind string, when time.Time) error {
 	s.Data["last_"+kind] = when.Unix()
 	s.Data["last_kind"] = kind
 	delete(s.Data, "failed_at")
+	delete(s.Data, "inc_failures")
 	if err := s.Save(); err != nil {
 		return err
 	}
@@ -143,13 +150,55 @@ func (s *Schedule) Mark(kind string, when time.Time) error {
 	return nil
 }
 
-// MarkFailed records a failed run, so the scheduler backs off.
-func (s *Schedule) MarkFailed(when time.Time) error {
+// Started records that a backup of this kind is being attempted now, so the
+// next attempt waits for the interval. A failure is counted by MarkFailed when
+// the job finishes.
+func (s *Schedule) Started(kind string, when time.Time) error {
+	if when.IsZero() {
+		when = time.Now()
+	}
+	s.Data["last_"+kind] = when.Unix()
+	s.Data["last_kind"] = kind
+	delete(s.Data, "failed_at")
+	return s.Save()
+}
+
+// MarkFailed records a failed run, so the scheduler backs off. A failed
+// incremental increments the consecutive failure count; a failed full leaves
+// it in place so the scheduler keeps asking for a full backup.
+func (s *Schedule) MarkFailed(kind string, when time.Time) error {
 	if when.IsZero() {
 		when = time.Now()
 	}
 	s.Data["failed_at"] = when.Unix()
+	if kind == "inc" {
+		s.Data["inc_failures"] = s.number("inc_failures") + 1
+	}
 	return s.Save()
+}
+
+// IncFailures is the number of failed incremental backups in a row.
+func (s *Schedule) IncFailures() int64 {
+	return s.number("inc_failures")
+}
+
+// SeedIncFailures sets the failure count from older job history when the state
+// file has no counter yet, so an upgrade sees a chain that is already broken.
+func (s *Schedule) SeedIncFailures(count int64) error {
+	if _, ok := s.Data["inc_failures"]; ok || count <= 0 {
+		return nil
+	}
+	s.Data["inc_failures"] = count
+	return s.Save()
+}
+
+// ClearIncFailures resets the consecutive failure count after a full backup.
+func (s *Schedule) ClearIncFailures() {
+	if _, ok := s.Data["inc_failures"]; !ok {
+		return
+	}
+	delete(s.Data, "inc_failures")
+	_ = s.Save()
 }
 
 // RetryBlocked is true for five minutes after a failure, instead of retrying
@@ -168,8 +217,8 @@ func (s *Schedule) Due(settings config.ScheduleSettings, now time.Time) string {
 		return ""
 	}
 
-	// A restore reset the chain: a full backup comes first, whatever the
-	// intervals say.
+	// A restore reset the chain, or incremental backups keep failing: a full
+	// backup comes first, whatever the intervals say.
 	if s.FullRequired() != "" {
 		return "full"
 	}

@@ -1,12 +1,55 @@
 package server_test
 
 import (
+	"context"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/Roaphy/xtrachain/internal/testutil"
 )
+
+// TestThreeFailedIncrementsRequireFullBackup: after three failed incremental
+// jobs the scheduler state asks for a full backup.
+func TestThreeFailedIncrementsRequireFullBackup(t *testing.T) {
+	f := newFixtureWith(t, true, map[string]any{
+		"health": map[string]any{"enabled": false},
+	})
+	sched := f.server.Schedule()
+	now := time.Now()
+	if err := sched.Mark("full", now); err != nil {
+		t.Fatalf("mark full: %v", err)
+	}
+	if err := sched.Mark("inc", now); err != nil {
+		t.Fatalf("mark inc: %v", err)
+	}
+
+	for i := 0; i < 3; i++ {
+		if i > 0 {
+			// Job ids have one-second resolution; keep the three ids distinct.
+			time.Sleep(1100 * time.Millisecond)
+		}
+		id, err := f.server.Jobs().Start("inc", "scheduled inc backup", func(context.Context, *os.File) int { return 1 })
+		if err != nil {
+			t.Fatalf("start failed inc %d: %v", i+1, err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for f.server.Jobs().CurrentJob() != nil {
+			if time.Now().After(deadline) {
+				t.Fatalf("job %s did not finish", id)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	f.server.Tick()
+	if got := sched.IncFailures(); got != 3 {
+		t.Fatalf("IncFailures = %d, want 3", got)
+	}
+	if why := sched.FullRequired(); why == "" {
+		t.Fatal("three failed increments must require a full backup")
+	}
+}
 
 // TestScheduledBackupPrunesOldChains: a scheduled backup applies the retention
 // policy when it succeeds, so old chains are removed without a manual prune.

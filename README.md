@@ -57,7 +57,7 @@ xtrachain restore --at '2026-12-04 20:30' -d /var/lib/mysql-restore
 - **Validate**: prepares a copy of a chain and proves it is restorable, without
   touching the live backups or the datadir.
 - **Restore** by backup name or by time. The nearest backup wins.
-- **Scheduler**: an incremental every 15 minutes and a full every 7 days.
+- **Scheduler**: an incremental every 15 minutes and a full every 7 days. After three failed incremental backups in a row, the scheduler runs a full backup.
 - **Delete** one backup from its row, only when no later backup builds on it.
 - **Retention** by count and by age.
 - Optional compression (`zstd`, `lz4`) and AES encryption (`AES128`, `AES192`,

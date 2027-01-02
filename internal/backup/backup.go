@@ -559,7 +559,9 @@ func (b *Backup) takeFull() (int, error) {
 		b.Log.Errorf("full backup %s did not leave a complete backup; marked failed", name)
 		return 1, nil
 	}
-	b.ChainState().ClearFullRequired() // a full backup starts a new chain
+	state := b.ChainState()
+	state.ClearFullRequired() // a full backup starts a new chain
+	state.ClearIncFailures()
 	return 0, nil
 }
 
@@ -585,7 +587,7 @@ func (b *Backup) takeIncremental() (int, error) {
 	}
 
 	if why := b.ChainState().FullRequired(); why != "" {
-		return 1, fmt.Errorf("a full backup must come first (%s); the chain was reset by that restore and the datadir changed, so the old chain cannot continue — run `xtrachain full`", why)
+		return 1, fmt.Errorf("a full backup must come first (%s); the chain was reset or the incremental backups keep failing — run `xtrachain full`", why)
 	}
 
 	tip := b.ChainTip()
