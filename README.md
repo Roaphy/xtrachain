@@ -418,6 +418,11 @@ sudoers line, and give it ownership of `/var/backups/mysql`,
 4. Press **Validate** on a row to prove that the chain is restorable.
 5. Press **Restore** on a row. Pick the target datadir. Press **Restore**.
 
+Saving retention settings alone does not delete backups. When you lower
+`full_backups` or `max_age_days` and save, the UI asks for confirmation, then
+starts a prune job with the new values. Scheduled backups also prune old chains
+after they finish.
+
 ### The backups table and job log
 
 - The table lists ten backups per page, newest first.
