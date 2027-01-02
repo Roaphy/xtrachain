@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           xtrachain
-Version:        0.4.2
+Version:        0.4.3
 Release:        1%{?dist}
 Summary:        Percona XtraBackup chain manager with a local web UI (Go build)
 
@@ -147,6 +147,11 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_bindir}/xtrachain
 
 %changelog
+* Sat Jan 02 2027 Ahmed Habeeb <ahmed@localhost> - 0.4.3-1
+- Run a full backup after three failed increments, keep the job log on
+  the latest job, confirm retention purges on save, and apply Roaphy
+  branding.
+
 * Tue Dec 29 2026 Ahmed Habeeb <ahmed@localhost> - 0.4.2-1
 - Add node health gate, backup preflight checks, RSA-4096 password
   encryption, chain safety checks, config path hardening, automatic
