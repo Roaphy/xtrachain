@@ -95,7 +95,7 @@ type Server struct {
 
 	xtrabackupVersion   *string
 	lastTick            int64
-	historySeen         int
+	historySeenID       string
 	warnedPasswd        bool
 	warnedMysqlPassword bool
 
@@ -142,7 +142,11 @@ func New(cfg *config.Config, logger *log.Logger, assets, version, bind string, p
 	}
 	s.jobs = jobs.New(state, logger)
 	s.schedule = schedule.New(filepath.Join(state, "schedule.json"))
-	s.historySeen = len(s.jobs.HistoryList())
+	history := s.jobs.HistoryList()
+	s.historySeenID = lastJobID(history)
+	if err := s.schedule.SeedIncFailures(trailingIncFailures(history)); err != nil {
+		logger.Warnf("could not save the incremental failure count: %v", err)
+	}
 	return s
 }
 
@@ -1751,7 +1755,7 @@ func (s *Server) apiConfig(w http.ResponseWriter, user string, jsonBody map[stri
 		}
 		reloadedState := reloaded.StateDir()
 		s.jobs = jobs.New(reloadedState, s.Log)
-		s.historySeen = len(s.jobs.HistoryList())
+		s.historySeenID = lastJobID(s.jobs.HistoryList())
 		s.schedule = schedule.New(filepath.Join(reloadedState, "schedule.json"))
 	}
 
@@ -2107,7 +2111,12 @@ func (s *Server) Tick() {
 		s.Log.Errorf("scheduler could not start %s: %v", due, err)
 		return
 	}
-	_ = s.schedule.Mark(due, time.Time{})
+	if due == "full" {
+		if failures := s.schedule.IncFailures(); failures >= schedule.MaxIncFailures {
+			s.Log.Warnf("running a full backup after %d failed incremental backups", failures)
+		}
+	}
+	_ = s.schedule.Started(due, time.Time{})
 	_ = id
 }
 
@@ -2142,15 +2151,58 @@ func finishActivities(stateDir string, history []map[string]any) {
 	}
 }
 
+// lastJobID is the id of the newest finished job, or "".
+func lastJobID(history []map[string]any) string {
+	if len(history) == 0 {
+		return ""
+	}
+	id, _ := history[len(history)-1]["id"].(string)
+	return id
+}
+
+// trailingIncFailures counts the failed incremental jobs since the newest
+// successful backup. It seeds the failure count on the first start after an
+// upgrade, when the state file has no counter yet.
+func trailingIncFailures(history []map[string]any) int64 {
+	var failures int64
+	for i := len(history) - 1; i >= 0; i-- {
+		kind, _ := history[i]["kind"].(string)
+		if kind != "inc" && kind != "full" {
+			continue
+		}
+		status, _ := history[i]["status"].(string)
+		if status == "ok" {
+			break
+		}
+		if kind == "inc" && status == "failed" {
+			failures++
+		}
+	}
+	return failures
+}
+
 // markFinishedJobs updates the schedule from jobs that finished since the last
 // tick, whether they were started by the UI, the CLI or the scheduler itself.
 func (s *Server) markFinishedJobs() {
 	history := s.jobs.HistoryList()
 	finishActivities(s.Config.StateDir(), history)
-	if len(history) < s.historySeen {
-		s.historySeen = 0 // the state directory moved
+
+	// Track the last handled job by id, not by list length: the history keeps
+	// only 40 entries, so its length stops growing and a length index would
+	// stop seeing new jobs.
+	start := len(history)
+	if s.historySeenID == "" {
+		start = 0
+	} else {
+		for i := len(history) - 1; i >= 0; i-- {
+			if id, _ := history[i]["id"].(string); id == s.historySeenID {
+				start = i + 1
+				break
+			}
+		}
 	}
-	for _, entry := range history[s.historySeen:] {
+
+	for _, entry := range history[start:] {
 		id, _ := entry["id"].(string)
 		status, _ := entry["status"].(string)
 		if id != "" {
@@ -2163,12 +2215,16 @@ func (s *Server) markFinishedJobs() {
 		}
 		if status == "ok" {
 			_ = s.schedule.Mark(kind, time.Time{})
+			continue
+		}
+		_ = s.schedule.MarkFailed(kind, time.Time{})
+		if kind == "inc" && s.schedule.IncFailures() >= schedule.MaxIncFailures {
+			s.Log.Warnf("incremental backup failed %d times in a row; the scheduler will run a full backup", s.schedule.IncFailures())
 		} else {
-			_ = s.schedule.MarkFailed(time.Time{})
 			s.Log.Warn("scheduled backup failed; will retry in 5 minutes")
 		}
 	}
-	s.historySeen = len(history)
+	s.historySeenID = lastJobID(history)
 }
 
 // Run listens and serves until the process ends.
