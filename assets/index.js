@@ -960,9 +960,19 @@ $('btn-save').onclick = async () => {
       full_every_days: Number($('c-full_every_days').value || 7)
     }
   };
-  if ($('c-full_backups').value) payload.retention.full_backups = Number($('c-full_backups').value);
-  if ($('c-max_age_days').value) payload.retention.max_age_days = Number($('c-max_age_days').value);
+  const savedKeep = Number(state.config?.retention?.full_backups || 7);
+  const savedAge = Number(state.config?.retention?.max_age_days || 30);
+  const nextKeep = $('c-full_backups').value.trim() === '' ? savedKeep : Number($('c-full_backups').value);
+  const nextAge = $('c-max_age_days').value.trim() === '' ? savedAge : Number($('c-max_age_days').value);
+  if ($('c-full_backups').value) payload.retention.full_backups = nextKeep;
+  if ($('c-max_age_days').value) payload.retention.max_age_days = nextAge;
   if ($('c-password').value) payload.password = $('c-password').value;
+
+  const purgeNow = nextKeep < savedKeep || nextAge < savedAge;
+  if (purgeNow && !confirm(
+    'Retention changed: keep ' + nextKeep + ' full chain(s), max age ' + nextAge + ' day(s).\n\n' +
+    'Old backup chains beyond these limits will be deleted now. This cannot be undone.\n\n' +
+    'Proceed to save and purge old backups? Cancel keeps the current configuration.')) return;
 
   try {
     const answer = await api('/api/config', payload);
@@ -973,8 +983,19 @@ $('btn-save').onclick = async () => {
       formFilled = false;
     }
     const warnings = Array.isArray(answer.warnings) ? answer.warnings : [];
+    if (purgeNow) {
+      try {
+        const job = await api('/api/prune', { apply: true });
+        watchedJob = job.id || null;
+        toast('Configuration saved; purging old backups', false,
+              'Chains beyond the new retention limits are removed.');
+      } catch (e) {
+        toast('Configuration saved, but purge did not start', true,
+              e.message + ' The next scheduled backup will apply retention.');
+      }
+    }
     if (warnings.length) toast('Configuration saved with warning', 'warn', warnings.join(' '));
-    else toast('Configuration saved');
+    else if (!purgeNow) toast('Configuration saved');
     refresh();
   } catch (e) { toast(e.message, true); }
 };
