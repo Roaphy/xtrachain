@@ -1,9 +1,8 @@
 
 const $ = (id) => document.getElementById(id);
 let state = null, selected = null, formFilled = false, watchedJob = null;
-// The job the panel shows. Null means "follow the running job, then the last
-// one"; a click on a backup row or a job started here pins it to that job.
-let logJob = null, logShownId = null, warnedMysql = false;
+// The panel always shows the running job, or the latest finished job when idle.
+let logShownId = null, warnedMysql = false;
 
 function toast(message, bad, detail) {
   const box = $('toasts');
@@ -633,18 +632,14 @@ function refreshSteppers() {
 }
 
 
-// Pin the panel to one job. The previous job's text is dropped at once, so a
-// second click can never leave the two runs' output in one box.
-function selectLog(id) {
-  logJob = id || null;
-  logShownId = null;
-  refreshLog();
-}
-
 async function refreshLog() {
-  const id = logJob || (state.job ? state.job.id
-    : (state.history.length ? state.history[state.history.length - 1].id : null));
-  $('log-name').textContent = id ? id : '';
+  const latest = state.history && state.history.length
+    ? state.history[state.history.length - 1] : null;
+  const running = state.job && state.job.id ? state.job : null;
+  const id = running ? running.id : (latest ? latest.id : null);
+  const status = running ? 'running' : (latest && latest.status === 'failed' ? 'failed' : '');
+  $('log-name').textContent = id
+    ? id + ' · ' + (status || 'latest') : '';
   const dl = $('log-download');
   if (id) {
     dl.href = '/api/log/download?id=' + encodeURIComponent(id);
@@ -661,7 +656,7 @@ async function refreshLog() {
   try {
     const res = await fetch('/api/log?id=' + encodeURIComponent(id));
     const text = await res.text();
-    if (logShownId !== id) return;   // the reader picked another job meanwhile
+    if (logShownId !== id) return;   // a newer job replaced this one meanwhile
     const pinned = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
     if (pre.textContent !== text) {
       pre.textContent = text || '(no output yet)';
@@ -730,7 +725,6 @@ async function run(action, backup) {
     if (action === 'validate') {
       const job = await api('/api/validate', { backup });
       watchedJob = job.id || null;
-      selectLog(watchedJob);
       toast('Validation started' + (backup ? ' for ' + backup : ''), false,
             'You will be told here how it went.');
       refresh();
@@ -740,7 +734,6 @@ async function run(action, backup) {
       const kind = action === 'inc' ? 'Incremental' : 'Full';
       const job = await api('/api/backup', { type: action });
       watchedJob = job.id || null;
-      selectLog(watchedJob);
       toast(kind + ' backup started', false, 'You will be told here how it went.');
       refresh();
     }
@@ -752,7 +745,6 @@ async function deleteBackup(b) {
   try {
     const job = await api('/api/delete', { backup: b.name });
     watchedJob = job.id || null;
-    selectLog(watchedJob);
     toast('Deleting ' + b.name, false, 'You will be told here how it went.');
     refresh();
   } catch (e) { toast(e.message, true); }
@@ -919,7 +911,6 @@ $('restore-go').onclick = async () => {
   try {
     const job = await api('/api/restore', payload);
     watchedJob = job.id || null;
-    selectLog(watchedJob);
     toast(restoreAt ? 'Restore started for ' + new Date(restoreAt * 1000).toLocaleString()
                     : 'Restore started into ' + datadir, false,
           'You will be told here how it went.');

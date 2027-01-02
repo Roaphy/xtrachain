@@ -429,8 +429,9 @@ sudoers line, and give it ownership of `/var/backups/mysql`,
 - **Duration**: how long the backup took. A running backup counts up the time
   so far. An older backup with no timing shows `—`.
 
-**Job log** shows the last job you started: full, incremental, validate or
-restore. A new job replaces the panel. **Download log** saves the log on screen.
+**Job log** shows the running job, or the latest finished job (scheduled or
+manual) with its status. A new job replaces the panel. **Download log** saves
+the log on screen.
 Duplicate `Done: Copying` lines from xtrabackup are removed.
 
 ### Validate
