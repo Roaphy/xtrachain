@@ -36,7 +36,7 @@ jobs:
       - name: Build the CLI binary and archive
         run: |
           set -euo pipefail
-          version="$(sed -n 's/^Version:[[:space:]]*//p' packaging/xtrachain-go.spec | head -n 1)"
+          version="$(awk '/^Version:[[:space:]]*/ { sub(/^Version:[[:space:]]*/, ""); print; exit }' packaging/xtrachain-go.spec)"
           test -n "$version"
           mkdir -p dist
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
@@ -57,7 +57,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends rpm
-          version="$(sed -n 's/^Version:[[:space:]]*//p' packaging/xtrachain-go.spec | head -n 1)"
+          version="$(awk '/^Version:[[:space:]]*/ { sub(/^Version:[[:space:]]*/, ""); print; exit }' packaging/xtrachain-go.spec)"
           test -n "$version"
           for dist in .el8 .el9; do
             top="$PWD/rpmbuild${dist}"
