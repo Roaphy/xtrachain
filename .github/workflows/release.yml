@@ -89,9 +89,15 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
+  guard:
+    name: release guard
+    permissions:
+      contents: read
+    uses: Roaphy/.github/.github/workflows/reusable-release-guard.yml@20ddf21478a217523966d93ab9db21a62f6fe338
+
   release:
     name: Attest and publish release
-    needs: build
+    needs: [build, guard]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -136,12 +142,6 @@ jobs:
           PREV="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
           if [ -f "$NOTES" ]; then
             python3 .github/scripts/release-body.py --validate "$NOTES"
-          fi
-          if [ -n "$PREV" ] && git log --format='%s%n%b' "${PREV}..${TAG}" | grep -qE '^[A-Za-z]+(\([^)]*\))?!:|BREAKING[ -]CHANGE'; then
-            if [ ! -f "$NOTES" ] || ! grep -q '^## Breaking changes$' "$NOTES"; then
-              echo "::error::breaking change commit found in ${PREV}..${TAG}, but ${NOTES} has no '## Breaking changes' section"
-              exit 1
-            fi
           fi
           if [ -n "$PREV" ]; then
             gh api -X POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
