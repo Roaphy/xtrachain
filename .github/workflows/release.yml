@@ -99,6 +99,12 @@ jobs:
       attestations: write
 
     steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
       - name: Download build outputs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -119,6 +125,34 @@ jobs:
             dist/xtrachain-*.rpm
             dist/xtrachain_*.deb
 
+      - name: Prepare release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          NOTES=".github/release-notes/${TAG}.md"
+          PREV="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
+          if [ -f "$NOTES" ]; then
+            python3 .github/scripts/release-body.py --validate "$NOTES"
+          fi
+          if [ -n "$PREV" ] && git log --format='%s%n%b' "${PREV}..${TAG}" | grep -qE '^[A-Za-z]+(\([^)]*\))?!:|BREAKING[ -]CHANGE'; then
+            if [ ! -f "$NOTES" ] || ! grep -q '^## Breaking changes$' "$NOTES"; then
+              echo "::error::breaking change commit found in ${PREV}..${TAG}, but ${NOTES} has no '## Breaking changes' section"
+              exit 1
+            fi
+          fi
+          if [ -n "$PREV" ]; then
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+              -f tag_name="$TAG" -f previous_tag_name="$PREV" --jq .body > "${RUNNER_TEMP}/generated-notes.md"
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+              -f tag_name="$TAG" --jq .body > "${RUNNER_TEMP}/generated-notes.md"
+          fi
+          python3 .github/scripts/release-body.py "$NOTES" "${RUNNER_TEMP}/generated-notes.md" "${RUNNER_TEMP}/release-body.md"
+          cat "${RUNNER_TEMP}/release-body.md"
+
       - name: Publish release assets
         env:
           GH_REPO: ${{ github.repository }}
@@ -127,6 +161,8 @@ jobs:
         run: |
           set -euo pipefail
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --generate-notes
+            gh release create "$TAG" --title "xtrachain $TAG" --notes-file "${RUNNER_TEMP}/release-body.md"
+          else
+            gh release edit "$TAG" --title "xtrachain $TAG" --notes-file "${RUNNER_TEMP}/release-body.md"
           fi
           gh release upload "$TAG" dist/* --clobber
