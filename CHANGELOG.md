@@ -4,6 +4,20 @@ What changed in each release, newest first. Every section is also the text of
 that GitHub release, with the packages attached there. Older releases are on the
 [releases page](https://github.com/Roaphy/xtrachain/releases).
 
+## 0.4.3 — 2027-01-02
+
+### Changed
+
+- **Roaphy branding.** New logo, favicon, theme colors, and README header layout, plus a live demo video in the README ([#134](https://github.com/Roaphy/xtrachain/pull/134), [#135](https://github.com/Roaphy/xtrachain/pull/135), [#136](https://github.com/Roaphy/xtrachain/pull/136), [#141](https://github.com/Roaphy/xtrachain/pull/141)).
+- **Release workflow.** Tag releases now use the Roaphy release notes standard and the shared breaking-change guard ([#142](https://github.com/Roaphy/xtrachain/pull/142), [#143](https://github.com/Roaphy/xtrachain/pull/143), [#144](https://github.com/Roaphy/xtrachain/pull/144), [#145](https://github.com/Roaphy/xtrachain/pull/145)).
+- **Copyright year.** Updated copyright notices to 2027.
+
+### Fixed
+
+- **Scheduler recovery.** After three failed incremental backups in a row, the scheduler runs a full backup. Fixed job history tracking by job ID so the 40-entry history cap no longer stops schedule updates ([#140](https://github.com/Roaphy/xtrachain/pull/140)).
+- **Retention confirmation.** Saving stricter retention settings asks for confirmation and starts a prune job with the new limits. If the prune job cannot start, the config stays saved and the popup reports that the next scheduled backup applies retention ([#139](https://github.com/Roaphy/xtrachain/pull/139)).
+- **Job log.** The job log always shows the running job or the latest finished job with its status, and no longer stays pinned to an older manual job ([#138](https://github.com/Roaphy/xtrachain/pull/138)).
+
 ## 0.4.2 — 2026-12-29
 
 ### Added

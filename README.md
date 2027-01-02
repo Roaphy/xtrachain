@@ -109,13 +109,13 @@ Get the package for your release from the
 **RHEL, Rocky, AlmaLinux, Oracle Linux**
 
 ```bash
-dnf -y install ./xtrachain-0.4.2-1.el9.x86_64.rpm     # the .el8 file on EL8
+dnf -y install ./xtrachain-0.4.3-1.el9.x86_64.rpm     # the .el8 file on EL8
 ```
 
 **Debian, Ubuntu**
 
 ```bash
-apt install ./xtrachain_0.4.2-1_amd64.deb
+apt install ./xtrachain_0.4.3-1_amd64.deb
 ```
 
 Both RPMs are for x86_64 and include the binary and the web UI files in
@@ -145,7 +145,7 @@ The package creates the system account `xtrachain` (member of the `mysql`
 group). It does not start the service.
 
 ```bash
-xtrachain --version        # xtrachain 0.4.2
+xtrachain --version        # xtrachain 0.4.3
 xtrachain --help
 ```
 
@@ -637,14 +637,14 @@ Get the package for the new version from the
 [releases page](https://github.com/Roaphy/xtrachain/releases/latest), then:
 
 ```bash
-sudo dnf -y upgrade ./xtrachain-0.4.2-1.el9.x86_64.rpm   # the .el8 file on EL8
+sudo dnf -y upgrade ./xtrachain-0.4.3-1.el9.x86_64.rpm   # the .el8 file on EL8
 sudo systemctl restart xtrachain
 ```
 
 On Debian or Ubuntu:
 
 ```bash
-sudo apt install ./xtrachain_0.4.2-1_amd64.deb
+sudo apt install ./xtrachain_0.4.3-1_amd64.deb
 sudo systemctl restart xtrachain
 ```
 
@@ -755,9 +755,9 @@ attestations to the CLI binary, archive, RPMs and `.deb` with `actions/attest`,
 then uploads the files to the GitHub Release. To verify a downloaded file:
 
 ```bash
-gh attestation verify xtrachain-0.4.2-1.el9.x86_64.rpm --repo Roaphy/xtrachain
-gh attestation verify xtrachain_0.4.2-1_amd64.deb --repo Roaphy/xtrachain
-gh attestation verify xtrachain_0.4.2_linux_amd64.tar.gz --repo Roaphy/xtrachain
+gh attestation verify xtrachain-0.4.3-1.el9.x86_64.rpm --repo Roaphy/xtrachain
+gh attestation verify xtrachain_0.4.3-1_amd64.deb --repo Roaphy/xtrachain
+gh attestation verify xtrachain_0.4.3_linux_amd64.tar.gz --repo Roaphy/xtrachain
 ```
 
 Use the file names for the release you downloaded. The release checksums file
