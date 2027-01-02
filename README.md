@@ -26,7 +26,7 @@ live backups are never touched, and restores by backup name or by point in
 time. It runs on the database host and writes backups to a local filesystem or
 a mounted NFS share.
 
-![xtrachain web UI](docs/xtrachain-ui.png)
+https://github.com/user-attachments/assets/db8b52af-d968-4091-af87-6053dbf80ee0
 
 ```bash
 xtrachain gui                              # web UI on http://127.0.0.1:8765
